@@ -64,7 +64,7 @@ import my.bridge.com.speedtest.SpeedNode
 /**
  * 网络测速页顶层 UI 状态（项目惯例：无 NavHost，状态驱动覆盖层）。
  *
- * 工具页「📡 网络」宫格点击时置 [showPage] = true，由 MainScreen 内容区
+ * 工具页「🚀 网络测速」宫格点击时置 [showPage] = true，由 MainScreen 内容区
  * 以覆盖层方式组合本页；页内 BackHandler 后组合、优先接管返回键。
  */
 object SpeedUiState {

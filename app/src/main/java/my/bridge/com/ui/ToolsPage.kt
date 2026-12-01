@@ -90,9 +90,9 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                     emoji = item.emoji,
                     name = item.name,
                     onClick = {
-                        // 「网络」宫格 → 进入网络测速页（v0.3.015，LibreSpeed 公共高校节点）；
+                        // 「网络测速」宫格 → 进入网络测速页（v0.3.015，LibreSpeed 公共高校节点）；
                         // 其余占位项保持「功能开发中」提示
-                        if (item.name == "网络") {
+                        if (item.name == "网络测速") {
                             SpeedUiState.showPage = true
                         } else {
                             Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
@@ -109,7 +109,7 @@ private data class ToolPlaceholder(val emoji: String, val name: String)
 
 /** 16 个占位工具入口（具体功能后续逐个实现）；「网络测速」为首个已实现功能，置顶第一位。 */
 private val ToolPlaceholderItems = listOf(
-    ToolPlaceholder("🚀", "网络"),
+    ToolPlaceholder("🚀", "网络测速"),
     ToolPlaceholder("🧮", "计算器"),
     ToolPlaceholder("📝", "记事本"),
     ToolPlaceholder("⏱️", "秒表"),
