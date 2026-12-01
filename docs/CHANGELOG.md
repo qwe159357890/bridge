@@ -54,8 +54,8 @@ gh-proxy 代理 / token 磁盘直读 / 同步排除集 / 失败必 clean）。
 
 | 项 | 值 |
 |---|---|
-| main 同步提交 | 待回填（首发提交） |
-| 发布标签 | `v0.3.016` → CI run 待回填 |
+| main 同步提交 | `8c9e7ded7bdbb95a2f3ae2c47d6ae523a363cd26`（10 文件：7 源码 + 3 文档/配置） |
+| 发布标签 | `v0.3.016` → CI run **#46602210514 completed / success**，Release 资产 `app-debug.apk` 63,200,837 字节（gh-proxy 下载 aapt 复核 3016/0.3.016 后删除副本） |
 | 更新通道产物（mbh） | `bridge-v0.3.016.apk`，sha256 `DF50D2F9…FF1F051`，63,200,837 字节（本地编译，aapt 验证 3016/0.3.016；`/api/download/app` 实测同字节数；远程 sha256 校验一致） |
 | 真机装机 | 待真机验证 |
 | 本条锚点提交 | 见本文件本节所在 commit（锚点登记提交） |
