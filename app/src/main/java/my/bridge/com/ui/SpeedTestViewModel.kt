@@ -57,7 +57,7 @@ enum class SpeedPhase {
  * :param nodeProbe: 节点探测结果（节点名 → 延迟毫秒；null = 不可达）
  * :param pingMs: 延迟中位数（毫秒）
  * :param jitterMs: 抖动（毫秒）
- * :param rateMbps: 当前阶段瞬时速率（Mbps，UI 大数字）
+ * :param rateMbps: 仪表当前读数（传输阶段 = 累计均值速率；完成态 = 最终下载均值）
  * :param progress: 当前阶段进度（0..1，字节/时长双闸综合）
  * :param downMbps: 下载均值（Mbps）
  * :param upMbps: 上传均值（Mbps）
@@ -82,7 +82,8 @@ data class SpeedTestUiState(
  * 网络测速 ViewModel：状态机 + 瞬时速率采样。
  *
  * 测速流程 = 节点探测（可选）→ 延迟 → 下载 → 上传 → 完成；
- * 传输阶段的瞬时速率由本类每 200ms 采样一次字节计数器计算后推入 UI 状态，
+ * 传输阶段的速率由本类每 200ms 采样一次字节计数器、按「累计字节 ÷ 累计时长」
+ * 计算均值速率后推入 UI 状态（读数稳定，结束值即最终均值），
  * 全程 IO 协程执行、状态仅经 StateFlow 更新，不触碰主线程（铁律：异步不堵塞 UI）。
  *
  * :param okHttpClient: 项目 Hilt 单例 OkHttpClient（经 newBuilder 派生测速专用超时）
@@ -192,7 +193,8 @@ class SpeedTestViewModel @Inject constructor(
     fun stopTest() {
         if (testJob?.isActive == true) {
             testJob?.cancel()
-            _state.update { s -> s.copy(phase = SpeedPhase.DONE, rateMbps = 0f) }
+            // 保留仪表当前读数与已测阶段结果，只切阶段状态
+            _state.update { s -> s.copy(phase = SpeedPhase.DONE) }
             Timber.i("用户停止测速（已完成阶段的结果保留展示）")
         }
     }
@@ -260,17 +262,21 @@ class SpeedTestViewModel @Inject constructor(
         _state.update { it.copy(upMbps = upAvg) }
         Timber.i("上传测速完成（${node.name}）：均值 ${"%.1f".format(upAvg)} Mbps")
 
-        // 全部完成
-        _state.update { it.copy(phase = SpeedPhase.DONE, rateMbps = 0f, progress = 1f) }
+        // 全部完成（仪表定格最终下载均值，不归零——「测速完成」时用户要看的是结果值）
+        _state.update { it.copy(phase = SpeedPhase.DONE, rateMbps = downAvg, progress = 1f) }
     }
 
-    // 执行一个传输阶段（预热 + 并行传输 + 200ms 采样瞬时速率 + 汇总均值）
+    // 执行一个传输阶段（预热 + 并行传输 + 200ms 采样均值速率 + 汇总均值）
     /**
      * 执行一个传输阶段。
      *
-     * 先单流预热一小段（建立连接、张开 TCP 窗口，不统计）；再并行传输跑满
-     * 字节/时长双闸，期间每 200ms 采样字节计数器计算瞬时速率推入 UI；
-     * 结束后按累计字节与实际耗时汇总均值速率。
+     * 先单流预热一小段（建立连接、张开 TCP 窗口）；再并行传输跑满
+     * 字节/时长双闸，期间每 200ms 采样字节计数器计算**累计均值速率**推入 UI
+     * （累计均值从阶段起点起算，读数稳定不闪跳，结束值即最终均值）；
+     * 结束后按预热后的基线字节与耗时汇总正式均值速率（排除慢启动失真）。
+     *
+     * 预热流量与正式流量共用同一计数器：仪表从预热期就有读数（避免 0.00 空窗），
+     * 仅最终均值统计以预热结束为基线。
      *
      * :param node: 目标节点
      * :param phase: 传输阶段（DOWNLOADING / UPLOADING）
@@ -284,33 +290,36 @@ class SpeedTestViewModel @Inject constructor(
     ): Float {
         _state.update { it.copy(phase = phase, rateMbps = 0f, progress = 0f) }
 
-        // 预热：单流拉/推一个数据块即止（用一次性计数器，不进统计）
-        runCatching {
-            if (phase == SpeedPhase.DOWNLOADING) {
-                client.runDownload(
-                    node = node,
-                    budgetBytes = SpeedTestDefaults.DOWNLOAD_CHUNK_BYTES,
-                    maxDurationMs = 5_000,
-                    parallel = 1,
-                    counter = AtomicLong(),
-                )
-            } else {
-                client.runUpload(
-                    node = node,
-                    budgetBytes = SpeedTestDefaults.UPLOAD_CHUNK_BYTES,
-                    maxDurationMs = 3_000,
-                    parallel = 1,
-                    counter = AtomicLong(),
-                )
-            }
-        }.onFailure { Timber.w(it, "预热失败（忽略，正式测速阶段会再报错）") }
-
-        // 正式传输：并行多流 + 独立采样协程
         val counter = AtomicLong()
         val t0 = SystemClock.elapsedRealtime()
+        var avgMbps = 0f
         coroutineScope {
             val ticker = launch { sampleLoop(counter, budget, t0) }
             try {
+                // 预热：单流拉/推一个数据块即止（流量计入展示计数器，仪表预热期就有读数）
+                runCatching {
+                    if (phase == SpeedPhase.DOWNLOADING) {
+                        client.runDownload(
+                            node = node,
+                            budgetBytes = SpeedTestDefaults.DOWNLOAD_CHUNK_BYTES,
+                            maxDurationMs = 5_000,
+                            parallel = 1,
+                            counter = counter,
+                        )
+                    } else {
+                        client.runUpload(
+                            node = node,
+                            budgetBytes = SpeedTestDefaults.UPLOAD_CHUNK_BYTES,
+                            maxDurationMs = 3_000,
+                            parallel = 1,
+                            counter = counter,
+                        )
+                    }
+                }.onFailure { Timber.w(it, "预热失败（忽略，正式测速阶段会再报错）") }
+
+                // 正式传输：并行多流；均值统计以预热结束为基线（排除慢启动）
+                val baseBytes = counter.get()
+                val baseT = SystemClock.elapsedRealtime()
                 if (phase == SpeedPhase.DOWNLOADING) {
                     client.runDownload(
                         node = node,
@@ -326,44 +335,47 @@ class SpeedTestViewModel @Inject constructor(
                         counter = counter,
                     )
                 }
+                val formalBytes = counter.get() - baseBytes
+                val formalMs = (SystemClock.elapsedRealtime() - baseT).coerceAtLeast(1)
+                // Mbps = 字节 × 8 ÷ 秒 ÷ 1e6 = 字节 × 8 ÷ (毫秒 × 1000)
+                avgMbps = formalBytes * 8f / (formalMs * 1000f)
+                // 阶段收尾把均值同步到仪表，避免结束瞬间读数回落
+                _state.update { it.copy(rateMbps = avgMbps, progress = 1f) }
             } finally {
                 ticker.cancel()
             }
         }
-        val elapsedMs = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1)
-        return counter.get() * 8000f / elapsedMs
+        return avgMbps
     }
 
-    // 瞬时速率采样循环（每 200ms 读计数器差分）
+    // 采样循环（每 200ms 按累计字节算均值速率推入 UI）
     /**
-     * 瞬时速率采样循环。
+     * 速率采样循环。
      *
-     * 每 200ms 读一次字节计数器，差分计算瞬时速率（Mbps）与阶段进度
-     * （字节/时长双闸综合的较小值），推入 UI 状态直至被取消。
+     * 每 200ms 读一次字节计数器，按「自阶段起点累计字节 ÷ 累计时长」计算
+     * **累计均值速率**（Mbps）推入 UI；累计均值读数稳定（无块间隙 0.00 闪跳、
+     * 无瞬时尖峰），且随传输进行逐步逼近最终均值。
      *
      * :param counter: 累计字节计数器
      * :param budget: 本阶段字节预算
      * :param t0: 本阶段起始时刻（elapsedRealtime 基准）
      */
     private suspend fun sampleLoop(counter: AtomicLong, budget: Long, t0: Long) {
-        var prevBytes = counter.get()
-        var prevT = SystemClock.elapsedRealtime()
         // delay 本身可被取消：协程取消时在 delay 处自然退出
         while (true) {
             delay(200)
             val now = SystemClock.elapsedRealtime()
             val cur = counter.get()
-            if (now > prevT) {
-                val rate = (cur - prevBytes) * 8000f / (now - prevT)
-                val elapsed = now - t0
+            val elapsed = now - t0
+            if (elapsed > 0) {
+                // Mbps = 字节 × 8 ÷ (毫秒 × 1000)；counter 自 t0 起从 0 计数
+                val rate = cur * 8f / (elapsed * 1000f)
                 val progress = minOf(
                     cur.toFloat() / budget,
                     elapsed.toFloat() / SpeedTestDefaults.TRANSFER_MAX_MS,
                 )
                 _state.update { it.copy(rateMbps = rate, progress = progress.coerceIn(0f, 1f)) }
             }
-            prevBytes = cur
-            prevT = now
         }
     }
 

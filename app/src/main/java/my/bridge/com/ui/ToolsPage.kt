@@ -107,8 +107,9 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
 /** 占位工具项（图标 emoji + 名称）。 */
 private data class ToolPlaceholder(val emoji: String, val name: String)
 
-/** 16 个占位工具入口（具体功能后续逐个实现）。 */
+/** 16 个占位工具入口（具体功能后续逐个实现）；「网络测速」为首个已实现功能，置顶第一位。 */
 private val ToolPlaceholderItems = listOf(
+    ToolPlaceholder("🚀", "网络"),
     ToolPlaceholder("🧮", "计算器"),
     ToolPlaceholder("📝", "记事本"),
     ToolPlaceholder("⏱️", "秒表"),
@@ -122,7 +123,6 @@ private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("🔦", "手电筒"),
     ToolPlaceholder("🧾", "二维码"),
     ToolPlaceholder("🌐", "翻译"),
-    ToolPlaceholder("📡", "网络"),
     ToolPlaceholder("🛠️", "设置"),
     ToolPlaceholder("❓", "更多"),
 )
