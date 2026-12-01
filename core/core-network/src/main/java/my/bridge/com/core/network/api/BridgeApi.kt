@@ -129,6 +129,24 @@ interface BridgeApi {
     /** 里程台账同步响应体。 */
     data class OdometerSyncResponse(val received: Int, val inserted: Int, val updated: Int)
 
+    // ---- 极空花费台账同步（花费统计页，v0.2.16x；服务端 POST /api/jikong/expense/sync） ----
+
+    /** 一条花费台账记录（deleted=true 时为删除墓碑，仅 record_id 有业务意义）。 */
+    data class ExpenseRecord(
+        val record_id: String,
+        val ts: Long,
+        val category: String,
+        val amount: Double,
+        val note: String = "",
+        val deleted: Boolean = false,
+    )
+
+    /** 花费台账批量同步请求体（服务端按 (device_id, record_id) 幂等 upsert）。 */
+    data class ExpenseSyncRequest(val records: List<ExpenseRecord>)
+
+    /** 花费台账同步响应体。 */
+    data class ExpenseSyncResponse(val received: Int, val inserted: Int, val updated: Int)
+
     /** 一条通话记录（type: 1呼入 2呼出 3未接 4语音信箱 5拒接 6已拦截）。 */
     data class CallLogItem(
         val call_key: String,
@@ -230,6 +248,14 @@ interface BridgeApi {
         @Header("X-Device-Token") token: String?,
         @Body body: OdometerSyncRequest,
     ): OdometerSyncResponse
+
+    /** 极空花费台账批量同步（花费统计页；服务端幂等 upsert，删除=墓碑行）。 */
+    @POST("api/jikong/expense/sync")
+    suspend fun syncExpense(
+        @Header("X-Device-Id") deviceId: String,
+        @Header("X-Device-Token") token: String?,
+        @Body body: ExpenseSyncRequest,
+    ): ExpenseSyncResponse
 
     /**
      * edge-tts 在线语音合成（极空播报 v0.2.90）：服务端合成 mp3（响度归一化后返回）。

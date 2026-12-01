@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -457,6 +458,56 @@ fun KeepAliveSettings() {
                         (context as? Activity)?.let { KeepAliveUtils.requestIgnoreBatteryOptimization(it) }
                     },
                 )
+            }
+        }
+        item {
+            // v0.3.015：防杀加固引导卡（appops 放行）。普通 App 无权改自身 appops，
+            // 需电脑连一次 adb 执行两条命令（重启不掉、卸载重装才需重做）；
+            // 全部 ADB 装机步骤的完整清单见 docs/dev/新手机ADB一次性装机清单.md。
+            SettingCard {
+                Text(
+                    "防杀加固（appops 放行）",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "绕过 Android 12+ 幽灵进程杀手与厂商后台限制的最后一道闸。" +
+                        "应用无法自行修改，需电脑连一次 ADB 执行（重启不掉，卸载重装才需重做）：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                val appopsCmds = listOf(
+                    "adb shell cmd appops set my.bridge.com RUN_IN_BACKGROUND allow",
+                    "adb shell cmd appops set my.bridge.com RUN_ANY_IN_BACKGROUND allow",
+                )
+                appopsCmds.forEach { cmd ->
+                    Text(
+                        cmd,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                RoundedCornerShape(6.dp),
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+                Row {
+                    TextButton(onClick = {
+                        // 复制两条命令到剪贴板，电脑上直接粘贴执行
+                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                            as android.content.ClipboardManager
+                        cm.setPrimaryClip(
+                            android.content.ClipData.newPlainText("appops", appopsCmds.joinToString("\n"))
+                        )
+                        Toast.makeText(context, "已复制两条命令，电脑上粘贴执行即可", Toast.LENGTH_SHORT).show()
+                    }) { Text("复制两条命令", style = MaterialTheme.typography.bodySmall) }
+                }
             }
         }
         item {

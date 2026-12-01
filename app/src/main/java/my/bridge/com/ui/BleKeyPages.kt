@@ -51,6 +51,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import my.bridge.com.keepalive.KeepAliveUtils
 import my.bridge.com.blekey.BleKeyBroadcaster
 import my.bridge.com.blekey.BleKeyBroadcastService
 import my.bridge.com.blekey.BleKeyDeviceName
@@ -596,13 +597,20 @@ fun BleKeyPage() {
                 )
                 if (batteryOptimized) {
                     TextButton(onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
+                        // v0.3.015：升级为一键豁免——直接弹系统对话框「允许 Bridge 忽略电池优化吗？」
+                        // （ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS，权限已在 Manifest 声明），
+                        // 点允许即完成；个别 ROM 拦截对话框或非 Activity 上下文时回退跳设置列表页。
+                        val act = context as? android.app.Activity
+                        val done = act != null && KeepAliveUtils.requestIgnoreBatteryOptimization(act)
+                        if (!done) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
                         }
-                    }) { Text("去系统设置加入白名单", style = MaterialTheme.typography.bodySmall) }
+                    }) { Text("一键申请加入白名单", style = MaterialTheme.typography.bodySmall) }
                 }
             }
 

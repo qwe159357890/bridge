@@ -97,10 +97,13 @@ import my.bridge.com.R
 import my.bridge.com.jikong.BleDevice
 import my.bridge.com.jikong.JikongBleClient
 import my.bridge.com.jikong.JikongController
+import my.bridge.com.jikong.JikongExpenseSync
+import my.bridge.com.jikong.JikongExpenseStore
 import my.bridge.com.jikong.JikongPrefs
 import my.bridge.com.jikong.JikongProximityService
 import my.bridge.com.jikong.JikongSpeaker
 import my.bridge.com.jikong.JkMileageRecord
+import my.bridge.com.jikong.JkExpenseRecord
 import my.bridge.com.jikong.JikongStatsStore
 import my.bridge.com.jikong.JikongStatsSync
 import my.bridge.com.jikong.SpeedDash
@@ -193,7 +196,10 @@ private fun resolveDarkTheme(context: android.content.Context, mode: Int): Boole
  * 极空保护板页面（主页第 6 个 Tab，组网之后）。
  *
  * 复刻极空官方 APP（JK BMS）三页结构：首页（仪表盘）/ 实时状态（详细数据）/ 参数设置；
- * v0.2.85 在实时状态与参数设置之间新增第 4 页「统计」（里程台账/能耗曲线，自研扩展）。
+ * v0.2.85 在实时状态与参数设置之间新增第 4 页「里程统计」（里程台账/能耗曲线，自研扩展，
+ * 原名「统计」，v0.2.16x 改名以与花费统计区分）；
+ * v0.2.16x 新增第 5 页「花费统计」（维修/保养花费台账，不含充电），
+ * 且未连接保护板时也可从扫描界面入口进入记录。
  * 数据字段偏移已按真机字节逐字段校准确认（peff74/BHP1000 偏移）。
  */
 @Composable
@@ -202,8 +208,11 @@ fun JikongPage() {
     val controller = remember { JikongController.instance }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // 主 Tab：首页 / 实时状态 / 统计 / 参数设置（首页在最左，默认首页）
+    // 主 Tab：首页 / 实时状态 / 里程统计 / 花费统计 / 参数设置（首页在最左，默认首页）
     var tab by remember { mutableIntStateOf(0) }
+
+    // v0.2.16x：未连接时「记一笔维修花费」入口的花费页开关（花费记录不依赖保护板连接）
+    var showExpense by remember { mutableStateOf(false) }
 
     // 扫描结果：从 controller 读进程级暂存（切页不丢失）；扫描中/连接中为页面级瞬态
     var scanning by remember { mutableStateOf(false) }
@@ -450,6 +459,11 @@ fun JikongPage() {
     // v0.2.91：已连接且不在首页 Tab 时，第一次按返回先回首页 Tab，再走梯子逻辑
     var lastBackAt by remember { mutableStateOf(0L) }
     BackHandler {
+        // v0.2.16x：未连接花费页打开时，返回键先回扫描界面
+        if (!controller.status.connected && showExpense) {
+            showExpense = false
+            return@BackHandler
+        }
         if (controller.status.connected && tab != 0) {
             tab = 0
             return@BackHandler
@@ -466,6 +480,10 @@ fun JikongPage() {
     androidx.compose.runtime.CompositionLocalProvider(LocalJkColors provides colors) {
         Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
             if (!controller.status.connected) {
+                if (showExpense) {
+                    // v0.2.16x：未连接时的花费统计页（全屏 + 返回行；记录不依赖保护板连接）
+                    ExpenseView(controller, onBack = { showExpense = false })
+                } else {
                 // 未连接：主题/连接状态栏保留在顶部（此时无首页可承载），下方扫描/连接界面
                 ConnectionBar(
                     connected = false,
@@ -475,20 +493,33 @@ fun JikongPage() {
                     onDisconnect = { controller.disconnect() },
                 )
                 // 未连接：扫描/连接界面（扫描结果读 controller 进程级暂存，切页不丢失）
-                ScanConnectView(
-                    devices = controller.cachedDevices,
-                    scanning = scanning,
-                    connecting = connecting,
-                    lastScanAt = controller.lastScanAt,
-                    showAll = showAll,
-                    onShowAllChange = { showAll = it },
-                    onScan = { doScan() },
-                    onConnect = { doConnect(it) },
-                    defaultMac = JikongPrefs.defaultMac(context),
-                    nicknameOf = { JikongPrefs.nickname(context, it) },
-                )
+                Column(Modifier.weight(1f)) {
+                    ScanConnectView(
+                        devices = controller.cachedDevices,
+                        scanning = scanning,
+                        connecting = connecting,
+                        lastScanAt = controller.lastScanAt,
+                        showAll = showAll,
+                        onShowAllChange = { showAll = it },
+                        onScan = { doScan() },
+                        onConnect = { doConnect(it) },
+                        defaultMac = JikongPrefs.defaultMac(context),
+                        nicknameOf = { JikongPrefs.nickname(context, it) },
+                    )
+                }
+                // v0.2.16x：未连接也能记维修花费（在修理店可能连不上保护板）
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { showExpense = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                ) {
+                    Text("记一笔维修花费（无需连接保护板）→", fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                }
             } else {
-                // 已连接：底部导航四页；连接状态栏只在首页滚动内容内显示并随上滑消失（v0.2.67）
+                // 已连接：底部导航五页；连接状态栏只在首页滚动内容内显示并随上滑消失（v0.2.67）
                 Column(modifier = Modifier.weight(1f)) {
                     when (tab) {
                         0 -> HomeView(
@@ -500,7 +531,8 @@ fun JikongPage() {
                         )
                         1 -> RealtimeView(controller)
                         2 -> StatsView(controller)
-                        3 -> SettingsView(controller, dashEnabled = dashEnabled, onDashToggle = toggleDash)
+                        3 -> ExpenseView(controller)
+                        4 -> SettingsView(controller, dashEnabled = dashEnabled, onDashToggle = toggleDash)
                     }
                 }
                 // 底部导航栏
@@ -510,13 +542,15 @@ fun JikongPage() {
     }
 }
 
-// ==================== 底部导航栏（极简图标版：首页/实时状态/统计/参数设置，首页最左） ====================
+// ==================== 底部导航栏（极简图标版：首页/实时状态/里程统计/花费统计/参数设置，首页最左） ====================
 // v0.2.70：改用用户提供的图标（assets/icons/*.svg → res/drawable VectorDrawable，填充风格），
-// 颜色由 Icon tint 统一控制（选中绿 / 未选中灰）；v0.2.85 第 3 位新增「统计」（ic_jk_stats）。
+// 颜色由 Icon tint 统一控制（选中绿 / 未选中灰）；v0.2.85 第 3 位新增「里程统计」（ic_jk_stats）；
+// v0.2.16x 第 4 位新增「花费统计」（ic_jk_cost，¥ 字形自绘）。
 private val JkTabs = listOf(
     R.drawable.ic_jk_home,
     R.drawable.ic_jk_realtime,
     R.drawable.ic_jk_stats,
+    R.drawable.ic_jk_cost,
     R.drawable.ic_jk_settings,
 )
 
@@ -2590,7 +2624,7 @@ private fun StatsView(controller: JikongController) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         // ---- 标题行 ----
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("统计", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
+            Text("里程统计", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
             Spacer(Modifier.weight(1f))
             Box(Modifier.size(7.dp).background(if (demoMode) c.amber else c.green, CircleShape))
             Spacer(Modifier.width(5.dp))
@@ -3039,6 +3073,474 @@ private fun JkStatsRow(
                 }
             }
         }
+        // 删除
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "✕", fontSize = 13.sp, color = c.gray,
+            modifier = Modifier.clickable(onClick = onDelete).padding(4.dp),
+        )
+    }
+}
+
+// ==================== 花费统计页（v0.2.16x：维修/保养花费台账，不含充电） ====================
+
+/** 类别徽标描边色（区分类别一目了然；内容色走 JkColors，不引入新配色）。 */
+private fun jkCategoryColor(cat: String, c: JkColors): androidx.compose.ui.graphics.Color = when (cat) {
+    "换轮胎" -> c.blue
+    "刹车" -> c.cyan
+    "电池相关" -> c.green
+    "电机控制器" -> c.amber
+    else -> c.gray
+}
+
+@OptIn(ExperimentalMaterial3Api::class)   // v0.2.92 同款 DateRangePicker（自定义时间段）
+@Composable
+private fun ExpenseView(controller: JikongController, onBack: (() -> Unit)? = null) {
+    val c = LocalJkColors.current
+    val context = LocalContext.current
+
+    var recordsVersion by remember { mutableIntStateOf(0) } // 记录集版本（增删/同步后自增驱动重读）
+    var syncing by remember { mutableStateOf(false) }
+    var amountText by remember { mutableStateOf("") }
+    var noteText by remember { mutableStateOf("") }
+    var catIdx by remember { mutableIntStateOf(0) }          // 选中类别（chips 单选，默认第一个）
+
+    // 花费记录与保护板连接无关（未连接入口与本页共用同一份本地存储）
+    val records = remember(recordsVersion) { JikongExpenseStore.records(context) }
+    val pending = remember(recordsVersion) { JikongExpenseStore.unsyncedCount(context) }
+
+    // 概要：累计 / 本月 / 笔数（本月 = 本地当月 1 号零点起）
+    val total = records.sumOf { it.amountY.toDouble() }.toFloat()
+    val monthStart = remember {
+        java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+    val monthTotal = records.filter { it.ts >= monthStart }.sumOf { it.amountY.toDouble() }.toFloat()
+
+    // ---- 动作 ----
+    val onAdd: () -> Unit = {
+        val amount = amountText.toFloatOrNull()
+        if (amount == null || amount <= 0f) {
+            Toast.makeText(context, "请输入有效的金额", Toast.LENGTH_SHORT).show()
+        } else {
+            JikongExpenseStore.add(context, JikongExpenseStore.CATEGORIES[catIdx], amount, noteText)
+            amountText = ""
+            noteText = ""
+            recordsVersion++
+            // 录入后静默自动同步一次（失败不打扰，保留待同步标记）
+            JikongExpenseSync.sync(context, silent = true) { _, _ -> recordsVersion++ }
+            Toast.makeText(context, "已记录", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val onDelete: (String) -> Unit = { id ->
+        val needTombstone = JikongExpenseStore.delete(context, id)
+        if (needTombstone) JikongExpenseStore.enqueueDelete(context, id)
+        recordsVersion++
+        // 已同步行删除 → 墓碑静默上行；未同步行仅动本地（无需同步）
+        if (needTombstone) JikongExpenseSync.sync(context, silent = true) { _, _ -> recordsVersion++ }
+    }
+    val onManualSync: () -> Unit = {
+        if (!syncing) {
+            syncing = true
+            JikongExpenseSync.sync(context, silent = false) { _, msg ->
+                syncing = false
+                recordsVersion++
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        // 返回行（仅未连接入口进入时显示；连接后走底部 Tab 无需返回）
+        if (onBack != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "← 返回连接", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.green,
+                    modifier = Modifier.clickable(onClick = onBack).padding(vertical = 6.dp),
+                )
+                Spacer(Modifier.weight(1f))
+                Text("维修花费 · 不含充电", fontSize = 11.sp, color = c.gray)
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        // ---- 标题行 ----
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("花费统计", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
+            Spacer(Modifier.weight(1f))
+            val connected = controller.status.connected
+            Box(Modifier.size(7.dp).background(if (connected) c.green else c.amber, CircleShape))
+            Spacer(Modifier.width(5.dp))
+            Text(
+                if (connected) "已连接 · JK-BMS" else "未连接 · 照常可记录",
+                fontSize = 11.sp, color = if (connected) c.gray else c.amber,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+
+        // ---- 概要卡（累计 / 本月 / 笔数）----
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = c.card)) {
+            Column(Modifier.padding(12.dp)) {
+                Row {
+                    JkSumCell(
+                        "累计花费",
+                        if (records.isEmpty()) "--" else "%.2f".format(total), "元",
+                        highlight = true, c = c,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    JkSumCell("本月花费", if (monthTotal > 0f) "%.2f".format(monthTotal) else "--", "元", c = c)
+                    Spacer(Modifier.width(8.dp))
+                    JkSumCell("记录笔数", records.size.toString(), "笔", c = c)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        // ---- 阶段统计（同里程统计：一周/一月/一季度/一年/自定义，默认近一月）----
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = c.card)) {
+            Column(Modifier.padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("阶段统计", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+                    Spacer(Modifier.weight(1f))
+                    Text("按记录时间归属", fontSize = 10.sp, color = c.gray)
+                }
+                Spacer(Modifier.height(8.dp))
+                val ranges = remember {
+                    listOf("一周" to 7L, "一月" to 30L, "一季度" to 90L, "一年" to 365L)
+                }
+                var stageIdx by remember { mutableStateOf(1) }   // 默认近一月
+                var showRangePicker by remember { mutableStateOf(false) }
+                var customRange by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ranges.forEachIndexed { i, (label, _) ->
+                        val sel = i == stageIdx
+                        Text(
+                            label,
+                            fontSize = 12.sp,
+                            color = if (sel) c.onfill else c.gray,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .background(if (sel) c.green else c.bg, RoundedCornerShape(14.dp))
+                                .clickable { stageIdx = i }
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
+                        if (i < ranges.lastIndex) Spacer(Modifier.width(6.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    val selCustom = stageIdx == ranges.size
+                    Text(
+                        "自定义",
+                        fontSize = 12.sp,
+                        color = if (selCustom) c.onfill else c.gray,
+                        fontWeight = if (selCustom) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .background(if (selCustom) c.green else c.bg, RoundedCornerShape(14.dp))
+                            .clickable {
+                                stageIdx = ranges.size
+                                showRangePicker = true
+                            }
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+                if (stageIdx == ranges.size) {
+                    customRange?.let { r ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "自定义区间：${JkDateFmt.format(r.first)} ~ ${JkDateFmt.format(r.second)}",
+                            fontSize = 10.sp, color = c.cyan,
+                        )
+                    }
+                    if (showRangePicker) {
+                        val pickerState = rememberDateRangePickerState(
+                            initialSelectedStartDateMillis = customRange?.first,
+                            initialSelectedEndDateMillis = customRange?.second,
+                        )
+                        Dialog(onDismissRequest = { showRangePicker = false }) {
+                            Surface(shape = RoundedCornerShape(14.dp), color = c.card) {
+                                MaterialTheme(
+                                    colorScheme = if (c.bg.luminance() < 0.5f) darkColorScheme() else lightColorScheme(),
+                                ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(
+                                        "选择自定义时间段",
+                                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    DateRangePicker(
+                                        state = pickerState,
+                                        showModeToggle = false,
+                                        title = null,
+                                        headline = null,
+                                        modifier = Modifier.height(420.dp),
+                                    )
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        TextButton(onClick = { showRangePicker = false }) {
+                                            Text("取消", color = c.gray)
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                val s0 = pickerState.selectedStartDateMillis
+                                                val s1 = pickerState.selectedEndDateMillis
+                                                if (s0 != null && s1 != null) {
+                                                    customRange = Pair(s0, s1)
+                                                    stageIdx = ranges.size
+                                                }
+                                                showRangePicker = false
+                                            },
+                                            enabled = pickerState.selectedEndDateMillis != null,
+                                        ) {
+                                            Text(
+                                                "确定",
+                                                color = if (pickerState.selectedEndDateMillis != null) c.green else c.gray,
+                                            )
+                                        }
+                                    }
+                                }
+                                }   // MaterialTheme
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                // v0.2.92 同款区间口径：自定义 → [start, end+1天)；预设 → 近 N 天
+                val dayMs = 24 * 3600_000L
+                val range = customRange
+                val stageRecs = if (stageIdx == ranges.size) {
+                    if (range == null) emptyList()
+                    else {
+                        val start = jkLocalDayStart(range.first)
+                        val end = jkLocalDayStart(range.second) + dayMs
+                        records.filter { it.ts >= start && it.ts < end }
+                    }
+                } else {
+                    val cutoff = System.currentTimeMillis() - ranges[stageIdx].second * dayMs
+                    records.filter { it.ts >= cutoff }
+                }
+                val stageTotal = stageRecs.sumOf { it.amountY.toDouble() }.toFloat()
+                val stageAvg = if (stageRecs.isNotEmpty()) stageTotal / stageRecs.size else 0f
+                Row {
+                    JkSumCell("阶段花费", if (stageTotal > 0f) "%.2f".format(stageTotal) else "--", "元",
+                        highlight = true, c = c)
+                    Spacer(Modifier.width(8.dp))
+                    JkSumCell("阶段笔数", stageRecs.size.toString(), "笔", c = c)
+                    Spacer(Modifier.width(8.dp))
+                    JkSumCell("平均每笔", if (stageAvg > 0f) "%.2f".format(stageAvg) else "--", "元", c = c)
+                }
+                if (stageRecs.isEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (stageIdx == ranges.size && range == null) "请先选择起止日期"
+                        else "该时间段内还没有记录",
+                        fontSize = 10.sp, color = c.gray,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        // ---- 录入卡（不要求连接保护板；金额 + 类别 chips + 备注）----
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = c.card)) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("录入花费", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+                    Spacer(Modifier.weight(1f))
+                    Text("手动输入 · 未连接也可记", fontSize = 11.sp, color = c.gray)
+                }
+                Spacer(Modifier.height(10.dp))
+                // 类别 chips 单选（横向可滚动防换行挤压）
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                ) {
+                    JikongExpenseStore.CATEGORIES.forEachIndexed { i, cat ->
+                        val sel = i == catIdx
+                        Text(
+                            cat,
+                            fontSize = 12.sp,
+                            color = if (sel) c.onfill else c.gray,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .background(if (sel) c.green else c.bg, RoundedCornerShape(14.dp))
+                                .clickable { catIdx = i }
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
+                        if (i < JikongExpenseStore.CATEGORIES.lastIndex) Spacer(Modifier.width(6.dp))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("金额（元）", fontSize = 11.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = c.green,
+                            unfocusedBorderColor = c.divider,
+                            focusedTextColor = c.text,
+                            unfocusedTextColor = c.text,
+                            cursorColor = c.green,
+                            focusedContainerColor = c.bg,
+                            unfocusedContainerColor = c.bg,
+                        ),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Button(
+                        onClick = onAdd,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.green,
+                            contentColor = c.onfill,
+                        ),
+                        modifier = Modifier.height(52.dp),
+                    ) {
+                        Text("记一笔", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it.take(60) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("备注（可选，如：前轮真空胎）", fontSize = 11.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = c.green,
+                        unfocusedBorderColor = c.divider,
+                        focusedTextColor = c.text,
+                        unfocusedTextColor = c.text,
+                        cursorColor = c.green,
+                        focusedContainerColor = c.bg,
+                        unfocusedContainerColor = c.bg,
+                    ),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "记录三轮车使用过程中的维修保养花费（换轮胎、刹车等）。充电花费不用在此录入——" +
+                        "里程统计页会按电费单价自动计算。记录先存本机，稍后自动或手动同步服务端留档。",
+                    fontSize = 10.sp, color = c.gray, lineHeight = 15.sp,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        // ---- 记录台账（固定高度，最新在最上）----
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = c.card)) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("记录台账", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+                        Text("${records.size} 条 · 新在上 · 存本机", fontSize = 10.sp, color = c.gray)
+                    }
+                    Button(
+                        onClick = onManualSync,
+                        enabled = pending > 0 && !syncing,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.blue,
+                            contentColor = Color.White,
+                            disabledContainerColor = c.track,
+                            disabledContentColor = c.gray,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Text(
+                            if (syncing) "同步中…" else if (pending > 0) "⇅ 同步 $pending 条" else "已同步",
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                if (records.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                        Text("还没有记录，先在上方记一笔", fontSize = 12.sp, color = c.gray)
+                    }
+                } else {
+                    // 固定高度 + 内部滑动（同里程台账：规避 LazyColumn 无界高度塌缩）
+                    LazyColumn(Modifier.fillMaxWidth().height(264.dp)) {
+                        val display = records.indices.reversed().map { records[it] }
+                        itemsIndexed(display) { _, rec ->
+                            JkExpenseRow(rec, c) { onDelete(rec.id) }
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        // ---- 口径说明 ----
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = c.card)) {
+            Column(Modifier.padding(14.dp)) {
+                Text("口径说明", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "本页只统计三轮车使用过程中的维修保养花费（换轮胎、刹车、电池相关、电机控制器等），" +
+                        "不包含充电花费——充电花费在「里程统计」页按电费单价自动计算。" +
+                        "记录存本机、同步服务端留档（按记录 id 幂等，重复上传安全）；" +
+                        "删除已同步记录时服务端留档一并软删。",
+                    fontSize = 11.sp, color = c.gray, lineHeight = 16.sp,
+                )
+            }
+        }
+    }
+}
+
+/** 一行花费台账记录（日期/未同步徽标 | 类别 + 备注 | 金额 | 删除）。 */
+@Composable
+private fun JkExpenseRow(rec: JkExpenseRecord, c: JkColors, onDelete: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 日期列
+        Column(Modifier.width(56.dp)) {
+            Text(JkDateFmt.format(Date(rec.ts)), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+            Text(JkTimeFmt.format(Date(rec.ts)), fontSize = 9.sp, color = c.gray)
+            if (!rec.synced) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "未同步",
+                    fontSize = 8.sp, color = c.amber,
+                    modifier = Modifier.border(1.dp, c.amber, RoundedCornerShape(4.dp)).padding(horizontal = 3.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        // 类别徽标 + 备注
+        Column(Modifier.weight(1f)) {
+            Text(
+                rec.category,
+                fontSize = 10.sp,
+                color = jkCategoryColor(rec.category, c),
+                modifier = Modifier.border(
+                    1.dp, jkCategoryColor(rec.category, c), RoundedCornerShape(4.dp),
+                ).padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+            if (rec.note.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    rec.note, fontSize = 10.sp, color = c.gray,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        // 金额列
+        Text("¥%.2f".format(rec.amountY), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.text)
         // 删除
         Spacer(Modifier.width(6.dp))
         Text(

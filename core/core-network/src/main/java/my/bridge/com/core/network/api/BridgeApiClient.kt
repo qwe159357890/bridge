@@ -161,6 +161,20 @@ class BridgeApiClient(
     )
 
     /**
+     * 极空花费台账批量同步（花费统计页 v0.2.16x）。
+     * 服务端按 (device_id, record_id) 幂等 upsert；失败抛异常，调用方保留待同步标记。
+     */
+    suspend fun syncExpense(
+        deviceId: String,
+        token: String?,
+        records: List<BridgeApi.ExpenseRecord>,
+    ): BridgeApi.ExpenseSyncResponse = api().syncExpense(
+        deviceId,
+        token,
+        BridgeApi.ExpenseSyncRequest(records = records),
+    )
+
+    /**
      * edge-tts 在线语音合成（极空播报 v0.2.90）：服务端合成 mp3（响度归一化后返回）。
      * 失败抛异常（网络/HTTP），调用方回退本地 TTS；调用方负责关闭响应体。
      */

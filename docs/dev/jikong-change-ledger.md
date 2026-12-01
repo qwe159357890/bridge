@@ -17,6 +17,74 @@
 
 ---
 
+### v0.3.014 新增「花费统计」页 + 「统计」改名「里程统计」（2026-12-01 实施）
+
+**背景（用户 12-01 需求 + 三项拍板）**：极空页原「统计」Tab 承担里程台账/电耗/充电花费统计；
+用户要求改名「里程统计」，并新建「花费统计」页记录三轮车使用过程中的维修保养花费
+（换轮胎、刹车等，**不含充电**——充电花费已在里程统计按电费单价计算）。拍板：
+① 同步服务端留档（照里程台账完整四层模式）② **未连接保护板也能记**（扫描界面加入口）
+③ 类别用预设 chips（换轮胎/刹车/电池相关/电机控制器/其他 + 可选备注）。
+
+**改动清单（全新增为主，改动点全部为「追加式」，无删改既有逻辑）**：
+
+1. **手机端新增**：
+   - `JikongExpenseStore.kt`：本地存储（SharedPreferences `jikong_config` + org.json，
+     键 `jikong_expense_records`/`jikong_expense_pending_deletes`，JikongStatsStore 同款范式，
+     幂等 id + 墓碑删除，MAX_RECORDS=2000）；
+   - `JikongExpenseSync.kt`：同步器（JikongStatsSync 同款：静默自动 + 手动兜底 + 防抖）；
+   - `res/drawable/ic_jk_cost.xml`：¥ 字形 Tab 图标（自绘，tint 控色）。
+2. **手机端改动**：
+   - `JikongPages.kt`：① `JkTabs` 第 4 位插 `ic_jk_cost`，`when(tab)` 加 `3 -> ExpenseView`、
+     设置挪 `4`；② StatsView 标题「统计」→「里程统计」（L2599）；③ 新增 `ExpenseView`
+     （概要三卡/阶段统计 chips+DateRangePicker/录入卡（金额+类别 chips+备注，不要求连接）/
+     台账 LazyColumn 264dp/口径说明）+ `JkExpenseRow` + `jkCategoryColor`；④ 未连接分支加
+     「记一笔维修花费（无需连接保护板）→」入口（`showExpense` 状态 + 返回行 + BackHandler 优先回扫描）；
+   - `BridgeApplication.onCreate`：追加 `JikongExpenseSync.attach`（与 JikongStatsSync 同处）；
+   - `BridgeApi.kt`/`BridgeApiClient.kt`：追加 `ExpenseRecord/ExpenseSyncRequest/ExpenseSyncResponse`
+     + `POST api/jikong/expense/sync`（X-Device-Id/X-Device-Token 头，与 odometer 同款）。
+3. **服务端**：新增 `app/core/expense_store.py`（表 `jk_expense_records`：category VARCHAR(32)/
+   amount DOUBLE/note VARCHAR(255)/deleted/sync_time，UNIQUE (device_id, record_id)，自动建库建表）；
+   `api/v1/jikong.py` 追加 `POST /expense/sync`（设备头鉴权 + 503 转译）与
+   `GET /{device_id}/expense`（管理侧只读 + 分类小计汇总）；`main.py` 五处装配 expense_store。
+4. **管理后台**：`api/jikong.ts` 追加 `getJikongExpense`；`views/jikong/index.vue` tabDefs 改
+   「里程统计」+ 插「花费统计」Tab（tab 3，设置顺延为 v-else=4），新增概要三卡/分类小计/台账区块。
+5. **版本**：`build.gradle.kts` 3013/0.3.013 → **3014/0.3.014**。
+
+**关键语义**：花费记录与保护板连接完全无关（未连接入口与连接后 Tab 共用同一本地存储）；
+同步只依赖与服务器的网络；删除已同步记录走墓碑软删（服务端留档 deleted=1）。
+
+**回滚配方**：删 3 个新增文件（JikongExpenseStore/JikongExpenseSync/ic_jk_cost.xml）+
+expense_store.py；还原 JikongPages.kt（JkTabs 去 ic_jk_cost、when(tab) 设置回 3、标题回「统计」、
+删 ExpenseView/JkExpenseRow/jkCategoryColor/未连接入口/showExpense/BackHandler 分支）、
+BridgeApplication/BridgeApi/BridgeApiClient/jikong.py/main.py/jikong.ts/index.vue 的追加段、
+build.gradle.kts 版本号回 3013/0.3.013。本地数据键 `jikong_expense_*` 可保留（不影响回滚后运行）。
+
+**触发信号**：
+① 手机记一笔后服务端 `jk_expense_records` 无新行 → 查 `JkExpenseSync` 日志（TAG=JkExpenseSync）
+   与服务端 `/api/jikong/expense/sync` 是否 401/503；
+② 未连接入口录入后连接，花费 Tab 里看不到该条 → 检查是否误把两处入口写成了不同存储键；
+③ 后台花费 Tab 空态但手机已同步 → 查 GET `/api/jikong/{id}/expense` 与 MySQL 连接（503 转译）。
+
+**验证**：`gradlew assembleDebug` 编译通过（63,135,305 字节），aapt 验证
+`versionCode='3014' versionName='0.3.014'` ✓；服务端 `uv run python -c "import app.main"` 冒烟通过；
+admin `npm run build` 通过。
+
+**部署与联调（2026-12-01 已完成）**：
+- 服务端 3 文件已 scp 到 mbh `/home/qwe159357/software/appClient/server`（旧版备份在
+  `backup_20261201_expense/`），`supervisorctl restart appclient:appclient-server` 后
+  `/health` 正常（4 设备重新注册），启动日志确认 `jk_expense_records` schema 自动建好
+  （root@86.74.128.24/bridge）；
+- 管理后台 dist 已部署（旧版备份 `admin/dist_bak_20261201/`），nginx 15443 返回 200 且
+  提供新构建 `index-64jDae_V.js`；
+- **服务端全链路联调通过**（用一加真机 device_id+token 模拟设备）：写 2 条
+  `inserted=2`、同 id 重传 `updated=1`（幂等无重复行）、墓碑软删生效（管理端不可见）、
+  `GET expense` 汇总正确（total/count/by_category）、伪造设备被 401「设备鉴权失败」、
+  测试行已物理清理；
+- 手机已装 v0.3.014（dumpsys 验证 versionCode=3014）；手机端 UI 录入→同步的实机走查
+  由用户日常使用中自行验证（服务端路径已全部实测覆盖）。
+
+---
+
 ### v0.2.137 音量提升「智能检测」排除音频中继（2026-11-13 实施）
 
 **背景（用户 11-13 反馈 + 代码推演）**：极空播报「提升音量」的智能检测，本意是「无**其他程序**在播放才提升」。但音频中继（AudioRelayService）的 AudioTrack 用 `USAGE_MEDIA` 且只要开始收流就一直处于 `PLAYSTATE_PLAYING`（对端静音也持续输出低频底噪），被 `isOtherAppPlaying` 遍历 `activePlaybackConfigurations` 时命中 `USAGE_MEDIA` 误判为「其他程序在播放」→ 极空播报永不提升音量。而 v0.2.124 的排除机制只排除了极空自己的播报 MediaPlayer（`JikongSpeaker.isSelfPlaying()`），未覆盖中继。

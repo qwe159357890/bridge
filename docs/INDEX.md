@@ -49,6 +49,7 @@
 | [jikong-change-ledger.md](dev/jikong-change-ledger.md) | **极空（JK BMS）改前留档台账**（§一 = 当前生效回退锚点：**v0.2.82 对齐官方握手序列**（HIGH 优先级 + 80ms 发现服务 + CCCD 后 40ms 官方 21B 握手帧 + MTU 517），回退标记 = git 快照 `cacc8f5`（=v0.2.81），一条命令回滚配方 + 触发回滚信号；§二 = 历史改动登记。**极空相关改动前先更新此台账**） |
 | [ble-key-change-ledger.md](dev/ble-key-change-ledger.md) | **蓝牙钥匙改前留档台账**（4 处既有文件改动点 + 插入锚点 + 回滚配方 + 触发回滚信号 + 发布面；**改前原文待 P0/P1 动手时逐字回填**，设计见 `research/ble-key-broadcast.md`） |
 | [蓝牙钥匙息屏断连修复里程碑.md](dev/蓝牙钥匙息屏断连修复里程碑.md) | **蓝牙钥匙息屏断连修复里程碑（v0.3.009→v0.3.012）**（问题→观测工具链→ColorOS 节流实锤→误断电实锤→深睡验证→250ms 根治→2.6 小时 soak 统计→经验沉淀；ESP 端零改动） |
+| [新手机ADB一次性装机清单.md](dev/新手机ADB一次性装机清单.md) | **新手机 ADB 一次性装机清单**（v0.3.015：连一次 ADB 跑完装机全流程——安装 / WRITE_SECURE_SETTINGS / appops 防杀放行 / 未知来源 / 运行时权限批量预授 / 验证；附 adb 做不了的手动项与诊断命令；换新机先看这里） |
 | coding-style.md | 代码规范（待补充） |
 | git-workflow.md | Git 协作规范（待补充） |
 | commit-convention.md | 提交信息规范（待补充） |

@@ -49,6 +49,33 @@
 
 ---
 
+## 附录 6：appops 防杀放行（v0.3.015，2026-12-01）
+
+> 源起：ServerBox（手机跑 Linux 服务器的 APK）实测文章带来的对照——其「三层组合拳」中
+> appops 放行是本项目此前唯一缺失的硬手段。与 ServerBox 的做法一致：普通 App 无权改自身
+> appops，只能经电脑 adb 一次性执行。
+
+**机制**：`cmd appops set <pkg> RUN_IN_BACKGROUND allow` 与
+`RUN_ANY_IN_BACKGROUND allow`。绕过 Android 12+ **Phantom Process Killer**（幽灵进程杀手，
+专杀子进程，如 ffmpeg 拉流这类 fork 进程）与厂商后台执行限制；对 ColorOS 这类激进 ROM 的
+后台杀进程有实际缓解（蓝牙钥匙息屏停播即 ColorOS 后台策略所致，见
+`dev/蓝牙钥匙息屏断连修复里程碑.md`）。
+
+**生效范围**：重启不掉，**卸载重装才失效**（与 WRITE_SECURE_SETTINGS 同寿）。
+
+**落地形式**（三处）：
+1. 保活设置页新增「防杀加固」引导卡（`ui/SettingsPages.kt`，v0.3.015）：展示两条命令 +
+   一键复制，指向 `docs/dev/新手机ADB一次性装机清单.md`；
+2. 蓝牙钥匙页「系统限制」卡的电池优化按钮升级为一键豁免系统对话框
+   （`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`，`ui/BleKeyPages.kt`；保活设置页原本就有，
+   借鉴 `KeepAliveUtils.requestIgnoreBatteryOptimization`，ROM 拦截时回退跳设置列表）；
+3. 装机清单文档收录完整命令与验证方法（`docs/dev/新手机ADB一次性装机清单.md`）。
+
+**注意**：appops 无法在 App 内检测自身状态（需 shell 权限），引导卡不做状态显示，
+装机清单的验证段用 `cmd appops get` 确认。
+
+---
+
 ## 附录：蓝牙耳机按键监听（已剥离，2026-10-28）
 
 > 本节记录「蓝牙耳机媒体按键监听」功能的完整调研结论与经验教训。该功能已按用户决策

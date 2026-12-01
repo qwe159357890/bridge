@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 花费统计 Tab 图标（v0.2.16x 自绘「¥」字形，与 ic_jk_* 系列同为填充风格）；颜色由 Icon tint 统一控制 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M270,230 L356,230 L512,478 L668,230 L754,230 L512,570 Z M468,470 L556,470 L556,820 L468,820 Z M330,592 L694,592 L694,672 L330,672 Z M330,724 L694,724 L694,804 L330,804 Z" />
+</vector>

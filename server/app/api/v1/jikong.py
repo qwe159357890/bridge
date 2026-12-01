@@ -1,9 +1,12 @@
-"""极空 BMS REST 接口：管理侧查询设备极空状态 + 下发远程控制命令 + 里程台账同步。
+"""极空 BMS REST 接口：管理侧查询设备极空状态 + 下发远程控制命令 + 台账同步。
 
 - ``GET  /api/jikong/{device_id}``          查询设备最新极空 BMS 状态快照
 - ``POST /api/jikong/{device_id}/control``  下发控制命令（MOS/均衡/写参数）
 - ``POST /api/jikong/odometer/sync``        设备端里程台账批量同步（设备头鉴权，
   MySQL 幂等 upsert，v0.2.85；删除走 deleted=1 墓碑）
+- ``POST /api/jikong/expense/sync``         设备端花费台账批量同步（v0.2.16x，
+  与里程台账同款模式；维修/保养花费，不含充电）
+- ``GET  /api/jikong/{device_id}/expense``  管理侧只读查询花费台账（v0.2.16x）
 
 控制命令本质是向设备下发一条 jikong_* 命令（经既有的命令下发链路），
 由客户端 CommandModule 执行器转成 BLE 写帧发给保护板。
@@ -18,6 +21,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from app.api.v1.admin import require_admin
+from app.core.expense_store import ExpenseRecord
 from app.core.odometer_store import OdometerRecord
 from app.schemas.ws import CommandData, Envelope
 
@@ -175,6 +179,101 @@ def sync_odometer(
             detail="里程台账存储暂不可用，请稍后重试",
         ) from e
     return OdometerSyncResponse(**result)
+
+
+# ----------------------------------------------------------------------
+# 花费台账同步（设备端上报，v0.2.16x；与里程台账同款四层模式）
+# ----------------------------------------------------------------------
+
+
+class ExpenseRecordIn(BaseModel):
+    """一条花费台账记录（deleted=True 时为删除墓碑，仅 record_id 有业务意义）。"""
+
+    record_id: str = Field(min_length=1, max_length=64, description="设备端唯一 id（录制后不变）")
+    ts: int = Field(default=0, ge=0, description="录入时刻 epoch 毫秒")
+    category: str = Field(default="其他", max_length=32, description="类别（换轮胎/刹车/电池相关/电机控制器/其他）")
+    amount: float = Field(default=0, ge=0, description="金额（元）")
+    note: str | None = Field(default=None, max_length=255, description="备注（可空）")
+    deleted: bool = Field(default=False, description="True=删除墓碑")
+
+
+class ExpenseSyncRequest(BaseModel):
+    """批量同步请求体（含墓碑；服务端按 (device_id, record_id) 幂等 upsert）。"""
+
+    records: list[ExpenseRecordIn] = Field(default_factory=list, max_length=200)
+
+
+class ExpenseSyncResponse(BaseModel):
+    received: int
+    inserted: int
+    updated: int
+
+
+@router.post("/expense/sync", response_model=ExpenseSyncResponse)
+def sync_expense(
+    body: ExpenseSyncRequest,
+    request: Request,
+    x_device_id: str | None = Header(default=None),
+    x_device_token: str | None = Header(default=None),
+) -> ExpenseSyncResponse:
+    """设备端花费台账批量同步（本地为准：服务端/MySQL 故障时设备端保留待同步标记重试）。"""
+    _check_device_auth(request, x_device_id, x_device_token)
+    store = request.app.state.expense_store
+    records = [
+        ExpenseRecord(
+            record_id=r.record_id,
+            ts_ms=r.ts,
+            category=r.category,
+            amount=r.amount,
+            note=r.note,
+            deleted=r.deleted,
+        )
+        for r in body.records
+    ]
+    try:
+        result = store.sync_batch(x_device_id or "", records)
+    except Exception as e:  # MySQL 连接/执行异常统一 503，设备端保留待同步标记
+        logger.error("花费台账存储不可用：%s", e)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="花费台账存储暂不可用，请稍后重试",
+        ) from e
+    return ExpenseSyncResponse(**result)
+
+
+# ----------------------------------------------------------------------
+# 花费台账查询（管理侧只读，v0.2.16x，后台「极空页 1:1 复刻」花费统计 Tab 用）
+# ----------------------------------------------------------------------
+
+
+@router.get("/{device_id}/expense", dependencies=[Depends(require_admin)])
+def get_jikong_expense(device_id: str, request: Request, limit: int = 500) -> dict:
+    """某设备花费台账（管理侧只读）：记录 + 汇总（总花费/笔数/分类小计，与手机花费页同口径）。"""
+    store = request.app.state.expense_store
+    try:
+        rows = store.list(device_id, limit=min(max(limit, 1), 2000))
+    except Exception as e:  # MySQL 不可用统一 503
+        logger.error("花费台账查询失败：device=%s %s", device_id, e)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="花费台账存储暂不可用",
+        ) from e
+    live = [r for r in rows if not r["deleted"]]
+    total = round(sum(r["amount"] for r in live), 2)
+    by_category: dict[str, dict[str, Any]] = {}
+    for r in live:
+        item = by_category.setdefault(r["category"], {"count": 0, "amount": 0.0})
+        item["count"] += 1
+        item["amount"] = round(item["amount"] + r["amount"], 2)
+    return {
+        "device_id": device_id,
+        "records": live,
+        "summary": {
+            "total": total,
+            "count": len(live),
+            "by_category": by_category,
+        },
+    }
 
 
 # ----------------------------------------------------------------------

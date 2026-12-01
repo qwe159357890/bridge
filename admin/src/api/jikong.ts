@@ -148,6 +148,35 @@ export function getJikongOdometer(deviceId: string): Promise<{ device_id: string
   })
 }
 
+// ==================== 花费台账（管理侧只读，v0.2.16x） ====================
+
+/** 一条花费记录（手机花费统计页录入并同步；deleted 已在服务端过滤，不再下发） */
+export interface JkExpenseRecord {
+  record_id: string
+  ts_ms: number
+  category: string
+  amount: number
+  note: string | null
+  deleted: boolean
+  sync_time: string
+}
+
+export interface JkExpenseSummary {
+  /** 累计花费（元） */
+  total: number
+  /** 记录笔数 */
+  count: number
+  /** 各分类小计：类别 → { count: 笔数, amount: 金额 } */
+  by_category: Record<string, { count: number; amount: number }>
+}
+
+export function getJikongExpense(deviceId: string): Promise<{ device_id: string; records: JkExpenseRecord[]; summary: JkExpenseSummary }> {
+  return request({
+    url: `/api/jikong/${deviceId}/expense`,
+    method: 'get',
+  })
+}
+
 // ==================== 极空控制命令 ====================
 
 export interface JikongControlParams {

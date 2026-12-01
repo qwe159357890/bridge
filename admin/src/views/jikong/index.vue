@@ -443,7 +443,65 @@
                 </div>
               </template>
 
-              <!-- ============ Tab 3：参数设置（v0.2.104：镜像可编辑，改动 jikong_set_config/set_speak 下发手机） ============ -->
+              <!-- ============ Tab 3：花费统计（只读，录入仍在手机端；v0.2.16x 与手机花费页对齐） ============ -->
+              <template v-else-if="tab === 3">
+                <!-- 概要（累计花费 / 本月花费 / 记录笔数；本月按本月 1 号零点起算） -->
+                <div v-if="expRecords.length" class="stats-summary">
+                  <div v-for="cell in expSummaryCells" :key="cell.label" class="sum-card" :style="{ background: c.card }">
+                    <div class="sum-val-row">
+                      <span class="sum-val" :style="{ color: cell.highlight ? c.green : c.text }">{{ cell.value }}</span>
+                      <span v-if="cell.value !== '--'" class="sum-unit">{{ cell.unit }}</span>
+                    </div>
+                    <div class="sum-label">{{ cell.label }}</div>
+                  </div>
+                </div>
+                <div v-else class="jk-card" style="padding: 14px; text-align: center">
+                  <span class="mini-label">暂无记录（在手机端花费统计页录入，同步后此处可见）</span>
+                </div>
+
+                <!-- 分类小计（服务端 summary.by_category） -->
+                <div v-if="expenseCats.length" class="jk-card" style="padding: 12px 14px">
+                  <div class="stats-head">
+                    <span style="font-weight: 600">分类小计</span>
+                    <span class="mini-label">不含充电（充电花费在里程统计按电费计算）</span>
+                  </div>
+                  <div class="dash-row2" style="padding: 10px 0 0">
+                    <div v-for="cat in expenseCats" :key="cat.name" class="dash-col stage-cell">
+                      <div class="sum-val-row">
+                        <span class="sum-val" :style="{ color: catColor(cat.name), fontSize: '16px' }">{{ cat.amount.toFixed(2) }}</span>
+                        <span class="sum-unit">元</span>
+                      </div>
+                      <div class="sum-label">{{ cat.name }}（{{ cat.count }} 笔）</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 记录台账（倒序，最新在上；行样式与里程台账一致） -->
+                <div class="jk-card" style="padding: 12px 0 10px">
+                  <div class="stats-head" style="padding: 0 14px 8px">
+                    <span style="font-weight: 600">记录台账</span>
+                    <span class="mini-label">{{ expRecords.length }} 条 · 新在上 · MySQL（手机已同步部分）</span>
+                  </div>
+                  <div class="rec-list">
+                    <div v-for="rec in expRecordsView" :key="rec.record_id" class="rec-row">
+                      <div class="rec-date">{{ rec.date }}<br>{{ rec.time }}</div>
+                      <div class="rec-delta">
+                        <span :style="{ border: `1px solid ${catColor(rec.category)}`, color: catColor(rec.category), padding: '1px 6px', borderRadius: '4px', fontSize: '11px' }">{{ rec.category }}</span>
+                      </div>
+                      <div class="rec-odo">
+                        <span :style="{ fontSize: '12px', color: c.text }">{{ rec.note || '—' }}</span>
+                      </div>
+                      <div class="rec-wh" :style="{ color: c.text }">¥{{ rec.amount.toFixed(2) }}</div>
+                    </div>
+                    <div v-if="!expRecordsView.length" class="empty-mini">暂无记录（在手机端花费统计页录入）</div>
+                  </div>
+                </div>
+                <div class="stats-note">
+                  口径：本页统计三轮车使用过程中的维修保养花费（换轮胎、刹车、电池相关、电机控制器等），不含充电——充电花费在「里程统计」按电费单价自动计算。记录由手机端录入并同步（按记录 id 幂等）；删除已同步记录时此处一并软删。
+                </div>
+              </template>
+
+              <!-- ============ Tab 4：参数设置（v0.2.104：镜像可编辑，改动 jikong_set_config/set_speak 下发手机） ============ -->
               <template v-else>
                 <div class="set-title">靠近自动连接</div>
                 <div class="jk-card" style="border-radius: 12px">
@@ -678,8 +736,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { getJikongState, getJikongOdometer, jikongControl,
+import { getJikongState, getJikongOdometer, getJikongExpense, jikongControl,
   type JikongStatus, type JkOdoRecord, type JkOdoSeg, type JkOdoSummary,
+  type JkExpenseRecord, type JkExpenseSummary,
 } from '@/api/jikong'
 import { listDevices } from '@/api/devices'
 import { useTargetDeviceStore } from '@/stores/targetDevice'
@@ -715,7 +774,9 @@ const svgWrap = (inner: string, vb = '0 0 1024 1024') =>
 const tabDefs = [
   { label: '首页', icon: svgWrap('<path d="M568 736v168H456V736h112m0-56H456c-30.9 0-56 25.1-56 56v224h224V736c0-30.9-25.1-56-56-56z"/><path d="M512 120l1.7 1.8 352 361.9H792V904H232V483.7h-73.7L512 120c-0.1 0 0 0 0 0m0-56c-15.4 0-30.7 6.3-41.9 18.8l-399 410.3c-7.1 8-9.3 19.7-4.6 30.1s14.8 16.5 25.5 16.5h84V904c0 30.9 25.1 56 56 56h560c30.9 0 56-25.1 56-56V539.7h84c10.7 0 20.9-6.2 25.5-16.5 4.7-10.4 2.5-22.1-4.6-30.1l-399-410.3C542.7 70.3 527.4 64 512 64z"/>') },
   { label: '实时', icon: svgWrap('<path d="M886.8 78.8H135.2c-54.2 0-98.4 44.2-98.4 98.4v565.4c0 54.2 44.2 98.4 98.4 98.4h751.6c54.2 0 98.4-44.2 98.4-98.4V177.2c0-54.2-44-98.4-98.4-98.4z m-751.6 60h751.6c21.2 0 38.4 17.2 38.4 38.4V438h-78.6L779 345.4a29.76 29.76 0 0 0-24.2-12.4h-0.4c-9.8 0.2-18.8 5-24.2 13L616 512.8 576.8 452c-5.4-8.6-14.8-13.8-25-13.8h-0.2c-10 0-19.4 5-25 13.4L466 543.2 360.4 319.6c-4.6-9.8-14.2-16.4-25.2-17.2-10.8-0.8-21.2 4.6-27.2 13.8l-93.6 145.6H96.8V177.2c0-21.2 17.2-38.4 38.4-38.4zM886.8 781H135.2c-21.2 0-38.4-17.2-38.4-38.4V521.8H231c10.2 0 19.8-5.2 25.2-13.8l73.2-113.8L434.8 617c4.6 9.8 14.2 16.4 25 17.2h2.2c10 0 19.4-5 25-13.4l64.4-97.4 38.4 60.2c5.4 8.4 14.8 13.6 24.8 13.8h0.4c9.8 0 19.2-4.8 24.8-13l116-169.2 51.6 70.6c5.6 7.8 14.6 12.4 24.2 12.4h93.8v244.6c-0.2 21-17.4 38.2-38.6 38.2z m-120-565.4c0-16.6 13.4-30 30-30H843c16.6 0 30 13.4 30 30s-13.4 30-30 30h-46.2c-16.6 0-30-13.4-30-30zM170.6 883.2h680.8v60H170.6v-60z"/>') },
-  { label: '统计', icon: svgWrap('<path d="M274.03 872.08H49.03a20.68 20.68 0 0 1-20.6-20.6V472a20.68 20.68 0 0 1 20.6-20.61H274.03a20.68 20.68 0 0 1 20.61 20.6v379.34a20.6 20.6 0 0 1-20.6 20.75z m-204.61-41.29h183.35V492.6H69.42z m579.34 41.29H424.27a20.68 20.68 0 0 1-20.6-20.6V325.18a20.68 20.68 0 0 1 20.6-20.6h224.63a20.68 20.68 0 0 1 20.61 20.6v526.14a20.53 20.53 0 0 1-20.6 20.75z m-204.03-41.29h183.35V346.08H444.88z m578.46 41.29H798.71a20.68 20.68 0 0 1-20.46-20.75V24.26a20.68 20.68 0 0 1 20.6-20.6h224.64a20.68 20.68 0 0 1 20.6 20.6V851.32a20.53 20.53 0 0 1-20.75 20.75z m-204.02-41.29h183.34V44.94h-183.2z m236.76 189.56H24.26a20.6 20.6 0 0 1 0-41.29h1031.67a20.6 20.6 0 1 1 0 41.29z"/>', '0 0 1080 1024') },
+  { label: '里程统计', icon: svgWrap('<path d="M274.03 872.08H49.03a20.68 20.68 0 0 1-20.6-20.6V472a20.68 20.68 0 0 1 20.6-20.61H274.03a20.68 20.68 0 0 1 20.61 20.6v379.34a20.6 20.6 0 0 1-20.6 20.75z m-204.61-41.29h183.35V492.6H69.42z m579.34 41.29H424.27a20.68 20.68 0 0 1-20.6-20.6V325.18a20.68 20.68 0 0 1 20.6-20.6h224.63a20.68 20.68 0 0 1 20.61 20.6v526.14a20.53 20.53 0 0 1-20.6 20.75z m-204.03-41.29h183.35V346.08H444.88z m578.46 41.29H798.71a20.68 20.68 0 0 1-20.46-20.75V24.26a20.68 20.68 0 0 1 20.6-20.6h224.64a20.68 20.68 0 0 1 20.6 20.6V851.32a20.53 20.53 0 0 1-20.75 20.75z m-204.02-41.29h183.34V44.94h-183.2z m236.76 189.56H24.26a20.6 20.6 0 0 1 0-41.29h1031.67a20.6 20.6 0 1 1 0 41.29z"/>', '0 0 1080 1024') },
+  // v0.2.16x：花费统计（¥ 字形，与客户端 ic_jk_cost 同源）
+  { label: '花费统计', icon: svgWrap('<path d="M270,230 L356,230 L512,478 L668,230 L754,230 L512,570 Z M468,470 L556,470 L556,820 L468,820 Z M330,592 L694,592 L694,672 L330,672 Z M330,724 L694,724 L694,804 L330,804 Z"/>') },
   { label: '设置', icon: svgWrap('<path d="M663.04 108.54l118.78 69.63c-5.63 34.3-13.82 111.62 16.9 165.89 31.74 55.81 105.47 88.06 137.21 99.33 3.07 19.97 6.14 48.64 6.14 69.12 0 18.94-3.07 46.59-6.14 69.12-32.26 11.78-104.96 43.52-137.22 99.84-31.23 54.78-23.04 132.1-16.9 165.89l-118.78 69.63c-28.16-23.04-89.09-67.58-150.53-67.58-61.95 0-123.9 45.06-151.04 67.58L242.18 847.87c5.63-34.3 13.82-111.62-16.9-165.89-31.74-55.81-105.47-88.06-137.21-99.33-3.07-19.97-6.14-48.64-6.14-69.12 0-18.94 3.07-46.59 6.14-69.12 32.26-11.78 104.96-43.52 137.22-99.84 31.23-54.78 22.53-131.58 16.9-165.89l118.78-69.63c28.16 23.04 89.09 67.58 150.53 67.58 61.95 0 123.9-45.06 151.55-68.1m-2.05-87.04c-14.85 0-30.2 5.63-40.96 15.87-15.87 14.85-69.63 57.34-108.03 57.34-38.4 0-92.16-42.5-108.03-57.34-10.75-10.24-26.11-15.87-40.96-15.87-7.68 0-15.87 1.54-23.04 4.61L184.83 117.25l-3.07 2.05c-17.92 13.31-27.14 38.91-22.53 61.44 5.12 20.99 14.34 89.6-5.12 123.39-22.02 33.79-85.5 59.4-105.98 66.05-20.48 6.66-38.4 26.62-41.98 48.13-.52 2.56-9.22 55.8-9.22 94.72s8.7 92.67 9.22 94.72c3.58 21.5 21.5 41.98 41.98 48.13 20.48 6.65 83.97 32.77 102.91 66.05 18.94 33.79 9.73 101.89 5.12 123.39-5.12 22.02 4.61 47.62 22.53 61.44l155.13 90.11 3.07 1.54c7.17 3.07 14.85 4.61 23.04 4.61 14.85 0 30.21-5.63 40.96-15.87 15.87-14.85 69.63-57.34 108.03-57.34 38.4 0 92.16 42.5 108.03 57.34 10.75 9.73 26.11 15.36 40.96 15.36 7.68 0 15.87-1.54 23.04-4.61l155.14-90.62 3.07-2.05c17.92-13.31 27.14-39.42 22.53-61.44-5.12-20.99-14.34-89.6 5.12-123.39 18.94-33.79 82.43-59.9 102.91-66.05 20.48-6.65 38.4-26.62 41.98-48.13.51-2.56 9.22-55.8 9.22-94.72s-8.7-92.67-9.22-94.72c-3.58-21.5-21.5-41.98-41.98-48.13-20.48-6.65-83.97-32.77-102.91-66.05-18.94-33.79-9.73-101.89-5.12-123.39 5.12-22.02-4.61-47.62-22.53-61.44L687.1 27.65l-3.07-1.54c-7.17-3.07-15.36-4.6-23.04-4.6z"/><path d="M512 369.66c78.85 0 143.36 64.51 143.36 143.36S590.85 656.38 512 656.38s-143.36-64.51-143.36-143.36S433.15 369.66 512 369.66m0-81.92c-124.42 0-225.28 100.86-225.28 225.28S387.58 738.3 512 738.3s225.28-100.86 225.28-225.28S636.42 287.74 512 287.74z"/>') },
 ]
 
@@ -1069,6 +1130,78 @@ function triRows(values: number[] | undefined, isVolt: boolean): TriCell[] {
 const odo = ref<{ records: JkOdoRecord[]; summary: JkOdoSummary } | null>(null)
 const odoLoading = ref(false)
 
+// ==================== 花费统计 Tab（MySQL 台账，只读，v0.2.16x） ====================
+const exp = ref<{ records: JkExpenseRecord[]; summary: JkExpenseSummary } | null>(null)
+const expLoading = ref(false)
+
+/** 拉取花费台账（手机端录入并同步；失败置空走「暂无记录」空态）。 */
+async function loadExp() {
+  if (!selectedDevice.value) return
+  expLoading.value = true
+  try {
+    const res = await getJikongExpense(selectedDevice.value)
+    exp.value = { records: res.records, summary: res.summary }
+  } catch {
+    exp.value = null
+  } finally {
+    expLoading.value = false
+  }
+}
+
+/** 花费记录（倒序即最新在上，服务端已过滤软删行）。 */
+const expRecords = computed<JkExpenseRecord[]>(() => exp.value?.records ?? [])
+
+/** 概要三卡：累计花费 / 本月花费 / 记录笔数（本月 = 本地当月 1 号零点起）。 */
+const expSummaryCells = computed<SumCellV[]>(() => {
+  const sum = exp.value?.summary
+  if (!sum) return []
+  const now = new Date()
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime()
+  const monthTotal = expRecords.value
+    .filter((r) => r.ts_ms >= monthStart)
+    .reduce((a, r) => a + r.amount, 0)
+  return [
+    { label: '累计花费', value: sum.total > 0 ? sum.total.toFixed(2) : '--', unit: '元', highlight: true },
+    { label: '本月花费', value: monthTotal > 0 ? monthTotal.toFixed(2) : '--', unit: '元' },
+    { label: '记录笔数', value: String(sum.count), unit: '笔' },
+  ]
+})
+
+/** 分类小计（服务端 by_category → 按金额降序展示）。 */
+const expenseCats = computed(() => {
+  const by = exp.value?.summary?.by_category ?? {}
+  return Object.entries(by)
+    .map(([name, v]) => ({ name, count: v.count, amount: v.amount }))
+    .sort((a, b) => b.amount - a.amount)
+})
+
+/** 类别描边色（与手机 jkCategoryColor 同映射）。 */
+function catColor(cat: string): string {
+  switch (cat) {
+    case '换轮胎': return c.value.blue
+    case '刹车': return c.value.cyan
+    case '电池相关': return c.value.green
+    case '电机控制器': return c.value.amber
+    default: return c.value.gray
+  }
+}
+
+/** 倒序台账视图（最新在上）+ 日期时间预格式化（与里程台账 odoRecordsView 同款）。 */
+const expRecordsView = computed(() => {
+  const p = (x: number) => String(x).padStart(2, '0')
+  return expRecords.value.map((r) => {
+    const d = new Date(r.ts_ms)
+    return {
+      record_id: r.record_id,
+      date: `${p(d.getMonth() + 1)}-${p(d.getDate())}`,
+      time: `${p(d.getHours())}:${p(d.getMinutes())}`,
+      category: r.category,
+      amount: r.amount,
+      note: r.note,
+    }
+  })
+})
+
 /**
  * v0.2.102：统计页数据源——演示模式用客户端上报的 demo_stats（与手机演示台账同源，
  * 含演示中新增/删除），否则用 MySQL 台账。演示记录按升序算段（与服务端 _compute_segments
@@ -1299,15 +1432,18 @@ async function loadOdo() {
 function onTab(i: number) {
   tab.value = i
   if (i === 2 && !odo.value) loadOdo()
+  if (i === 3 && !exp.value) loadExp()   // v0.2.16x 花费统计（MySQL 只读）
 }
 
 function refreshAll() {
   loadState()
   if (tab.value === 2) loadOdo()
+  if (tab.value === 3) loadExp()
 }
 
 function onDeviceChange() {
   odo.value = null
+  exp.value = null
   tab.value = 0
   loadState()
 }
