@@ -50,6 +50,16 @@ JikongExpenseSync 静默自动同步 → `POST api/jikong/expense/sync` 设备�
 - **普通 App 无法自改 appops**：需 shell 权限，只能电脑 adb 一次性执行或引导用户复制命令；
   设计引导卡而非幻想 App 内自愈。
 
+### 仓库同步锚点（v0.3.015 收尾）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | `b7a28189008cddc1118a01f96791316803de3541`（17 更新 / 31 新增 / 26 删除；推送后复验 0 差异） |
+| 发布标签 | `v0.3.015` → CI run **#367 completed / success** |
+| 更新通道产物（mbh） | `bridge-v0.3.015.apk`，sha256 `6D74065C…5DB61C`，63,135,305 字节（本地编译，aapt 验证 3015/0.3.015；`/api/updates/latest` 已切 0.3.015） |
+| 真机装机 | 一加 9Plus（`f2c38ebee251a196`）adb 直装，dumpsys 实证 versionCode=3015；appops 防杀放行（RUN_IN_BACKGROUND / RUN_ANY_IN_BACKGROUND / SYSTEM_ALERT_WINDOW / REQUEST_INSTALL_PACKAGES = allow） |
+| 本条锚点提交 | 见本文件本节所在 commit（锚点登记提交） |
+
 ---
 
 ## 2026-11-19 · 🔑 蓝牙钥匙息屏断连收尾里程碑（v0.3.009→v0.3.012）
