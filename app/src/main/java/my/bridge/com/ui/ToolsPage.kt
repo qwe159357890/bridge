@@ -90,7 +90,13 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                     emoji = item.emoji,
                     name = item.name,
                     onClick = {
-                        Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
+                        // 「网络」宫格 → 进入网络测速页（v0.3.015，LibreSpeed 公共高校节点）；
+                        // 其余占位项保持「功能开发中」提示
+                        if (item.name == "网络") {
+                            SpeedUiState.showPage = true
+                        } else {
+                            Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
+                        }
                     },
                 )
             }

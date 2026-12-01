@@ -1,9 +1,9 @@
 {
-  "version": "0.3.010",
-  "versionCode": 3010,
-  "url": "/api/updates/bridge-v0.3.010.apk",
-  "sha256": "704EBD9A62DF038E0B242896D41614EE1E53488A437ACB3650761FF3C594DE54",
-  "size": 63085504,
-  "notes": "0.3.010 修复仅Wi-Fi备份蜂窝下拍照后回Wi-Fi不自动续传：\n1. 门禁拦截不再直接跳过：挂起UNMETERED网络约束等待Worker，切回Wi-Fi由系统自动唤醒续传\n2. 新增进程内NetworkCallback网络恢复监听：边沿检测切回不计费网络即时触发对账（秒级），保活进程常驻可靠，规避OnePlus对JobScheduler网络约束的跟踪故障\n3. 与15分钟周期兜底构成三层冗余，积压照片不再需要手动打开APP进相册页才上传",
-  "released_at": "2026-11-18T20:15:00+08:00"
+  "version": "0.3.016",
+  "versionCode": 3016,
+  "url": "/api/updates/bridge-v0.3.016.apk",
+  "sha256": "DF50D2F964090658436D7AE920E55992C34DF506C75BF3F7FC9A00174FF1F051",
+  "size": 63200837,
+  "notes": "0.3.016 工具页新增「网络测速」：LibreSpeed 协议（8 个国内高校公共节点 + Cloudflare 兜底），支持延迟/下载/上传三阶段测速与 IP/ISP 信息展示；流量双闸克制（下载 30MB / 上传 15MB / 单阶段 10 秒）；移动数据网络下测速前弹流量确认。同时发布流程文档定版三步法（本地打包 → 魔百盒远程部署 → 文档锚点 + GitHub 仓库打包）",
+  "released_at": "2026-12-01T15:55:00+08:00"
 }

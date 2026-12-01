@@ -292,6 +292,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
             if (BleKeyUiState.showPage) {
                 BleKeyPage()
             }
+            // 网络测速页（工具页「📡 网络」宫格进入）：LibreSpeed 公共高校节点，
+            // 下载/上传/延迟全流程，流量双闸克制。
+            if (SpeedUiState.showPage) {
+                NetworkSpeedPage()
+            }
             // 退出提醒冒泡（内容区底部居中，自动 2 秒消失）。
             // v0.1.57 美化：品牌蓝图标圆徽 + 深色渐变胶囊 + 投影（用户要求美观，
             // 旧版是纯色块白字毫无设计感）
