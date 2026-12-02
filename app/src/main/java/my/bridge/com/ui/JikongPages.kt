@@ -3104,6 +3104,7 @@ private fun ExpenseView(controller: JikongController, onBack: (() -> Unit)? = nu
     var amountText by remember { mutableStateOf("") }
     var noteText by remember { mutableStateOf("") }
     var catIdx by remember { mutableIntStateOf(0) }          // 选中类别（chips 单选，默认第一个）
+    var customCategoryText by remember { mutableStateOf("") } // 选中「其他」时的自定义类型名
 
     // 花费记录与保护板连接无关（未连接入口与本页共用同一份本地存储）
     val records = remember(recordsVersion) { JikongExpenseStore.records(context) }
@@ -3125,16 +3126,25 @@ private fun ExpenseView(controller: JikongController, onBack: (() -> Unit)? = nu
     // ---- 动作 ----
     val onAdd: () -> Unit = {
         val amount = amountText.toFloatOrNull()
-        if (amount == null || amount <= 0f) {
-            Toast.makeText(context, "请输入有效的金额", Toast.LENGTH_SHORT).show()
-        } else {
-            JikongExpenseStore.add(context, JikongExpenseStore.CATEGORIES[catIdx], amount, noteText)
-            amountText = ""
-            noteText = ""
-            recordsVersion++
-            // 录入后静默自动同步一次（失败不打扰，保留待同步标记）
-            JikongExpenseSync.sync(context, silent = true) { _, _ -> recordsVersion++ }
-            Toast.makeText(context, "已记录", Toast.LENGTH_SHORT).show()
+        val selectedCategory = JikongExpenseStore.CATEGORIES[catIdx]
+        val customCategory = customCategoryText.trim()
+        when {
+            amount == null || amount <= 0f ->
+                Toast.makeText(context, "请输入有效的金额", Toast.LENGTH_SHORT).show()
+            selectedCategory == "其他" && customCategory.isEmpty() ->
+                Toast.makeText(context, "请输入花费类型名称", Toast.LENGTH_SHORT).show()
+            else -> {
+                // 「其他」类别以用户输入的类型名为准，其余用预设类别名
+                val finalCategory = if (selectedCategory == "其他") customCategory else selectedCategory
+                JikongExpenseStore.add(context, finalCategory, amount, noteText)
+                amountText = ""
+                noteText = ""
+                customCategoryText = ""
+                recordsVersion++
+                // 录入后静默自动同步一次（失败不打扰，保留待同步标记）
+                JikongExpenseSync.sync(context, silent = true) { _, _ -> recordsVersion++ }
+                Toast.makeText(context, "已记录", Toast.LENGTH_SHORT).show()
+            }
         }
     }
     val onDelete: (String) -> Unit = { id ->
@@ -3381,6 +3391,26 @@ private fun ExpenseView(controller: JikongController, onBack: (() -> Unit)? = nu
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                // 选中「其他」时展示自定义类型名输入框，录入后台账展示用户输入的名称
+                if (JikongExpenseStore.CATEGORIES[catIdx] == "其他") {
+                    OutlinedTextField(
+                        value = customCategoryText,
+                        onValueChange = { customCategoryText = it.take(20) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("花费类型名称（必填）", fontSize = 11.sp) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = c.green,
+                            unfocusedBorderColor = c.divider,
+                            focusedTextColor = c.text,
+                            unfocusedTextColor = c.text,
+                            cursorColor = c.green,
+                            focusedContainerColor = c.bg,
+                            unfocusedContainerColor = c.bg,
+                        ),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = amountText,
