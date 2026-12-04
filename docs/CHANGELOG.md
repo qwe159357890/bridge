@@ -22,6 +22,48 @@
 
 ---
 
+## 2026-12-04 · 🔎 信息查询工具集落地（v0.3.030~032）
+
+**节点意义**：工具页新增 5 个信息查询工具——历史今天、今日金价、金价趋势、今日油价、天气预报，
+一次性落地 + 统一打包。借鉴 wxhelper 中心服务 nonebot 插件的查询类工具（`query/` + `history_today/`），
+纯客户端直连公开接口（历史今天为本地 assets 零网络），零服务端改动、零第三方图表库（Canvas 自绘）。
+
+**v0.3.030 · 5 工具一次性落地（根治）**：
+- 新增 `app/.../query/` 包 11 文件：`HistoryData/HistoryPage`（历史今天）、`GoldApi/GoldPage`（今日金价）、
+  `GoldTrendPage`（金价趋势）、`OilApi/OilPage`（今日油价）、`WeatherApi/WeatherPage`（天气预报）、
+  `QueryChart`（共享 Canvas 折线/阶梯线）、`QueryPrefs`（记忆城市）。
+- 数据源：历史今天 = 本地 assets `history_in_today.json`（4.26MB 中文维基，366 天）；金价 = jijinhao 实时 + 东方财富日 K；
+  油价 = 百度 faster.pae.baidu.com POST；天气 = 和风天气（唯一需 key）。配色按中国惯例**涨红跌绿**。
+- `app/src/main/assets/history_in_today.json` 从 wxhelper 拷贝打进 APK；工具页宫格 5 入口 + MainScreen 覆盖层 + 版本号 3029→3030。
+
+**v0.3.031 · 三优化（应需求）**：
+- 历史今天事件/出生/逝世 Tab 切换滚动复位：列表 `key(category)` 强制重建，切 Tab 回第 1 条。
+- 金价/油价走势图点选看数值：`detectTapGestures` 按 x 坐标映射最近节点，顶部信息条显示「日期 + 各序列数值」+ 竖线 + 白心高亮。
+- 天气多天预报：3/7/10/15/30 天预设 + 自定义 1-30 天输入；**和风每日预报只有 3/7/10/15/30 五档，10/15/30 为付费档位**（免费订阅仅 3/7），付费档失败自动降级 7 天 + 红字提示。
+
+**v0.3.032 · 两修复（应需求）**：
+- 修天气自定义输入框 placeholder 底部遮挡：`OutlinedTextField` 显式 `height(48.dp)` 太矮（Material3 按 56dp 设计），去高度限制。
+- 金价/油价走势图手势缩放：`detectTransformGestures`（双指捏合 1~20x / 单指拖动平移 / 双击复位），与点选两个 `pointerInput` 叠加互不干扰；Y 轴随可视窗口重算。
+
+**关键经验沉淀**：
+- **`$变量` 后紧跟中文会被 Kotlin 当整段标识符**：`"$location最新油价"` 编译报错，必须 `"${location}..."`。
+- **多序列图表选「点选」不逐点标注**：金价 2 线/油价 3 线叠标不可读，点选（竖线 + 顶部信息条）既清晰又不挤。
+- **图表缩放后 Y 轴须随可视窗口重算**，否则放大后曲线压扁；X 轴刻度/点选坐标反算都带 scale/offset 映射。
+- **LazyColumn 复用致切 Tab 滚动残留**，用 `key()` 强制重建列表而非手动 scrollTo。
+- **`OutlinedTextField` 别显式 `height(48.dp)`**，默认 56dp 内容区才不裁 placeholder。
+- **公开数据源直连需带 referer/UA 防拒**（jijinhao referer=quote.cngold.org、百度油价 Origin/Referer=baidu.com）。
+
+### 仓库同步锚点（v0.3.032 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道，补齐 v0.3.030～v0.3.032） |
+| 更新通道产物（mbh） | `bridge-v0.3.032.apk`，sha256 `DEE55A2EE6E47D1456F6FCC6A1255CFF7085FA14B367CD6318665AFD6946ECDC`，65,074,875 字节 |
+| 定档文档 | `docs/research/query-tools.md`（SSOT） |
+| 真机装机 | 已真机验证通过（5 工具数据源连通 + 历史今天 Tab 复位 + 图表点选/缩放手势 + 天气多天预报降级） |
+
+---
+
 ## 2026-12-04 · 📰 新闻聚合（纯文字）落地（v0.3.026）
 
 **节点意义**：工具页新增「新闻」聚合页——纯文字版，客户端 OkHttp 直连公开接口，

@@ -1,9 +1,9 @@
 {
-  "version": "0.3.029",
-  "versionCode": 3029,
-  "url": "/api/updates/bridge-v0.3.029.apk",
-  "sha256": "9102264D0FF396C3B96FC0BF67B544413F97A9138CA66069EF7AB91FC2CD72E2",
-  "size": 63352981,
-  "notes": "新闻聚合优化：记忆左侧边栏折叠/展开状态，下次进入自动恢复用户上次的选择",
-  "released_at": "2026-12-04T20:25:02+08:00"
+  "version": "0.3.032",
+  "versionCode": 3032,
+  "url": "/api/updates/bridge-v0.3.032.apk",
+  "sha256": "DEE55A2EE6E47D1456F6FCC6A1255CFF7085FA14B367CD6318665AFD6946ECDC",
+  "size": 65074875,
+  "notes": "查询工具优化：修复天气自定义输入框 placeholder 底部遮挡；金价/油价走势图支持双指缩放+拖动平移+双击复位",
+  "released_at": "2026-12-04T22:10:51+08:00"
 }

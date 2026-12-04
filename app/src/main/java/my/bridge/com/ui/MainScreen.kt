@@ -60,6 +60,16 @@ import my.bridge.com.familytree.FamilyTreeUiState
 import my.bridge.com.familytree.FamilyTreeWebPage
 import my.bridge.com.news.NewsPage
 import my.bridge.com.news.NewsUiState
+import my.bridge.com.query.GoldPage
+import my.bridge.com.query.GoldTrendPage
+import my.bridge.com.query.GoldTrendUiState
+import my.bridge.com.query.GoldUiState
+import my.bridge.com.query.HistoryPage
+import my.bridge.com.query.HistoryUiState
+import my.bridge.com.query.OilPage
+import my.bridge.com.query.OilUiState
+import my.bridge.com.query.WeatherPage
+import my.bridge.com.query.WeatherUiState
 
 // 品牌色 / 未选中色（与界面原型 ui-mockup.html 对齐）
 private val BrandBlue = Color(0xFF1A6EE8)
@@ -308,6 +318,26 @@ fun MainScreen(modifier: Modifier = Modifier) {
             // 新闻聚合页（v0.3.026，工具页「新闻」宫格进入）：纯文字热榜+RSS 聚合，客户端直连。
             if (NewsUiState.showPage) {
                 NewsPage()
+            }
+            // 历史今天页（v0.3.030，工具页「历史今天」宫格进入）：本地 JSON，零网络。
+            if (HistoryUiState.showPage) {
+                HistoryPage()
+            }
+            // 今日金价页（v0.3.030，工具页「今日金价」宫格进入）。
+            if (GoldUiState.showPage) {
+                GoldPage()
+            }
+            // 金价趋势页（v0.3.030，工具页「金价趋势」宫格进入）。
+            if (GoldTrendUiState.showPage) {
+                GoldTrendPage()
+            }
+            // 今日油价页（v0.3.030，工具页「今日油价」宫格进入）。
+            if (OilUiState.showPage) {
+                OilPage()
+            }
+            // 天气预报页（v0.3.030，工具页「天气预报」宫格进入）。
+            if (WeatherUiState.showPage) {
+                WeatherPage()
             }
             // 退出提醒冒泡（内容区底部居中，自动 2 秒消失）。
             // v0.1.57 美化：品牌蓝图标圆徽 + 深色渐变胶囊 + 投影（用户要求美观，

@@ -41,6 +41,11 @@ import androidx.compose.ui.unit.sp
 import my.bridge.com.R
 import my.bridge.com.familytree.FamilyTreeUiState
 import my.bridge.com.news.NewsUiState
+import my.bridge.com.query.GoldTrendUiState
+import my.bridge.com.query.GoldUiState
+import my.bridge.com.query.HistoryUiState
+import my.bridge.com.query.OilUiState
+import my.bridge.com.query.WeatherUiState
 
 /**
  * 「工具」页（v0.2.15x，替换原底部「管理」位置）。
@@ -104,6 +109,16 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                             "家谱" -> FamilyTreeUiState.showPage = true
                             // 「新闻」宫格 → 进入新闻聚合页（v0.3.026，纯文字热榜+RSS 聚合，客户端直连）
                             "新闻" -> NewsUiState.showPage = true
+                            // 「历史今天」宫格 → 本地 JSON，零网络（v0.3.030）
+                            "历史今天" -> HistoryUiState.showPage = true
+                            // 「今日金价」宫格 → jijinhao + 东方财富（v0.3.030）
+                            "今日金价" -> GoldUiState.showPage = true
+                            // 「金价趋势」宫格 → 东方财富日 K（v0.3.030）
+                            "金价趋势" -> GoldTrendUiState.showPage = true
+                            // 「今日油价」宫格 → 百度公开接口（v0.3.030）
+                            "今日油价" -> OilUiState.showPage = true
+                            // 「天气预报」宫格 → 和风天气（v0.3.030）
+                            "天气预报" -> WeatherUiState.showPage = true
                             else -> Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -121,6 +136,11 @@ private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("🚀", "网络测速"),
     ToolPlaceholder("", "家谱", R.drawable.ic_familytree),
     ToolPlaceholder("📰", "新闻"),
+    ToolPlaceholder("📅", "历史今天"),
+    ToolPlaceholder("💰", "今日金价"),
+    ToolPlaceholder("📈", "金价趋势"),
+    ToolPlaceholder("⛽", "今日油价"),
+    ToolPlaceholder("🌦️", "天气预报"),
     ToolPlaceholder("🧮", "计算器"),
     ToolPlaceholder("📝", "记事本"),
     ToolPlaceholder("⏱️", "秒表"),
