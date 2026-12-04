@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import my.bridge.com.core.common.DiagLog
 import my.bridge.com.admin.AdminWebPage
+import my.bridge.com.familytree.FamilyTreeUiState
+import my.bridge.com.familytree.FamilyTreeWebPage
 
 // 品牌色 / 未选中色（与界面原型 ui-mockup.html 对齐）
 private val BrandBlue = Color(0xFF1A6EE8)
@@ -296,6 +298,10 @@ fun MainScreen(modifier: Modifier = Modifier) {
             // 下载/上传/延迟全流程，流量双闸克制。
             if (SpeedUiState.showPage) {
                 NetworkSpeedPage()
+            }
+            // 家谱内嵌页（v0.3.020，工具页「家谱」宫格进入）：WebView 打开 familytree 前端。
+            if (FamilyTreeUiState.showPage) {
+                FamilyTreeWebPage()
             }
             // 退出提醒冒泡（内容区底部居中，自动 2 秒消失）。
             // v0.1.57 美化：品牌蓝图标圆徽 + 深色渐变胶囊 + 投影（用户要求美观，

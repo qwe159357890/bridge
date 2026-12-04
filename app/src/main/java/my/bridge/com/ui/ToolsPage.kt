@@ -2,6 +2,7 @@ package my.bridge.com.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,16 +32,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import my.bridge.com.R
+import my.bridge.com.familytree.FamilyTreeUiState
 
 /**
  * 「工具」页（v0.2.15x，替换原底部「管理」位置）。
  *
- * 当前为占位页：4 列 × 4 行 = 16 个占位工具入口（图标 + 名称），
- * 点击统一 Toast「功能开发中」，具体功能以后再逐个实现。
+ * 4 列宫格工具入口（图标 + 名称），「网络测速」「家谱」已实现，其余占位点击统一
+ * Toast「功能开发中」，具体功能以后再逐个实现。
  *
  * 返回键：沿用管理后台页范式——第 1 次 Toast「再按一次返回主页」，窗口内第 2 次回主页。
  */
@@ -77,7 +82,7 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
             )
         }
 
-        // 4 列 × 4 行占位宫格
+        // 4 列宫格
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
             modifier = Modifier.fillMaxSize(),
@@ -89,13 +94,14 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                 ToolGridItem(
                     emoji = item.emoji,
                     name = item.name,
+                    iconRes = item.iconRes,
                     onClick = {
-                        // 「网络测速」宫格 → 进入网络测速页（v0.3.015，LibreSpeed 公共高校节点）；
-                        // 其余占位项保持「功能开发中」提示
-                        if (item.name == "网络测速") {
-                            SpeedUiState.showPage = true
-                        } else {
-                            Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
+                        when (item.name) {
+                            // 「网络测速」宫格 → 进入网络测速页（v0.3.015，LibreSpeed 公共高校节点）
+                            "网络测速" -> SpeedUiState.showPage = true
+                            // 「家谱」宫格 → 进入家谱内嵌页（v0.3.020，WebView 打开 familytree 前端）
+                            "家谱" -> FamilyTreeUiState.showPage = true
+                            else -> Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
                         }
                     },
                 )
@@ -104,12 +110,13 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
     }
 }
 
-/** 占位工具项（图标 emoji + 名称）。 */
-private data class ToolPlaceholder(val emoji: String, val name: String)
+/** 工具项（emoji 图标 或 图片资源 + 名称）。 */
+private data class ToolPlaceholder(val emoji: String, val name: String, val iconRes: Int? = null)
 
-/** 16 个占位工具入口（具体功能后续逐个实现）；「网络测速」为首个已实现功能，置顶第一位。 */
+/** 工具入口列表；「网络测速」「家谱」为已实现功能，置顶前两位。 */
 private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("🚀", "网络测速"),
+    ToolPlaceholder("", "家谱", R.drawable.ic_familytree),
     ToolPlaceholder("🧮", "计算器"),
     ToolPlaceholder("📝", "记事本"),
     ToolPlaceholder("⏱️", "秒表"),
@@ -127,9 +134,9 @@ private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("❓", "更多"),
 )
 
-/** 单个占位宫格：圆形图标底 + 名称。 */
+/** 单个宫格：图片图标（圆角）或 emoji 图标（浅蓝圆底）+ 名称。 */
 @Composable
-private fun ToolGridItem(emoji: String, name: String, onClick: () -> Unit) {
+private fun ToolGridItem(emoji: String, name: String, iconRes: Int? = null, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
@@ -137,13 +144,26 @@ private fun ToolGridItem(emoji: String, name: String, onClick: () -> Unit) {
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier
-                .size(52.dp)
-                .background(Color(0xFFEAF1FB), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(emoji, fontSize = 26.sp)
+        if (iconRes != null) {
+            // 图片图标（家谱等，复用借鉴项目图标）：圆角显示，无浅蓝圆底
+            Image(
+                painter = painterResource(iconRes),
+                contentDescription = name,
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(12.dp)),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            // emoji 图标：浅蓝圆底 + emoji
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .background(Color(0xFFEAF1FB), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(emoji, fontSize = 26.sp)
+            }
         }
         Spacer(Modifier.height(6.dp))
         Text(
