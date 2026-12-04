@@ -29,12 +29,15 @@ object ScanState {
 
     /** 统一写入口：产出全新快照对象。 */
     fun replace(sessions: List<ScanSession>, seenCount: Int) {
-        // v0.3.022 加固：排序比较器若命中 date 为 null 的反序列化残留会话会 NPE，而 replace
-        // 由 publish() 在 UI 主线程调用 → 直接崩溃。改用 key（id ?: date，key 本身可空故
-        // `?: ""` 不会被编译器优化掉）比较 + runCatching 双重兜底，排序失败保留原序、绝不崩。
+        // 排序规则：按会话创建日期 date（yyyy-MM-dd）倒序（今日在前），同日多条再按 createdAt
+        // （创建时刻 epoch ms）倒序。date 经 ScanStore.ensureLoaded 逐条 sanitize 已保证非 null
+        // 非空（null 会话丢弃、空串兜底 todayKey），故可直接比较；runCatching 仍作最终兜底，
+        // 排序失败保留原序、绝不崩。
+        // ★ v0.3.023 曾误用 key（id ?: date）作主键：v0.3.021 起 id 是全局 UUID 随机串，
+        //   按 UUID 倒序 = 乱序，破坏「今日在前」。v0.3.024 改回 date。
         val ordered = runCatching {
             sessions.sortedWith(
-                compareByDescending<ScanSession> { it.key ?: "" }.thenByDescending { it.createdAt }
+                compareByDescending<ScanSession> { it.date }.thenByDescending { it.createdAt }
             )
         }.getOrDefault(sessions)
         _state = ScanUiState(

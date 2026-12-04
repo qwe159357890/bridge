@@ -298,7 +298,7 @@ git checkout <阶段6前锚点> -- \
 
 ---
 
-## 阶段 7 · 连接状态横幅（v0.3.023，未发版）
+## 阶段 7 · 连接状态横幅（v0.3.023，已发布）
 
 ### 背景
 
@@ -361,3 +361,60 @@ git checkout <阶段7前锚点> -- \
 ### 触发信号
 
 - 无（纯 UI 增强 + 手动重连接口；不改变上报/同步语义）。
+
+---
+
+## 阶段 8 · 会话排序回归修复（v0.3.024，未发版）
+
+### 背景
+
+v0.3.023 发布后真机验证，用户发现会话管理页会话顺序异常（不是「今日在前」）。
+
+### 根因
+
+阶段 6（崩溃红线审计）加固 `ScanState.replace` 排序时，把主键从 `it.date` **误改**成 `it.key`。
+`key = id ?: date`，而 v0.3.021 起 `id` 是全局 UUID 随机串——对 UUID 会话按 `key` 倒序 =
+按 UUID 字符串字典序倒序 = **乱序**，破坏「按创建日期今日在前」的既有规则。
+
+原始排序（v0.3.021 及之前）本是对的：
+
+```kotlin
+sessions.sortedWith(compareByDescending<ScanSession> { it.date }.thenByDescending { it.createdAt })
+```
+
+阶段 6 当时以为「date 可能为 null 会 NPE」，实际 `ScanStore.ensureLoaded` 逐条 sanitize 已保证
+date 非 null 非空（null 会话丢弃、空串 `ifBlank` 兜底 todayKey），`it.date` 比较是安全的。
+当时的「防 null」是过度防御，且选错了替代键。
+
+### 修复（1 文件）
+
+`ScanState.kt` `replace()` 排序主键改回 `it.date`，保留 `runCatching` 兜底（排序失败保留原序、绝不崩）。
+
+### 改前原文（阶段 6 引入的 bug 版）
+
+```kotlin
+    fun replace(sessions: List<ScanSession>, seenCount: Int) {
+        val ordered = runCatching {
+            sessions.sortedWith(
+                compareByDescending<ScanSession> { it.key ?: "" }.thenByDescending { it.createdAt }
+            )
+        }.getOrDefault(sessions)
+        _state = ScanUiState(sessions = ordered, seenCount = seenCount)
+    }
+```
+
+### 回滚配方
+
+```bash
+git checkout <阶段8前锚点> -- app/src/main/java/my/bridge/com/scanner/ScanState.kt
+```
+
+### 触发信号
+
+- 会话列表顺序与日期无关（今日会话不在最前）→ 即本缺陷。
+
+### 教训
+
+**「防 null」加固选替代键时必须核对键的语义**：`key` 是「合并去重一等键」（UUID），`date`
+才是「排序/分组键」（yyyy-MM-dd）。用 key 排序 = 用随机串排序，必乱序。排序键永远选有
+序语义的字段（date/createdAt/updatedAt），而不是唯一标识。

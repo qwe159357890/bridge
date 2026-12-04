@@ -1,9 +1,9 @@
 {
-  "version": "0.3.023",
-  "versionCode": 3023,
-  "url": "/api/updates/bridge-v0.3.023.apk",
-  "sha256": "C67715F5BA7BDE48C6B2D1365DA616A9672F340A554785295CCF5672E2F03BBD",
+  "version": "0.3.024",
+  "versionCode": 3024,
+  "url": "/api/updates/bridge-v0.3.024.apk",
+  "sha256": "FFD298BABE9F37ECD15D16ACDC8AFFB22C299E95088047813992F93AFFA6AEAF",
   "size": 63271002,
-  "notes": "扫码页崩溃红线全量审计 4 处加固 + 连接状态横幅（连接中/离线醒目提示 + 点击重连 + 结果卡未上报标记）",
-  "released_at": "2026-12-04T15:24:51+08:00"
+  "notes": "修复会话列表排序乱序（误用 UUID 作排序键，改回按创建日期倒序「今日在前」）",
+  "released_at": "2026-12-04T15:50:32+08:00"
 }

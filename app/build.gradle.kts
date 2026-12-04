@@ -41,8 +41,10 @@ android {
         // v0.3.023：崩溃红线全量审计后扫码页 4 处加固（ensureLoaded 反序列化兜底 /
         // dateFmt 串行化 / replace 排序兜底 / 手电筒 runCatching）+ 连接状态横幅
         // （取景框上方全宽横幅 + 结果卡未上报提示 + 横幅点击立即重连）。
-        versionCode = 3023
-        versionName = "0.3.023"
+        // v0.3.024：修复 v0.3.023 会话排序回归（ScanState.replace 排序主键误用 key=UUID
+        // 导致乱序，改回 date 按创建日期倒序「今日在前」）。
+        versionCode = 3024
+        versionName = "0.3.024"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），
