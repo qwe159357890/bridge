@@ -1,9 +1,9 @@
 {
-  "version": "0.3.022",
-  "versionCode": 3022,
-  "url": "/api/updates/bridge-v0.3.022.apk",
-  "sha256": "D25CEFA29DE662A28D2E3A3BD89F0D4BEED9BC1A8933077402D960AEE9EA106B",
-  "size": 63254618,
-  "notes": "修复 v0.3.021 升级后启动崩溃（旧扫码存档反序列化字段 null 导致迁移 NPE）",
-  "released_at": "2026-12-04T14:25:55+08:00"
+  "version": "0.3.023",
+  "versionCode": 3023,
+  "url": "/api/updates/bridge-v0.3.023.apk",
+  "sha256": "C67715F5BA7BDE48C6B2D1365DA616A9672F340A554785295CCF5672E2F03BBD",
+  "size": 63271002,
+  "notes": "扫码页崩溃红线全量审计 4 处加固 + 连接状态横幅（连接中/离线醒目提示 + 点击重连 + 结果卡未上报标记）",
+  "released_at": "2026-12-04T15:24:51+08:00"
 }

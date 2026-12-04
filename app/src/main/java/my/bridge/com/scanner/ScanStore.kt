@@ -112,23 +112,41 @@ object ScanStore {
     fun ensureLoaded(context: Context) {
         synchronized(lock) {
             if (loaded) return
-            runCatching {
+            try {
                 val f = file(context)
                 if (f.exists()) {
                     val data = gson.fromJson(f.readText(), PersistedData::class.java)
-                    sessions = data?.sessions ?: emptyList()
-                    seen = data?.seen ?: emptyMap()
+                    // 逐条 sanitize（v0.3.022 崩溃后加固）：Gson 反序列化 Kotlin data class 用
+                    // Unsafe 绕过构造器，旧档里「显式为 null」的字段（date/records 等）仍会穿透成
+                    // null，后续 copy/排序/records.size 会 NPE。这里对每条会话单独容错——
+                    // 坏条丢弃、好条保留，绝不让任何一条坏数据拖垮整档、更不能崩启动。
+                    sessions = (data?.sessions ?: emptyList()).mapNotNull { s ->
+                        runCatching {
+                            val d = s.date.ifBlank { todayKey() }
+                            val rid = if (s.id.isNullOrBlank()) d else s.id
+                            // records 若实为 null（Unsafe 穿透），copy 的非空参数校验会抛 → 该条丢弃
+                            s.copy(id = rid, date = d, records = s.records)
+                        }.getOrNull()
+                    }
+                    seen = (data?.seen ?: emptyMap()).filterKeys { it.isNotBlank() }
                     tombstoneSessions = (data?.tombstoneSessions ?: emptyMap()).toMutableMap()
                     tombstoneRecords = (data?.tombstoneRecords ?: emptyMap()).toMutableMap()
                     localRev = data?.rev ?: 0L
                     migrated = data?.migrated ?: false
                 }
-            }.onFailure { Timber.tag(TAG).e(it, "读取扫码存档失败") }
-            // 旧档迁移：v0.1.94 会话无 id，用 date 补齐为一等键。
-            // 记录新增字段的默认值由上方 Gson InstanceCreator 保证（v0.3.022 崩溃修复）。
-            sessions = sessions.map { s -> if (s.id.isNullOrBlank()) s.copy(id = s.date) else s }
+            } catch (e: Exception) {
+                // 整档解析失败（JSON 损坏 / 结构剧变）：回退空数据，绝不崩溃；原档保留在磁盘，
+                // 下次 persistAsync 写正常数据时覆盖。宁可丢显示、不可崩进程。
+                Timber.tag(TAG).e(e, "读取扫码存档失败，回退空数据（原档保留在磁盘）")
+                sessions = emptyList()
+                seen = emptyMap()
+                tombstoneSessions = mutableMapOf()
+                tombstoneRecords = mutableMapOf()
+                localRev = 0L
+                migrated = false
+            }
             loaded = true
-            publish()
+            runCatching { publish() }.onFailure { Timber.tag(TAG).e(it, "发布扫码状态失败") }
         }
     }
 
@@ -136,10 +154,13 @@ object ScanStore {
     // 日期与会话（v0.1.95：会话自由增删改，id 为一等键）
     // ------------------------------------------------------------------
 
+    // v0.3.022 加固：SimpleDateFormat 非线程安全，todayKey 会被 UI 重组（主线程）与
+    // ScanStore 后台线程并发调用，共享实例 format 可能抛 ArrayIndexOutOfBoundsException。
+    // 用既有 lock 串行化（synchronized 可重入，且 todayKey 调用频率低，开销可忽略）。
     private val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
     /** 今天的一等键（yyyy-MM-dd）。 */
-    fun todayKey(): String = dateFmt.format(Date())
+    fun todayKey(): String = synchronized(lock) { dateFmt.format(Date()) }
 
     /** 会话默认名：「10月30日」（v0.1.95 起：创建弹窗默认文本，可编辑，不带「出库单」后缀）。 */
     fun defaultName(date: String): String = runCatching {

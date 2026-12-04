@@ -638,6 +638,8 @@ private fun ScanCameraPage(
     var lastFormat by remember { mutableStateOf<String?>(null) }
     var lastIsDuplicate by remember { mutableStateOf(false) }
     var lastAt by remember { mutableLongStateOf(0L) }
+    // v0.3.023：本次扫描时 PC 是否离线（未开启上传 / 连接非 ONLINE·LEGACY）→ 结果卡醒目提示「未上报」
+    var lastUploadSkipped by remember { mutableStateOf(false) }
 
     // 结果动画（v0.2.02）：lastAt 变化即重放。flash 驱动取景框四角闪色外扩，
     // shake 驱动重复卡轻摇；中央徽章（ScanFlashBadge）内部自带时序。
@@ -760,6 +762,12 @@ private fun ScanCameraPage(
                     lastIsDuplicate = false
                     lastAt = now
                     lastServerMiss = false
+                    // v0.3.023：记录本次扫描时 PC 是否离线（未开启上传 / 连接非 ONLINE·LEGACY）
+                    val pcOnline = uploadOn && (
+                        uploadState == ScanUploadClient.State.ONLINE ||
+                            uploadState == ScanUploadClient.State.LEGACY
+                        )
+                    lastUploadSkipped = !pcOnline
                     ScanFeedback.success(context)
                     // 逐条实时上报 PC（SalesRecordSystem）；离线/未开启时静默跳过
                     ScanStore.todaySession()?.let { uploadClient?.upload(it, record) }
@@ -775,6 +783,7 @@ private fun ScanCameraPage(
                 lastFormat = ScanFormats.display(if (manual) ScanFormats.MANUAL else format)
                 lastIsDuplicate = true
                 lastAt = now
+                lastUploadSkipped = false
                 ScanFeedback.duplicate(context)
                 ScanFeedback.toast(context, decision.reason)
             }
@@ -782,6 +791,8 @@ private fun ScanCameraPage(
                 lastValue = value
                 lastFormat = ScanFormats.display(if (manual) ScanFormats.MANUAL else format)
                 lastIsDuplicate = true
+                lastAt = now
+                lastUploadSkipped = false
                 ScanFeedback.duplicate(context)
                 askValue = value
                 askFormat = format
@@ -812,24 +823,18 @@ private fun ScanCameraPage(
                     color = ScanSub, fontSize = 12.sp,
                 )
             }
-            // 上传状态徽标（v0.2.02）：仅在上传开启时显示，一眼确认 PC 57891 是否在线
-            if (uploadOn) {
-                val (dotColor, dotLabel) = when (uploadState) {
-                    ScanUploadClient.State.ONLINE -> ScanGreen to "PC在线"
-                    ScanUploadClient.State.CONNECTING -> ScanOrange to "连接中"
-                    ScanUploadClient.State.OFFLINE -> Color(0xFFD64545) to "PC离线"
-                    ScanUploadClient.State.LEGACY -> ScanOrange to "PC旧版·无回执"
-                    ScanUploadClient.State.IDLE -> ScanSub to "未连接"
-                }
+            // 上传状态徽标（v0.2.02）：仅「已连接 ONLINE」时在顶部显示小绿点徽标（低调）；
+            // 其余状态（连接中/离线/未连接/旧版）改用取景框上方的醒目横幅（v0.3.023）。
+            if (uploadOn && uploadState == ScanUploadClient.State.ONLINE) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(dotColor),
+                            .background(ScanGreen),
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text(dotLabel, color = ScanSub, fontSize = 11.sp)
+                    Text("PC在线", color = ScanSub, fontSize = 11.sp)
                 }
                 Spacer(Modifier.width(6.dp))
             }
@@ -844,6 +849,16 @@ private fun ScanCameraPage(
         @Suppress("UNUSED_EXPRESSION") todayTick
 
         Spacer(Modifier.height(8.dp))
+
+        // v0.3.023：连接状态横幅——非 ONLINE 时醒目提示（PC 离线/连接中/未连接/旧版），
+        // 点击横幅立即重连；ONLINE 时横幅消失、仅保留顶部小绿点徽标。
+        if (uploadOn && uploadState != ScanUploadClient.State.ONLINE) {
+            ScanConnectionBanner(
+                state = uploadState,
+                onReconnect = { uploadClient?.reconnect() },
+            )
+            Spacer(Modifier.height(8.dp))
+        }
 
         // 相机取景区 + 取景框（cameraActive=false 时整体不参与组合 → 相机自动 unbind 释放）
         Box(
@@ -1047,12 +1062,18 @@ private fun ScanCameraPage(
                             maxLines = 1,
                         )
                         Text(
-                            // v0.2.02：服务器回执 miss 时追加提示；v0.2.04 重复卡提示可点击补报
-                            if (lastServerMiss && !lastIsDuplicate) "$lastFormat · 已加入会话 · 服务器未匹配"
-                            else if (lastIsDuplicate) "$lastFormat · 重复 · 点击可补报 PC"
+                            // v0.2.02：服务器回执 miss 时追加提示；v0.2.04 重复卡提示可点击补报；
+                            // v0.3.023：PC 离线时醒目提示「未上报（待重传）」
+                            if (lastIsDuplicate) "$lastFormat · 重复 · 点击可补报 PC"
+                            else if (lastUploadSkipped) "$lastFormat · 已加入会话 · PC离线未上报（待重传）"
+                            else if (lastServerMiss) "$lastFormat · 已加入会话 · 服务器未匹配"
                             else "$lastFormat · 已加入会话",
                             fontSize = 11.sp,
-                            color = if (lastIsDuplicate) ScanOrange else ScanGreen,
+                            color = when {
+                                lastIsDuplicate -> ScanOrange
+                                lastUploadSkipped -> Color(0xFFD64545)
+                                else -> ScanGreen
+                            },
                         )
                     }
                 }
@@ -1109,7 +1130,10 @@ private fun ScanCameraPage(
                     .background(if (torchOn) ScanBrand else MaterialTheme.colorScheme.surface)
                     .clickable {
                         torchOn = !torchOn
-                        camera?.cameraControl?.enableTorch(torchOn)
+                        // v0.3.022 加固：相机已 unbind 但引用尚未置 null 时，enableTorch 可能抛异常
+                        // （点击事件在 UI 主线程，未捕获会崩进程）。
+                        runCatching { camera?.cameraControl?.enableTorch(torchOn) }
+                            .onFailure { Timber.tag("快递扫码").w(it, "手电筒切换失败") }
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -1236,6 +1260,82 @@ private fun ScanCameraPage(
 
 /** ImageCapture 引用（救援取图用，扫码页持有）。 */
 private val captureRef = androidx.compose.runtime.mutableStateOf<ImageCapture?>(null)
+
+/** 连接状态横幅（v0.3.023）：非 ONLINE 时醒目提示 PC 连接状态，离线/未连接可点击立即重连。 */
+@Composable
+private fun ScanConnectionBanner(
+    state: ScanUploadClient.State,
+    onReconnect: () -> Unit,
+) {
+    val (bg, label) = when (state) {
+        ScanUploadClient.State.CONNECTING -> ScanOrange to "正在连接 PC 销售系统…"
+        ScanUploadClient.State.OFFLINE -> Color(0xFFD64545) to "PC 离线，扫码不上报（自动重连中）"
+        ScanUploadClient.State.LEGACY -> Color(0xFFB8860B) to "已连接（旧版，无签收回执）"
+        ScanUploadClient.State.IDLE -> Color(0xFF6B7280) to "PC 未连接，扫码不上报"
+        ScanUploadClient.State.ONLINE -> return
+    }
+    val canReconnect = state == ScanUploadClient.State.OFFLINE || state == ScanUploadClient.State.IDLE
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .clickable(enabled = canReconnect, onClick = onReconnect)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (state == ScanUploadClient.State.CONNECTING) {
+            val rotation = rememberInfiniteTransition(label = "conn-banner")
+            val angle by rotation.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+                label = "conn-angle",
+            )
+            Canvas(
+                Modifier
+                    .size(16.dp)
+                    .graphicsLayer { rotationZ = angle },
+            ) {
+                drawArc(
+                    color = Color.White,
+                    startAngle = -90f,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
+        } else {
+            Box(
+                Modifier
+                    .size(16.dp)
+                    .background(Color.White, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(10.dp)) {
+                    drawLine(
+                        color = bg,
+                        start = Offset(size.width / 2f, 1.dp.toPx()),
+                        end = Offset(size.width / 2f, 5.dp.toPx()),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawCircle(
+                        color = bg,
+                        radius = 1.4.dp.toPx(),
+                        center = Offset(size.width / 2f, 7.6.dp.toPx()),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        if (canReconnect) {
+            Spacer(Modifier.weight(1f))
+            Text("点此重连", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
+        }
+    }
+}
 
 /** 模式 chip。 */
 @Composable

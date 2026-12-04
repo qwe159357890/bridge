@@ -60,6 +60,10 @@ class ScanUploadClient(
     private var backoffMs = 5_000L
     private var stopped = false
 
+    /** 重连代数（v0.3.023）：主动重连/停止时自增，作废 pending 的退避重连协程，防双建连。 */
+    @Volatile
+    private var reconnectEpoch = 0
+
     /**
      * 旧版服务器识别（v0.2.06，纯信息特征、零版本维护）：
      * 新版 PC 每条上传必回 scanResult；旧版只回空确认 {}。
@@ -96,11 +100,25 @@ class ScanUploadClient(
 
     fun stop() {
         stopped = true
+        reconnectEpoch++
         scope.cancel()
         runCatching { ws?.close(1000, "bye") }
         ws = null
         setState(State.IDLE)
         runCatching { client.dispatcher.executorService.shutdown() }
+    }
+
+    /**
+     * 立即重连（v0.3.023，状态横幅点击触发）：跳过退避等待，立刻发起一次连接。
+     * 已在连接 / 已在线时无需处理；作废所有 pending 的退避重连协程，避免双建连。
+     */
+    fun reconnect() {
+        if (stopped) return
+        reconnectEpoch++
+        if (state == State.CONNECTING || state == State.ONLINE) return
+        runCatching { ws?.close(1000, "bye") }
+        ws = null
+        connect()
     }
 
     private fun setState(s: State) {
@@ -110,6 +128,8 @@ class ScanUploadClient(
 
     private fun connect() {
         if (stopped) return
+        // v0.3.023 防重入：正在连接时忽略再次触发（reconnect 与退避重连可能重叠）
+        if (state == State.CONNECTING) return
         val url = ScanPrefs.uploadUrl(context)
         if (url == null) {
             Timber.tag(TAG).w("上传地址无效：%s", ScanPrefs.uploadHost(context))
@@ -208,8 +228,11 @@ class ScanUploadClient(
     }
 
     private fun scheduleReconnect() {
+        val epoch = reconnectEpoch
         scope.launch {
             delay(backoffMs)
+            // v0.3.023：主动重连/停止会使 epoch 前进，本次退避等待作废，避免与手动重连双建连
+            if (stopped || epoch != reconnectEpoch) return@launch
             backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
             connect()
         }

@@ -195,3 +195,169 @@ InstanceCreator 让 Gson 先走构造器拿到默认值（`uploadState=PENDING` 
 ### 触发信号
 
 - 升级后启动即崩、日志 `ScanRecord.copy parameter uploadState` → 即本缺陷。
+
+---
+
+## 阶段 6 · 崩溃红线全量审计加固（v0.3.022 同批，2026-12-04）
+
+### 背景
+
+v0.3.022 装真机后未崩。但用户指出这次踩中了项目「**必须 100% 杜绝崩溃**」红线（`docs/dev/crash-ledger.md` 开头宗旨），要求把快递扫码页面完整梳理一遍，揪出所有潜在崩溃点并加异常捕获。经逐行审计 7 个源文件，确认 InstanceCreator 只堵住了「缺失字段」，仍有 4 处裸奔/残留崩溃向量，本次一并加固。
+
+### 改动清单（4 处，均在设备端，编译通过）
+
+| # | 文件 | 崩溃点 | 加固方式 |
+|---|---|---|---|
+| 1 | `ScanStore.kt` `ensureLoaded` | 读档后 sanitize + `publish()` 在 `runCatching` 之外；旧档「显式为 null」的字段（date/records）仍可穿透成 null → `copy`/排序/`records.size` NPE，且 `ensureLoaded` 在启动与进页路径（主线程）被调 → 直接崩进程 | 逐条 `mapNotNull` + 单条 `runCatching`（坏条丢弃、好条保留）；整档 `try/catch` 回退空数据（原档保留在磁盘）；`publish()` 兜底 `runCatching` |
+| 2 | `ScanStore.kt` `dateFmt` | 共享 `SimpleDateFormat` 非线程安全，`todayKey()` 被 UI 主线程与后台线程并发调用，`format()` 可能抛 `ArrayIndexOutOfBoundsException` | 用既有 `lock` 串行化（`synchronized(lock)`，可重入、调用频率低） |
+| 3 | `ScanState.kt` `replace` | `compareByDescending { it.date }` 若 date 为 null → 比较器 NPE；`replace` 由 `publish()` 在 UI 主线程调用 | 改 `it.key ?: ""`（key 本身可空，elvis 不被优化）比较 + `runCatching` 兜底（失败保留原序） |
+| 4 | `ScanPages.kt` 手电筒点击 | `enableTorch` 无异常捕获，相机已 unbind 但引用未置 null 时可能抛异常（UI 点击 handler 在 Main 线程） | `runCatching { ... }` + 失败记日志 |
+
+### 崩溃点全量审计结论
+
+| 区域 | 结论 |
+|---|---|
+| `ScanStore` 反序列化 | InstanceCreator（缺失字段）+ 阶段 6 `ensureLoaded` 兜底（显式 null 字段 / 整档损坏），启动/进页路径闭环 |
+| `ScanSyncClient` push/pull/merge | 全链路 `try/catch(Exception)` 包裹（NPE 属 RuntimeException 会被接住），同步失败只重试、不崩 |
+| `ScanUploadClient` WS 收发 | `onMessage`/`upload`/`uploadText` 均 `runCatching`；`stop()` 关闭连接也 `runCatching`；回调 `if(stopped) return` 防迟到回调 |
+| WS 附加推送 `addPushListener` | `BridgeWebSocketClient` 分发时逐监听 `try/catch` 隔离，业务回调抛异常不崩 |
+| `ScanAnalyzer` 相机分析 | `imageProxy.image` null 判空；`rawValue!!` 前已 `isNullOrEmpty` 过滤；`release` runCatching；`analysisExecutor` 走 `safeExecutor`（shutdown 后迟到帧静默丢弃） |
+| `exportCsvAndShare` / `ScanFeedback`（音/震/TTS/Toast） | 均 `runCatching` |
+| 低风险未动 | `ScanSession.records` 若 null 会被阶段 6 逐条丢弃（可接受）；`PersistedData` 字段访问均有 `?:` 兜底；网络层 DTO null 穿透已被 try/catch 接住 |
+
+### 改前原文固化
+
+#### 1. `ScanStore.kt` ensureLoaded（改前）
+
+```kotlin
+    fun ensureLoaded(context: Context) {
+        synchronized(lock) {
+            if (loaded) return
+            runCatching {
+                val f = file(context)
+                if (f.exists()) {
+                    val data = gson.fromJson(f.readText(), PersistedData::class.java)
+                    sessions = data?.sessions ?: emptyList()
+                    seen = data?.seen ?: emptyMap()
+                    tombstoneSessions = (data?.tombstoneSessions ?: emptyMap()).toMutableMap()
+                    tombstoneRecords = (data?.tombstoneRecords ?: emptyMap()).toMutableMap()
+                    localRev = data?.rev ?: 0L
+                    migrated = data?.migrated ?: false
+                }
+            }.onFailure { Timber.tag(TAG).e(it, "读取扫码存档失败") }
+            sessions = sessions.map { s -> if (s.id.isNullOrBlank()) s.copy(id = s.date) else s }
+            loaded = true
+            publish()
+        }
+    }
+```
+
+#### 2. `ScanStore.kt` dateFmt（改前）
+
+```kotlin
+    private val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+
+    /** 今天的一等键（yyyy-MM-dd）。 */
+    fun todayKey(): String = dateFmt.format(Date())
+```
+
+#### 3. `ScanState.kt` replace（改前）
+
+```kotlin
+    fun replace(sessions: List<ScanSession>, seenCount: Int) {
+        _state = ScanUiState(
+            sessions = sessions.sortedWith(
+                compareByDescending<ScanSession> { it.date }.thenByDescending { it.createdAt }
+            ),
+            seenCount = seenCount,
+        )
+    }
+```
+
+#### 4. `ScanPages.kt` 手电筒点击（改前）
+
+```kotlin
+                    .clickable {
+                        torchOn = !torchOn
+                        camera?.cameraControl?.enableTorch(torchOn)
+                    },
+```
+
+### 回滚配方
+
+```bash
+git checkout <阶段6前锚点> -- \
+  app/src/main/java/my/bridge/com/scanner/ScanStore.kt \
+  app/src/main/java/my/bridge/com/scanner/ScanState.kt \
+  app/src/main/java/my/bridge/com/ui/ScanPages.kt
+```
+
+### 触发信号
+
+- 无（纯防御性加固，不改变任何功能语义；真机回归点见下方待办）。
+
+---
+
+## 阶段 7 · 连接状态横幅（v0.3.023，未发版）
+
+### 背景
+
+用户反馈：扫码时对 SalesRecordSystem 的连接状态（连接中/PC 离线等）只在顶部小圆点徽标显示，太不显眼；要求**异常态醒目、已连接（ONLINE）保持低调**。
+
+### 拍板（用户确认）
+
+1. 横幅位置 = **取景框上方全宽通栏**（会话头下方）。
+2. 顺带增强 ①结果卡加「未上报（待重传）」提示 ②横幅点击立即重连。
+
+### 改动清单（2 文件，编译通过）
+
+| 文件 | 改动 |
+|---|---|
+| `ScanUploadClient.kt` | 新增 `reconnect()`（立即重连，作废 pending 退避协程）；新增 `reconnectEpoch` 代数（scheduleReconnect/stop 时自增，防双建连）；`connect()` 加 `state==CONNECTING` 防重入 |
+| `ScanPages.kt` | ①顶部小徽标改为**仅 ONLINE 显示**（其余状态交横幅）；②取景框上方新增 `ScanConnectionBanner`（非 ONLINE 显示，CONNECTING 橙+转圈动画 / OFFLINE 红 / IDLE 灰 / LEGACY 黄，OFFLINE·IDLE 可点击重连）；③结果卡新增 `lastUploadSkipped` 分支（PC 离线时红字「PC离线未上报（待重传）」）；④`handleBarcode` 成功分支记录 `lastUploadSkipped`，Duplicate/Ask 分支重置 |
+
+### 状态 → 横幅映射
+
+| 状态 | 背景 | 文案 | 点击 |
+|---|---|---|---|
+| CONNECTING | 橙 | 正在连接 PC 销售系统… | 否 |
+| OFFLINE | 红 | PC 离线，扫码不上报（自动重连中） | 是（立即重连） |
+| IDLE | 灰 | PC 未连接，扫码不上报 | 是（立即重连） |
+| LEGACY | 黄 | 已连接（旧版，无签收回执） | 否 |
+| ONLINE | 无横幅 | （仅顶部绿点徽标） | — |
+
+### 改前原文关键片段
+
+`ScanUploadClient.kt` `stop()` / `scheduleReconnect()`（改前无 reconnectEpoch、无 reconnect）：
+
+```kotlin
+    fun stop() {
+        stopped = true
+        scope.cancel()
+        runCatching { ws?.close(1000, "bye") }
+        ws = null
+        setState(State.IDLE)
+        runCatching { client.dispatcher.executorService.shutdown() }
+    }
+    private fun scheduleReconnect() {
+        scope.launch {
+            delay(backoffMs)
+            backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
+            connect()
+        }
+    }
+```
+
+`ScanPages.kt` 顶部徽标（改前为 `if (uploadOn)` 时 when 五态各显示小圆点，现改为 `if (uploadOn && uploadState == ONLINE)` 仅绿点）。
+
+### 回滚配方
+
+```bash
+git checkout <阶段7前锚点> -- \
+  app/src/main/java/my/bridge/com/scanner/ScanUploadClient.kt \
+  app/src/main/java/my/bridge/com/ui/ScanPages.kt
+```
+
+### 触发信号
+
+- 无（纯 UI 增强 + 手动重连接口；不改变上报/同步语义）。

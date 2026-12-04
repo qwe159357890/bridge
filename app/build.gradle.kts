@@ -38,8 +38,11 @@ android {
         // null，ScanRecord.copy 非空校验抛 NPE；ScanStore 改 GsonBuilder + InstanceCreator）。
         // v0.3.021：快递扫码多端同步（服务端 scan_store 权威 + 本地缓存 + 实时订阅 +
         // 上传状态机/回写/待重传；设备端记录 id Long→UUID；PC 端零改动）。
-        versionCode = 3022
-        versionName = "0.3.022"
+        // v0.3.023：崩溃红线全量审计后扫码页 4 处加固（ensureLoaded 反序列化兜底 /
+        // dateFmt 串行化 / replace 排序兜底 / 手电筒 runCatching）+ 连接状态横幅
+        // （取景框上方全宽横幅 + 结果卡未上报提示 + 横幅点击立即重连）。
+        versionCode = 3023
+        versionName = "0.3.023"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

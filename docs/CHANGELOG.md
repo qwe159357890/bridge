@@ -22,6 +22,47 @@
 
 ---
 
+## 2026-12-04 · 🛡️ 扫码页崩溃红线全量加固 + 连接状态横幅（v0.3.023）
+
+**节点意义**：v0.3.022 崩溃暴露「必须 100% 杜绝崩溃」这条红线在新代码边界上失守。
+本次两条脉络：①崩溃红线全量审计扫码页，逐行揪出 4 处残留崩溃点并加固；②连接状态
+从右上角不起眼的小圆点升级为取景框上方全宽横幅（异常态醒目、已连接保持低调）。
+
+**v0.3.023 · 扫码页崩溃点加固（防御性）**：
+- `ScanStore.ensureLoaded`：读档后的 sanitize + publish 原在 runCatching 之外 → 逐条
+  mapNotNull 容错（坏条丢弃、好条保留）+ 整档 try/catch 回退空数据（原档保留）+ publish 兜底。
+- `ScanStore.dateFmt`：共享 SimpleDateFormat 非线程安全 → 用既有 lock 串行化。
+- `ScanState.replace`：`compareByDescending { it.date }` 的 date 为 null 会 NPE（主线程）→
+  改 `it.key ?: ""` 比较 + runCatching 兜底。
+- `ScanPages` 手电筒 `enableTorch` 无捕获 → runCatching + 记日志。
+
+**v0.3.023 · 连接状态横幅（体验）**：SalesRecordSystem PC 端无「手机是否连上」提示，
+连接状态只能靠手机端醒目展示。原右上角小圆点徽标升级为取景框上方全宽横幅——ONLINE
+保持低调（仅绿点徽标），CONNECTING 橙+转圈 / OFFLINE 红 / IDLE 灰 / LEGACY 黄；
+OFFLINE/IDLE 可点击立即重连（`ScanUploadClient` 加 `reconnect()` + `reconnectEpoch`
+代数作废 pending 退避协程防双建连）；结果卡扫一条但 PC 离线时红字「未上报（待重传）」。
+
+**关键经验沉淀**：
+- **「绝不崩溃」红线必须落到每一次新增字段/读旧档的边界**：crash-ledger §2 铁律全是
+  前台服务向，没有覆盖「Kotlin data class + Gson 反序列化新增字段」这一盲区。凡涉及
+  持久化数据模型变更，反序列化边界必须兜底。
+- **共享非线程安全的工具对象（SimpleDateFormat 等）是并发崩溃雷**：`todayKey()` 被主线程
+  与后台并发调用，共享实例 `format` 会抛 ArrayIndexOutOfBoundsException。串行化或 ThreadLocal。
+- **UI 主线程上的排序/比较器必须对 null 免疫**：数据来自外部（旧档/网络），字段可能为
+  null，比较器要 null-safe。
+
+### 仓库同步锚点（v0.3.023 收尾）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | （推送后回填） |
+| 发布标签 | `v0.3.023` → CI run （回填） |
+| 更新通道产物（mbh） | `bridge-v0.3.023.apk`，sha256 `C67715F5…F03BBD`，63,271,002 字节（本地编译，aapt 验证 3023/0.3.023；远程 sha256 校验一致） |
+| 真机装机 | 待真机验证 |
+| 本条锚点提交 | 见本文件本节所在 commit |
+
+---
+
 ## 2026-12-04 · 🐛 快递扫码升级启动崩溃修复（v0.3.022）
 
 **节点意义**：v0.3.021 多端同步升级后，带旧扫码存档的设备启动即崩、反复重启。

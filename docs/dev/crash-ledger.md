@@ -40,6 +40,8 @@ v0.2.01 改「正常补获」：其它媒体播放即让位、停播自动补获
 
 **教训**：Kotlin data class 用 Gson 反序列化时，**新增带默认值的字段对「旧存档」是 null，不是默认值**。任何 `data class` 新增字段 + Gson 持久化读旧档，都必须注册 InstanceCreator 或显式迁移兜底。`field ?: default` 对非空类型无效（编译器优化 elvis）。详细台账见 `docs/dev/scan-sync-change-ledger.md` 阶段 5。
 
+**同批全量审计加固（2026-12-04，v0.3.022）**：InstanceCreator 只堵住了「缺失字段→null」，并未堵「字段显式为 null→null」。据此把快递扫码 7 个源文件逐行审一遍，又揪出并加固 4 处残留/裸奔向量：① `ensureLoaded` 的 sanitize + `publish()` 在 runCatching 之外（显式 null 的 date/records 仍会穿透 → copy/排序/`records.size` NPE，且在启动与进页主线程路径）→ 逐条容错 + 整档回退空数据 + publish 兜底；② 共享 `SimpleDateFormat` 并发 `format` 可能抛 `ArrayIndexOutOfBoundsException` → `synchronized(lock)` 串行化；③ `ScanState.replace` 的 `compareByDescending { it.date }` 若 date null → 比较器 NPE（主线程）→ 改 `it.key ?: ""` 比较 + runCatching 兜底；④ 手电筒 `enableTorch` 无捕获（相机已 unbind 但引用未置 null 时抛）→ runCatching。详细台账见 `docs/dev/scan-sync-change-ledger.md` 阶段 6。
+
 ## 2. 铁律（每条都有线上崩溃背书）
 
 1. **`startForegroundService()` ≠ 「启动服务」，是「预约一次前台化义务」**：
@@ -121,6 +123,7 @@ v0.2.01 改「正常补获」：其它媒体播放即让位、停播自动补获
 | 2 冻结饿死 | v0.2.00 | ✅ 该形态未再复现 |
 | 3 重复拉起义务悬空（含 3 个服务的同款修复） | v0.2.01 | ✅ 已验证（2026-10-30 21:12 装机，观察 27min 跨 2 次周期 Job：dropbox 零新增崩溃（最后一次=20:57:37 v0.2.00），服务端日志库 0 条 Crash/ERROR） |
 | 放大因素：蓝牙焦点拉锯 | v0.2.01（改「正常补获」） | ✅ 崩溃维度已随观察期验证；按键行为待日常使用中确认（其它媒体播放不抢停、停播后按键回归） |
+| Gson 反序列化新增字段 null 穿透（快递扫码，启动即崩） | v0.3.022（InstanceCreator）+ 同批全量审计加固 4 处 | ⏳ 真机回归待做（升级不崩 / 旧档迁移 / 双设备同步） |
 
 **v0.2.01 一揽子内容**：三服务义务悬空修复（KeepAlive/AudioRelay/MediaCapture）+
 蓝牙按键正常补获 + CrashReporter 链路确认可用（服务端 MySQL 已见 Crash 记录）。
