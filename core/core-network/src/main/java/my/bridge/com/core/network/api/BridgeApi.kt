@@ -376,4 +376,87 @@ interface BridgeApi {
         @Header("X-Device-Id") deviceId: String,
         @Header("X-Device-Token") token: String?,
     ): ResponseBody
+
+    // ---- 快递扫码多端同步（v0.3.021；服务端 POST /api/scan/sync、GET /api/scan/snapshot） ----
+
+    /** 一条扫码记录（上报载荷，snake_case 与服务端 scan.py 对齐）。 */
+    data class ScanRecordIn(
+        val record_id: String,
+        val value: String = "",
+        val format: String = "",
+        val manual: Boolean = false,
+        val ts: Long = 0,
+        val upload_state: String = "PENDING",
+        val result: String = "",
+        val receiver: String = "",
+        val town: String = "",
+        val updated_at: Long = 0,
+        val deleted: Boolean = false,
+    )
+
+    /** 一个扫码会话（上报载荷，内嵌 records）。 */
+    data class ScanSessionIn(
+        val session_id: String,
+        val name: String = "",
+        val date: String = "",
+        val created_at: Long = 0,
+        val updated_at: Long = 0,
+        val deleted: Boolean = false,
+        val records: List<ScanRecordIn> = emptyList(),
+    )
+
+    /** 扫码批量同步请求体。 */
+    data class ScanSyncRequest(val sessions: List<ScanSessionIn> = emptyList())
+
+    /** 扫码批量同步响应体。 */
+    data class ScanSyncResponse(val received: Int = 0, val rev: Long = 0)
+
+    /** 快照中的会话（平铺）。 */
+    data class ScanSnapshotSession(
+        val session_id: String,
+        val name: String = "",
+        val date: String = "",
+        val created_at: Long = 0,
+        val updated_at: Long = 0,
+        val deleted: Boolean = false,
+    )
+
+    /** 快照中的记录（平铺，带 session_id 归属）。 */
+    data class ScanSnapshotRecord(
+        val record_id: String,
+        val session_id: String,
+        val value: String = "",
+        val format: String = "",
+        val manual: Boolean = false,
+        val ts: Long = 0,
+        val upload_state: String = "PENDING",
+        val result: String = "",
+        val receiver: String = "",
+        val town: String = "",
+        val updated_at: Long = 0,
+        val deleted: Boolean = false,
+    )
+
+    /** 扫码增量快照响应体。 */
+    data class ScanSnapshotResponse(
+        val rev: Long = 0,
+        val sessions: List<ScanSnapshotSession> = emptyList(),
+        val records: List<ScanSnapshotRecord> = emptyList(),
+    )
+
+    /** 扫码批量同步（服务端幂等 upsert + LWW + 墓碑，落库后广播 scan_changed）。 */
+    @POST("api/scan/sync")
+    suspend fun syncScan(
+        @Header("X-Device-Id") deviceId: String,
+        @Header("X-Device-Token") token: String?,
+        @Body body: ScanSyncRequest,
+    ): ScanSyncResponse
+
+    /** 扫码增量拉取（since = 本地 rev，返回 rev > since 的会话+记录平铺 + 当前 rev）。 */
+    @GET("api/scan/snapshot")
+    suspend fun getScanSnapshot(
+        @Header("X-Device-Id") deviceId: String,
+        @Header("X-Device-Token") token: String?,
+        @Query("since") since: Long,
+    ): ScanSnapshotResponse
 }

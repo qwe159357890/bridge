@@ -33,6 +33,7 @@ from app.core.calllog_store import build_calllog_store
 from app.core.sim_store import build_sim_store
 from app.core.odometer_store import build_odometer_store
 from app.core.expense_store import build_expense_store
+from app.core.scan_store import build_scan_store
 from app.core.media_store import build_media_store
 from app.core.log_store import LogStore, build_log_store
 from app.core.music_state_store import MusicStateStore
@@ -180,6 +181,9 @@ def create_app() -> FastAPI:
     # 极空花费台账（花费统计页同步留档，维修/保养花费不含充电，v0.2.16x）
     expense_store = build_expense_store(settings.locations.mysql)
 
+    # 快递扫码多端同步（服务端权威，全局共享会话/记录/上传状态，v0.3.021）
+    scan_store = build_scan_store(settings.locations.mysql)
+
     # 媒体文件存储：元数据走同一 MySQL，文件本体按 media.dir 落盘
     # （_Path 已在模块顶部导入：from pathlib import Path as _Path）
     _media_dir = _Path(settings.media.dir)
@@ -212,6 +216,7 @@ def create_app() -> FastAPI:
     app.state.media_store = media_store
     app.state.odometer_store = odometer_store
     app.state.expense_store = expense_store
+    app.state.scan_store = scan_store
 
     # 启动时预连位置存储（MySQL 不可达不阻塞启动，端点层报 503 兜底）
     @app.on_event("startup")
@@ -227,6 +232,7 @@ def create_app() -> FastAPI:
             media_store.connect()
             odometer_store.connect()
             expense_store.connect()
+            scan_store.connect()
             admin_token_store.connect()
             log_store.connect()
             device_token_store.connect()
@@ -249,6 +255,7 @@ def create_app() -> FastAPI:
         media_store.close()
         odometer_store.close()
         expense_store.close()
+        scan_store.close()
         admin_token_store.close()
         log_store.close()
         device_token_store.close()

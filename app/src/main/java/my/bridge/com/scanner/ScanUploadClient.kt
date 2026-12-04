@@ -8,6 +8,7 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,12 @@ class ScanUploadClient(
     /** 能力标志（v0.2.07）：pong 带 server 字段 = 新版，连接即确认，无需上传验证。 */
     @Volatile
     private var hasCapability = false
+
+    /**
+     * 待回执记录 id 集合（v0.3.021）：upload 时加入，收到 scanResult 时移除。
+     * 每条上传后起一个 6s 超时——期间未收到该记录回执 → 标记 FAILED（待重传）。
+     */
+    private val pendingRecordIds = ConcurrentHashMap.newKeySet<String>()
 
     private fun scheduleLegacyCheck() {
         scope.launch {
@@ -158,13 +165,25 @@ class ScanUploadClient(
                             val results = obj.optJSONArray("results") ?: return
                             for (i in 0 until results.length()) {
                                 val r = results.optJSONObject(i) ?: continue
+                                val id = r.optString("id")
+                                val result = r.optString("result", "miss")
+                                val receiver = r.optString("receiver")
+                                val town = r.optString("town")
+                                // v0.3.021：回执按 id 回写记录上传状态（终态），触发同步广播给其他设备
+                                if (id.isNotEmpty()) {
+                                    pendingRecordIds.remove(id)
+                                    ScanStore.writeReceipt(
+                                        context, id,
+                                        UploadState.fromResult(result), result, receiver, town,
+                                    )
+                                }
                                 onReceipt(
                                     Receipt(
-                                        id = r.optString("id"),
+                                        id = id,
                                         text = r.optString("text"),
-                                        result = r.optString("result", "miss"),
-                                        receiver = r.optString("receiver"),
-                                        town = r.optString("town"),
+                                        result = result,
+                                        receiver = receiver,
+                                        town = town,
                                     ),
                                 )
                             }
@@ -199,13 +218,23 @@ class ScanUploadClient(
     /**
      * 逐条实时上报：把刚入库的一条记录包成单条 scanSession 发送
      * （putScanSessions 为 Barcode to PC 原生 action，服务端零改动即可消费）。
+     *
+     * v0.3.021 上传状态机：PC 离线/发送异常/超时无回执 → 记录标 FAILED（待重传）；
+     * 收到回执 → 记录回写终态（见 onMessage scanResult 分支）。
      */
     fun upload(session: ScanSession, record: ScanRecord) {
-        if (state != State.ONLINE && state != State.LEGACY) return  // LEGACY（旧版）也能收单，只是无回执
-        val socket = ws ?: return
+        if (state != State.ONLINE && state != State.LEGACY) {
+            // PC 离线/未连接 → 标记待重传（LEGACY 旧版也能收单，只是无回执）
+            ScanStore.markUploadFailed(context, record.id)
+            return
+        }
+        val socket = ws ?: run {
+            ScanStore.markUploadFailed(context, record.id)
+            return
+        }
         runCatching {
             val scanning = JSONObject()
-                .put("id", record.id.toString())
+                .put("id", record.id)
                 .put("repeated", false)
                 .put("date", formatTime(record.timestamp))
                 .put("text", record.value)
@@ -223,9 +252,26 @@ class ScanUploadClient(
                 .put("scanSessions", JSONArray().put(sessionJson))
             socket.send(payload.toString())
             pendingReceipts++
+            // v0.3.021：登记待回执 + 单条超时判 FAILED
+            pendingRecordIds.add(record.id)
+            scheduleReceiptTimeout(record.id)
             scheduleLegacyCheck()
             Timber.tag(TAG).d("已上报：%s", record.value)
-        }.onFailure { Timber.tag(TAG).w(it, "上报失败（不影响本地闭环）") }
+        }.onFailure {
+            ScanStore.markUploadFailed(context, record.id)
+            Timber.tag(TAG).w(it, "上报失败 → 标记待重传：%s", record.value)
+        }
+    }
+
+    /** 单条记录回执超时（v0.3.021）：6s 内未收到该记录回执 → 标记 FAILED 待重传。 */
+    private fun scheduleReceiptTimeout(recordId: String) {
+        scope.launch {
+            delay(6_000)
+            if (pendingRecordIds.remove(recordId)) {
+                Timber.tag(TAG).w("记录 %s 6s 无回执，标记待重传", recordId)
+                ScanStore.markUploadFailed(context, recordId)
+            }
+        }
     }
 
     private fun formatTime(ts: Long): String =

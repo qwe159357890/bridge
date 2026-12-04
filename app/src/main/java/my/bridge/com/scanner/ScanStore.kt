@@ -3,7 +3,6 @@ package my.bridge.com.scanner
 import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
-import my.bridge.com.scanner.ScanFormats.MANUAL
 import timber.log.Timber
 import java.io.File
 import java.text.SimpleDateFormat
@@ -12,19 +11,30 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * 快递扫码本地存储（v1 纯本地闭环，服务端通道下一版接入）。
+ * 快递扫码本地存储（v0.3.021 起：服务端权威 + 本地缓存 + 多端同步）。
  *
- * 设计（照调研文档 §5.5 / §6.6，v0.1.95 修订）：
- * - 会话一等键 = UUID（id），支持自由增删改/重命名；date 仅作创建日期分组与「今日会话」判定；
- * - 扫码自动落「今日最新会话」，不存在则自动创建（默认名 defaultName(date)）；
- * - 跨天自动切会话：0 点分界后 date 变化，自动建新会话不会串单；
- * - 全局已见值集合（value → 首见日期）支撑「全局去重」策略，O(1) 判重；
- * - 持久化 = filesDir/scan/scan_sessions.json（Gson），保存走单线程后台执行器。
+ * 定位变化：从「v1 纯本地闭环」升级为「本地缓存」——服务端（scan_store）是唯一权威，
+ * 本对象只负责本地读写 + 合并远端增量 + 记录待上行墓碑。同步动作由 [ScanSyncClient]
+ * 触发（本地变更 → 回调 → 上报；广播/进页 → 拉取 → mergeIncremental）。
+ *
+ * 关键机制：
+ * - 会话一等键 = UUID（id）；date 仅作日期分组与「今日会话」判定；
+ * - 记录一等键 = **全局 UUID 字符串**（v0.3.021 由 Long 改造，跨设备唯一）；
+ * - 每个实体带 [updatedAt]（LWW 依据），本地每次修改都会刷新；
+ * - **墓碑队列**：删除会话/记录 → 记入 tombstone，随下次 sync 上报（deleted=true），
+ *   上报成功（[markSynced]）后清空；
+ * - **增量合并** [mergeIncremental]：把服务端快照（平铺 sessions + records）按 id + LWW
+ *   合并进本地缓存，墓碑移除对应实体，随后 [rebuildSeen] 重建全局已见集合；
+ * - **迁移** [normalizeForMigration]：旧档 Long id 记录重生成 UUID + 同日多会话按 date
+ *   合并（用户拍板），迁移后进入「服务端权威」模式。
  */
 object ScanStore {
 
     private const val TAG = "快递扫码"
     private const val MAX_SEEN = 50_000
+
+    /** 标准 UUID 格式（8-4-4-4-12），用于迁移时识别「已是全局 UUID」的记录 id。 */
+    private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
     /** 判重结果。 */
     sealed class Decision {
@@ -38,21 +48,50 @@ object ScanStore {
         data object Ask : Decision()
     }
 
+    /** 单条记录墓碑（删除意图，待上行）。 */
+    private data class RecordTombstone(
+        @SerializedName("sessionId") val sessionId: String,
+        @SerializedName("deletedAt") val deletedAt: Long,
+    )
+
     /** Gson 持久化根对象。 */
     private data class PersistedData(
         @SerializedName("sessions") val sessions: List<ScanSession> = emptyList(),
         /** 全局已见值：value → 首见日期（yyyy-MM-dd）。 */
         @SerializedName("seen") val seen: Map<String, String> = emptyMap(),
+        /** 待上行会话墓碑：session_id → deletedAt。 */
+        @SerializedName("tombstoneSessions") val tombstoneSessions: Map<String, Long> = emptyMap(),
+        /** 待上行记录墓碑：record_id → {sessionId, deletedAt}。 */
+        @SerializedName("tombstoneRecords") val tombstoneRecords: Map<String, RecordTombstone> = emptyMap(),
+        /** 已同步到的服务端全局 rev。 */
+        @SerializedName("rev") val rev: Long = 0L,
+        /** 是否已完成存量迁移。 */
+        @SerializedName("migrated") val migrated: Boolean = false,
     )
 
     private val gson = Gson()
     private val saveExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "scan-store") }
     private val lock = Any()
 
+    /** 本地变更回调（由 ScanSyncClient 注册，收到后触发节流上报）。 */
+    @Volatile
+    var onLocalChange: ((Context) -> Unit)? = null
+
     private var loaded = false
     private var sessions: List<ScanSession> = emptyList()
     private var seen: Map<String, String> = emptyMap()
-    private var nextId: Long = 1L
+
+    /** 待上行会话墓碑。 */
+    private var tombstoneSessions: MutableMap<String, Long> = mutableMapOf()
+
+    /** 待上行记录墓碑。 */
+    private var tombstoneRecords: MutableMap<String, RecordTombstone> = mutableMapOf()
+
+    /** 已同步到的服务端全局 rev。 */
+    private var localRev: Long = 0L
+
+    /** 是否已完成存量迁移。 */
+    private var migrated: Boolean = false
 
     private fun file(context: Context): File =
         File(context.applicationContext.filesDir, "scan/scan_sessions.json")
@@ -66,11 +105,14 @@ object ScanStore {
                     val data = gson.fromJson(f.readText(), PersistedData::class.java)
                     sessions = data?.sessions ?: emptyList()
                     seen = data?.seen ?: emptyMap()
+                    tombstoneSessions = (data?.tombstoneSessions ?: emptyMap()).toMutableMap()
+                    tombstoneRecords = (data?.tombstoneRecords ?: emptyMap()).toMutableMap()
+                    localRev = data?.rev ?: 0L
+                    migrated = data?.migrated ?: false
                 }
             }.onFailure { Timber.tag(TAG).e(it, "读取扫码存档失败") }
             // 旧档迁移：v0.1.94 会话无 id，用 date 补齐为一等键
             sessions = sessions.map { s -> if (s.id.isNullOrBlank()) s.copy(id = s.date) else s }
-            nextId = (sessions.maxOfOrNull { s -> s.records.maxOfOrNull { it.id } ?: 0L } ?: 0L) + 1
             loaded = true
             publish()
         }
@@ -109,17 +151,20 @@ object ScanStore {
      */
     fun createSession(context: Context, name: String, date: String = todayKey()): ScanSession = synchronized(lock) {
         ensureLoaded(context)
+        val now = System.currentTimeMillis()
         val created = ScanSession(
             id = java.util.UUID.randomUUID().toString(),
             date = date,
             name = name.ifBlank { defaultName(date) },
-            createdAt = System.currentTimeMillis(),
+            createdAt = now,
             records = emptyList(),
+            updatedAt = now,
         )
         sessions = sessions + created
         Timber.tag(TAG).i("创建会话 %s（%s）", created.name, date)
         persistAsync(context)
         publish()
+        notifyChange(context)
         created
     }
 
@@ -127,17 +172,24 @@ object ScanStore {
     fun renameSession(context: Context, id: String, newName: String) = synchronized(lock) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return@synchronized
-        sessions = sessions.map { if (it.key == id) it.copy(name = trimmed) else it }
+        val now = System.currentTimeMillis()
+        sessions = sessions.map { if (it.key == id) it.copy(name = trimmed, updatedAt = now) else it }
         persistAsync(context)
         publish()
+        notifyChange(context)
     }
 
-    /** 删除会话（按 id），并按剩余记录重建全局已见集合。 */
+    /** 删除会话（按 id），其全部记录一并打墓碑，并按剩余记录重建全局已见集合。 */
     fun deleteSessionById(context: Context, id: String) = synchronized(lock) {
+        val target = sessions.find { it.key == id } ?: return@synchronized
+        val now = System.currentTimeMillis()
+        tombstoneSessions[id] = now
+        target.records.forEach { tombstoneRecords[it.id] = RecordTombstone(id, now) }
         sessions = sessions.filter { it.key != id }
         rebuildSeen()
         persistAsync(context)
         publish()
+        notifyChange(context)
         Timber.tag(TAG).i("删除会话 %s", id)
     }
 
@@ -173,7 +225,7 @@ object ScanStore {
 
     /**
      * 入库：自动落「今日最新会话」（跨天 0 点分界自动切单），写全局已见集合，异步持久化。
-     * 今日无会话时自动创建（默认名「10月30日」）。
+     * 今日无会话时自动创建（默认名「10月30日」）。记录 id = 全局 UUID。
      * @param force true = 用户在「询问」弹窗点了接受。
      */
     fun addRecord(
@@ -184,14 +236,16 @@ object ScanStore {
         force: Boolean = false,
     ): ScanRecord? = synchronized(lock) {
         ensureLoaded(context)
+        val now = System.currentTimeMillis()
         val today = todayKey()
         val session = sessions.filter { it.date == today }.maxByOrNull { it.createdAt } ?: run {
             val created = ScanSession(
                 id = java.util.UUID.randomUUID().toString(),
                 date = today,
                 name = defaultName(today),
-                createdAt = System.currentTimeMillis(),
+                createdAt = now,
                 records = emptyList(),
+                updatedAt = now,
             )
             sessions = sessions + created
             created
@@ -202,14 +256,16 @@ object ScanStore {
             return@synchronized null
         }
         val record = ScanRecord(
-            id = nextId++,
+            id = java.util.UUID.randomUUID().toString(),
             value = value,
             format = format,
-            timestamp = System.currentTimeMillis(),
+            timestamp = now,
             manual = manual,
+            uploadState = UploadState.PENDING,
+            updatedAt = now,
         )
         sessions = sessions.map {
-            if (it.key == session.key) it.copy(records = it.records + record) else it
+            if (it.key == session.key) it.copy(records = it.records + record, updatedAt = now) else it
         }
         seen = seen + (value to today)
         if (seen.size > MAX_SEEN) {
@@ -219,47 +275,258 @@ object ScanStore {
         }
         persistAsync(context)
         publish()
+        notifyChange(context)
         Timber.tag(TAG).i("入库 %s (%s) 今日第 %d 条", value, format, session.records.size + 1)
         record
     }
 
-    /** 清空指定会话的记录（保留会话本身），并按剩余记录重建全局已见集合。 */
+    /** 清空指定会话的记录（保留会话本身），每条记录打墓碑，并按剩余记录重建全局已见集合。 */
     fun clearSession(context: Context, id: String) = synchronized(lock) {
-        sessions = sessions.map { if (it.key == id) it.copy(records = emptyList()) else it }
+        val target = sessions.find { it.key == id } ?: return@synchronized
+        val now = System.currentTimeMillis()
+        target.records.forEach { tombstoneRecords[it.id] = RecordTombstone(id, now) }
+        sessions = sessions.map { if (it.key == id) it.copy(records = emptyList(), updatedAt = now) else it }
         rebuildSeen()
         persistAsync(context)
         publish()
+        notifyChange(context)
         Timber.tag(TAG).i("清空会话 %s", id)
     }
 
     /** 修改单条记录的单号（记录级编辑），同步全局已见集合。 */
-    fun updateRecord(context: Context, sessionId: String, recordId: Long, newValue: String) = synchronized(lock) {
+    fun updateRecord(context: Context, sessionId: String, recordId: String, newValue: String) = synchronized(lock) {
         val trimmed = newValue.trim()
         if (trimmed.isEmpty()) return@synchronized
+        val now = System.currentTimeMillis()
         sessions = sessions.map { s ->
             if (s.key != sessionId) s
-            else s.copy(records = s.records.map { if (it.id == recordId) it.copy(value = trimmed) else it })
+            else s.copy(
+                records = s.records.map { if (it.id == recordId) it.copy(value = trimmed, updatedAt = now) else it },
+                updatedAt = now,
+            )
         }
         rebuildSeen()
         persistAsync(context)
         publish()
-        Timber.tag(TAG).i("编辑记录 %d → %s", recordId, trimmed)
+        notifyChange(context)
+        Timber.tag(TAG).i("编辑记录 %s → %s", recordId, trimmed)
     }
 
-    /** 删除单条记录，并按剩余记录重建全局已见集合。 */
-    fun deleteRecord(context: Context, sessionId: String, recordId: Long) = synchronized(lock) {
+    /** 删除单条记录（打墓碑），并按剩余记录重建全局已见集合。 */
+    fun deleteRecord(context: Context, sessionId: String, recordId: String) = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        tombstoneRecords[recordId] = RecordTombstone(sessionId, now)
         sessions = sessions.map { s ->
             if (s.key != sessionId) s
-            else s.copy(records = s.records.filter { it.id != recordId })
+            else s.copy(records = s.records.filter { it.id != recordId }, updatedAt = now)
         }
         rebuildSeen()
         persistAsync(context)
         publish()
+        notifyChange(context)
+        Timber.tag(TAG).i("删除记录 %s", recordId)
+    }
+
+    /** 回写一条记录的上传状态与回执结果（上传回执 → 本地 → 触发同步广播给其他设备）。 */
+    fun writeReceipt(
+        context: Context,
+        recordId: String,
+        uploadState: String,
+        result: String,
+        receiver: String,
+        town: String,
+    ) = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        var hit = false
+        sessions = sessions.map { s ->
+            val idx = s.records.indexOfFirst { it.id == recordId }
+            if (idx < 0) s
+            else {
+                hit = true
+                s.copy(
+                    records = s.records.toMutableList().also {
+                        it[idx] = it[idx].copy(
+                            uploadState = uploadState,
+                            result = result,
+                            receiver = receiver,
+                            town = town,
+                            updatedAt = now,
+                        )
+                    },
+                    updatedAt = now,
+                )
+            }
+        }
+        if (!hit) return@synchronized
+        persistAsync(context)
+        publish()
+        notifyChange(context)
+        Timber.tag(TAG).i("回写回执 %s → %s", recordId, uploadState)
+    }
+
+    /** 标记一条记录上传失败（待重传）。 */
+    fun markUploadFailed(context: Context, recordId: String) = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        var hit = false
+        sessions = sessions.map { s ->
+            val idx = s.records.indexOfFirst { it.id == recordId }
+            if (idx < 0) s
+            else {
+                hit = true
+                s.copy(
+                    records = s.records.toMutableList().also {
+                        it[idx] = it[idx].copy(uploadState = UploadState.FAILED, updatedAt = now)
+                    },
+                    updatedAt = now,
+                )
+            }
+        }
+        if (!hit) return@synchronized
+        persistAsync(context)
+        publish()
+        notifyChange(context)
     }
 
     /** 按剩余会话记录重建全局已见集合（清空/删除后保证一致）。 */
     private fun rebuildSeen() {
         seen = sessions.flatMap { s -> s.records.map { it.value to s.date } }.toMap()
+    }
+
+    // ------------------------------------------------------------------
+    // 多端同步（服务端权威）
+    // ------------------------------------------------------------------
+
+    /** 已同步到的服务端全局 rev。 */
+    fun localRev(): Long = synchronized(lock) { localRev }
+
+    /** 是否已完成存量迁移。 */
+    fun isMigrated(): Boolean = synchronized(lock) { migrated }
+
+    /** 标记迁移完成（push 成功后由 ScanSyncClient 调用）。 */
+    fun markMigrated(context: Context) = synchronized(lock) {
+        migrated = true
+        persistAsync(context)
+    }
+
+    /**
+     * 合并服务端增量快照（平铺 sessions + records，records 每项附 sessionId）。
+     * 按 id + LWW 合并；deleted=true 的会话/记录从本地移除；随后重建已见集合、更新 rev。
+     */
+    fun mergeIncremental(
+        context: Context,
+        incomingSessions: List<ScanSession>,
+        incomingRecords: List<Pair<String, ScanRecord>>,
+        rev: Long,
+    ) = synchronized(lock) {
+        ensureLoaded(context)
+
+        // 1. 删除的会话 id 集合
+        val deletedSessionIds = incomingSessions.filter { it.deleted }.map { it.key }.toSet()
+        // 2. 存活的 incoming 会话
+        val incomingSessionByKey = incomingSessions.filter { !it.deleted }.associateBy { it.key }
+
+        // 3. 应用会话层：移除删除的；upsert 存活的（元数据 LWW，records 走平铺合并）
+        var next = sessions.filter { it.key !in deletedSessionIds }
+        for ((key, inc) in incomingSessionByKey) {
+            val existing = next.find { it.key == key }
+            next = if (existing == null) {
+                next + inc.copy(records = emptyList())
+            } else if (inc.updatedAt > existing.updatedAt) {
+                next.map { if (it.key == key) inc.copy(records = existing.records) else it }
+            } else {
+                next
+            }
+        }
+
+        // 4. 记录墓碑：按 sessionId 归组，从对应会话移除
+        val deletedRecordIdsBySession = mutableMapOf<String, MutableSet<String>>()
+        incomingRecords.forEach { (sid, rec) ->
+            if (rec.deleted) deletedRecordIdsBySession.getOrPut(sid) { mutableSetOf() }.add(rec.id)
+        }
+        if (deletedRecordIdsBySession.isNotEmpty()) {
+            next = next.map { s ->
+                val delIds = deletedRecordIdsBySession[s.key] ?: return@map s
+                s.copy(records = s.records.filter { it.id !in delIds })
+            }
+        }
+
+        // 5. 存活记录：按 sessionId 归组，按 id + LWW upsert
+        val liveBySession = incomingRecords.filter { !it.second.deleted }.groupBy { it.first }
+        if (liveBySession.isNotEmpty()) {
+            next = next.map { s ->
+                val live = liveBySession[s.key] ?: return@map s
+                var recs = s.records
+                for ((_, inc) in live) {
+                    val idx = recs.indexOfFirst { it.id == inc.id }
+                    if (idx < 0) {
+                        recs = recs + inc
+                    } else if (inc.updatedAt > recs[idx].updatedAt) {
+                        recs = recs.toMutableList().also { it[idx] = inc }
+                    }
+                }
+                s.copy(records = recs)
+            }
+        }
+
+        sessions = next
+        localRev = rev
+        rebuildSeen()
+        persistAsync(context)
+        publish()
+    }
+
+    /**
+     * 存量迁移归一化（一次性）：按 date 合并同日多会话（取 createdAt 最小为主），
+     * 每条记录重生成全局 UUID（丢弃旧 Long id），返回合并后的会话列表。
+     * 注意：只改本地缓存并落盘，不触发网络。
+     */
+    fun normalizeForMigration(context: Context): List<ScanSession> = synchronized(lock) {
+        ensureLoaded(context)
+        val now = System.currentTimeMillis()
+        val merged = sessions.groupBy { it.date }.map { (date, list) ->
+            val primary = list.minByOrNull { it.createdAt } ?: return@map null
+            val allRecords = list.flatMap { it.records }.sortedBy { it.timestamp }
+                .map {
+                    // 旧档 Long id（数字字符串）→ 重生成全局 UUID；已是 UUID（服务端已迁）→ 保留
+                    if (UUID_REGEX.matches(it.id)) it
+                    else it.copy(id = java.util.UUID.randomUUID().toString(), updatedAt = it.timestamp)
+                }
+            primary.copy(records = allRecords, updatedAt = now)
+        }.filterNotNull().sortedByDescending { it.date }
+        sessions = merged
+        rebuildSeen()
+        persistAsync(context)
+        publish()
+        merged
+    }
+
+    /** 构建待同步载荷：全量存活会话（内嵌其记录墓碑）+ 会话墓碑（内嵌其记录墓碑）。 */
+    fun buildSyncPayload(): List<ScanSession> = synchronized(lock) {
+        val out = mutableListOf<ScanSession>()
+        fun recordTombstonesOf(sid: String): List<ScanRecord> =
+            tombstoneRecords.filterValues { it.sessionId == sid }.map { (rid, t) ->
+                ScanRecord(id = rid, value = "", format = "", timestamp = t.deletedAt, updatedAt = t.deletedAt, deleted = true)
+            }
+        // 1. 存活会话
+        for (s in sessions) {
+            out += s.copy(records = s.records + recordTombstonesOf(s.key))
+        }
+        // 2. 会话墓碑
+        for ((sid, deletedAt) in tombstoneSessions) {
+            out += ScanSession(
+                id = sid, date = "", name = "", createdAt = 0L,
+                updatedAt = deletedAt, deleted = true, records = recordTombstonesOf(sid),
+            )
+        }
+        out
+    }
+
+    /** 同步上报成功：清空待上行墓碑（服务端已 deleted=1，后续 pull 会同步给其他设备）。 */
+    fun markSynced(context: Context) = synchronized(lock) {
+        if (tombstoneSessions.isEmpty() && tombstoneRecords.isEmpty()) return@synchronized
+        tombstoneSessions = mutableMapOf()
+        tombstoneRecords = mutableMapOf()
+        persistAsync(context)
     }
 
     // ------------------------------------------------------------------
@@ -289,8 +556,12 @@ object ScanStore {
     // 内部
     // ------------------------------------------------------------------
 
+    private fun notifyChange(context: Context) {
+        onLocalChange?.invoke(context)
+    }
+
     private fun persistAsync(context: Context) {
-        val data = PersistedData(sessions, seen)
+        val data = PersistedData(sessions, seen, tombstoneSessions, tombstoneRecords, localRev, migrated)
         val target = file(context)
         saveExecutor.execute {
             runCatching {

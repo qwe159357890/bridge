@@ -6,6 +6,7 @@ import my.bridge.com.core.network.api.BridgeApiClient
 import my.bridge.com.core.network.ws.BridgeConnectionManager
 import my.bridge.com.core.storage.DeviceStore
 import my.bridge.com.keepalive.KeepAliveService
+import my.bridge.com.scanner.ScanSyncClient
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -102,6 +103,9 @@ class BridgeApplication : Application() {
 
         // 极空花费台账同步器（花费统计页 v0.2.16x）：注入 REST 客户端 + 设备凭据
         my.bridge.com.jikong.JikongExpenseSync.attach(apiClient, deviceStore)
+
+        // 快递扫码多端同步器（v0.3.021）：注入 REST 客户端 + 设备凭据 + 主 WS（订阅 scan_changed）
+        ScanSyncClient.attach(apiClient, deviceStore, webSocketClient.get(), this)
 
         // 极空语音播报（v0.2.90）：注入 REST 客户端 + 设备凭据（在线 edge-tts 合成 + 缓存）
         my.bridge.com.jikong.JikongSpeaker.attach(apiClient, deviceStore)

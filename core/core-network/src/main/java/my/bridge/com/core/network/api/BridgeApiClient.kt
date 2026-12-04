@@ -243,4 +243,28 @@ class BridgeApiClient(
     ): BridgeApi.SmsMessagesResponse = api().getSmsMessages(
         deviceId, token, threadDeviceId, address, beforeMs, limit,
     )
+
+    /**
+     * 快递扫码批量同步（v0.3.021）：把本地变更（含墓碑）上报服务端。
+     * 服务端幂等 upsert + LWW + 墓碑；失败抛异常，调用方保留待同步标记重试。
+     */
+    suspend fun syncScan(
+        deviceId: String,
+        token: String?,
+        sessions: List<BridgeApi.ScanSessionIn>,
+    ): BridgeApi.ScanSyncResponse = api().syncScan(
+        deviceId,
+        token,
+        BridgeApi.ScanSyncRequest(sessions = sessions),
+    )
+
+    /**
+     * 快递扫码增量拉取（v0.3.021）：返回 rev > since 的会话+记录平铺 + 当前 rev。
+     * 失败抛异常（服务端不可达 / 存储不可用），由调用方处理。
+     */
+    suspend fun getScanSnapshot(
+        deviceId: String,
+        token: String?,
+        since: Long,
+    ): BridgeApi.ScanSnapshotResponse = api().getScanSnapshot(deviceId, token, since)
 }

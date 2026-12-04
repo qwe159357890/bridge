@@ -124,6 +124,7 @@ import my.bridge.com.scanner.ScanSession
 import my.bridge.com.scanner.ScanState
 import my.bridge.com.scanner.ScanStore
 import my.bridge.com.scanner.ScanUploadClient
+import my.bridge.com.scanner.UploadState
 import my.bridge.com.scanner.key
 import timber.log.Timber
 import java.io.File
@@ -170,6 +171,19 @@ private enum class ScanMode(val label: String) {
  * v0.1.95：入口设置（会话列表/直接扫码）、会话自由增删改、记录级编辑删除、
  * 同码冷却节流、相机按需启停（单次扫完/手动输入/离开页面即释放）。
  */
+/**
+ * 上传状态 → (颜色, 标签)；标签 null 表示不显示徽标（PENDING 默认态不打扰，
+ * FAILED 待重传醒目红色，终态展示结果）。
+ */
+private fun uploadBadge(state: String): Pair<Color, String?> = when (state) {
+    UploadState.FAILED -> Color(0xFFD64545) to "待重传"
+    UploadState.HIT -> ScanGreen to "已签收"
+    UploadState.DUPLICATE -> ScanOrange to "重复"
+    UploadState.MISS -> ScanSub to "未匹配"
+    UploadState.SENDING -> ScanOrange to "发送中"
+    else -> ScanSub to null
+}
+
 /**
  * scanResult 回执统一分发（v0.2.04）：扫码实时上报 / 重复补报 / 记录页单击 / 批量发送共用。
  * 映射：duplicate→「重复录入」 / miss→「取消」+可选卡片标记 / hit→TTS 地址播报。
@@ -1404,7 +1418,7 @@ private fun ScanSessionListPage(
 
     // —— 多选模式（v0.2.04）：长按进入 → 勾选 → 全选/全取消 → 全部发送 ——
     var selectionMode by remember { mutableStateOf(false) }
-    val selected = remember { mutableStateListOf<Long>() }
+    val selected = remember { mutableStateListOf<String>() }
     // 多选模式下返回键 = 退出多选（不退出页面）
     BackHandler(enabled = selectionMode) {
         selectionMode = false
@@ -1482,7 +1496,7 @@ private fun ScanSessionListPage(
                     onClick = {
                         if ((uploadState == ScanUploadClient.State.ONLINE || uploadState == ScanUploadClient.State.LEGACY)) {
                             val targets = records.filter { it.id in selected }
-                            targets.forEach { uploadClient.uploadText(session, it.value) }
+                            session?.let { s -> targets.forEach { uploadClient.upload(s, it) } }
                             ScanFeedback.toast(context, "已上报 ${targets.size} 条到 PC")
                         } else {
                             ScanFeedback.toast(context, "PC 离线或未开启上传，无法发送")
@@ -1522,7 +1536,8 @@ private fun ScanSessionListPage(
                                         if (isSelected) selected.remove(record.id)
                                         else selected.add(record.id)
                                     } else if ((uploadState == ScanUploadClient.State.ONLINE || uploadState == ScanUploadClient.State.LEGACY)) {
-                                        uploadClient.uploadText(session, record.value)
+                                        // v0.3.021：针对已有记录上报（回执按 id 回写状态）
+                                        uploadClient.upload(session, record)
                                         ScanFeedback.toast(context, "已上报：${record.value}")
                                     } else {
                                         ScanFeedback.toast(context, "PC 离线或未开启上传，无法上报")
@@ -1549,13 +1564,27 @@ private fun ScanSessionListPage(
                             )
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(
-                                record.value,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    record.value,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                // 上传状态徽标（v0.3.021）：FAILED 醒目「待重传」，终态展示结果
+                                val (badgeColor, badgeLabel) = uploadBadge(record.uploadState)
+                                if (badgeLabel != null) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        badgeLabel,
+                                        color = badgeColor,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (record.uploadState == UploadState.FAILED) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                }
+                            }
                             Text(
                                 "${ScanFormats.display(record.format)} · ${timeFmt.format(Date(record.timestamp))}" +
                                     if (record.manual) " · 手动输入" else "",
@@ -1592,11 +1621,17 @@ private fun ScanSessionListPage(
                                         },
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("上报 PC") },
+                                        text = {
+                                            Text(
+                                                if (record.uploadState == UploadState.FAILED) "重传（待重传）" else "上报 PC",
+                                                color = if (record.uploadState == UploadState.FAILED) Color(0xFFD64545) else Color.Unspecified,
+                                            )
+                                        },
                                         onClick = {
                                             menuOpen = false
                                             if ((uploadState == ScanUploadClient.State.ONLINE || uploadState == ScanUploadClient.State.LEGACY)) {
-                                                uploadClient.uploadText(session, record.value)
+                                                // v0.3.021：针对已有记录上报（回执按 id 回写）
+                                                uploadClient.upload(session, record)
                                                 ScanFeedback.toast(context, "已上报：${record.value}")
                                             } else {
                                                 ScanFeedback.toast(context, "PC 离线或未开启上传，无法上报")

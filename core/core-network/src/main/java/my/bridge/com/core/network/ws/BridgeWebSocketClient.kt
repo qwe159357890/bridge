@@ -23,6 +23,7 @@ import okio.ByteString.Companion.toByteString
 import android.os.Process
 import android.os.SystemClock
 import timber.log.Timber
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.pow
@@ -81,6 +82,19 @@ class BridgeWebSocketClient(
      */
     @Volatile
     var globalPushListener: WsMessageListener? = null
+
+    /**
+     * 附加推送监听集合（TYPE_MESSAGE 通道）。与 [globalPushListener]（单实例，
+     * 供上报配置同步独占）并存——多业务组件各注册一个，互不覆盖。
+     */
+    private val additionalPushListeners = CopyOnWriteArrayList<WsMessageListener>()
+
+    /** 追加一个推送监听（不覆盖 [globalPushListener]）。 */
+    fun addPushListener(listener: WsMessageListener) {
+        if (!additionalPushListeners.contains(listener)) {
+            additionalPushListeners.add(listener)
+        }
+    }
 
     private val _state = MutableStateFlow(WsConnectionState.DISCONNECTED)
     val state: StateFlow<WsConnectionState> = _state.asStateFlow()
@@ -347,6 +361,14 @@ class BridgeWebSocketClient(
                     globalPushListener?.onMessage(envelope.data)
                 } catch (e: Exception) {
                     Timber.w(e, "全局推送回调异常")
+                }
+                // 附加推送监听（scan_changed 等多业务组件）：逐个分发，异常隔离
+                for (l in additionalPushListeners) {
+                    try {
+                        l.onMessage(envelope.data)
+                    } catch (e: Exception) {
+                        Timber.w(e, "附加推送回调异常")
+                    }
                 }
             }
             WsEnvelope.TYPE_COMMAND -> {

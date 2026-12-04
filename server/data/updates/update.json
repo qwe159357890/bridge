@@ -1,9 +1,9 @@
 {
-  "version": "0.3.020",
-  "versionCode": 3020,
-  "url": "/api/updates/bridge-v0.3.020.apk",
-  "sha256": "CAF412BFFC66109DA8D9E255301125147198CD92EDAB8F40FC90C2A36A7A8897",
-  "size": 63221850,
-  "notes": "0.3.020 工具页新增「家谱」入口（WebView 内嵌族谱系统，复用借鉴项目图标）",
-  "released_at": "2026-12-04T10:49:10+08:00"
+  "version": "0.3.021",
+  "versionCode": 3021,
+  "url": "/api/updates/bridge-v0.3.021.apk",
+  "sha256": "3F74301D8A4C115D307E90C07153E589EA24809EAE85AC14F3D954A28F54D1B6",
+  "size": 63254618,
+  "notes": "0.3.021 快递扫码多端同步（服务端权威+实时同步+上传回写+待重传标记），记录 id 改全局 UUID",
+  "released_at": "2026-12-04T12:39:29+08:00"
 }
