@@ -22,6 +22,38 @@
 
 ---
 
+## 2026-12-04 · 🐛 快递扫码升级启动崩溃修复（v0.3.022）
+
+**节点意义**：v0.3.021 多端同步升级后，带旧扫码存档的设备启动即崩、反复重启。
+根因是 Gson 反序列化 Kotlin data class 时走 Unsafe 绕过构造器，新增字段的默认值
+不生效、被置 null，迁移时 `ScanRecord.copy` 非空校验抛 NPE。
+
+**v0.3.022 · Gson 反序列化旧档字段 null 崩溃（根治）**：`ScanStore` 的 Gson 实例
+从 `Gson()` 改为 `GsonBuilder()` 注册 `InstanceCreator`（ScanRecord/ScanSession 各一），
+让反序列化先走构造器拿到默认值（`uploadState=PENDING` 等），再按 JSON 逐字段覆盖，
+缺失字段保持默认值而非 null。本地 JVM 验证：plain Gson 缺失字段 = null（崩溃根因），
+加 InstanceCreator 后 = 默认值，JSON 既有字段正常覆盖。
+
+**关键经验沉淀**：
+- **Kotlin data class 用 Gson 读旧存档，新增带默认值的字段对旧档是 null，不是默认值**：
+  Gson 用 Unsafe 绕过构造器，Kotlin 默认参数值不生效。任何 data class 新增字段 + Gson
+  持久化读旧档，必须注册 InstanceCreator 或做显式迁移兜底。
+- **`field ?: default` 救不了非空类型的 null 穿透**：字段编译期是非空类型时，Kotlin
+  编译器会优化掉 elvis 分支，运行时 null 照样穿透、直接触发 copy 的非空强校验 NPE。
+  正确的兜底在反序列化边界（InstanceCreator / TypeAdapter），不在使用处。
+
+### 仓库同步锚点（v0.3.022 收尾）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | （待回填） |
+| 发布标签 | `v0.3.022` → CI run（待回填） |
+| 更新通道产物（mbh） | （待回填） |
+| 真机装机 | 待真机验证 |
+| 本条锚点提交 | 见本文件本节所在 commit（锚点登记提交） |
+
+---
+
 ## 2026-12-04 · 📦 快递扫码多端同步 + 上传回写（v0.3.021）
 
 **节点意义**：快递扫码从「本地单机 + 单向推 PC」升级为「**服务端权威 + 多端实时同步 +

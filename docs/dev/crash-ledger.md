@@ -32,6 +32,14 @@
 v0.2.01 改「正常补获」：其它媒体播放即让位、停播自动补获（事件驱动零轮询），
 该放大因素消除。
 
+## 1.1 崩溃事件（v0.3.021 · 快递扫码多端同步，2026-12-04）
+
+| 根因 | 命中版本 | 触发链 | 修复 |
+|---|---|---|---|
+| **Gson 反序列化 Kotlin data class 走 Unsafe 绕过构造器，新增字段默认值不生效** | v0.3.021（升级即崩，6 次） | 旧版 `scan_sessions.json` 无 `uploadState/result/receiver/town` 字段 → Gson 反序列化置 null → 迁移 `normalizeForMigration` 里 `ScanRecord.copy(...)` 非空强校验 → NPE → 迁移未完成 → 重启再崩，死循环 | v0.3.022：`ScanStore` 的 Gson 注册 `InstanceCreator`（先走构造器拿默认值再逐字段覆盖），JVM 验证通过 |
+
+**教训**：Kotlin data class 用 Gson 反序列化时，**新增带默认值的字段对「旧存档」是 null，不是默认值**。任何 `data class` 新增字段 + Gson 持久化读旧档，都必须注册 InstanceCreator 或显式迁移兜底。`field ?: default` 对非空类型无效（编译器优化 elvis）。详细台账见 `docs/dev/scan-sync-change-ledger.md` 阶段 5。
+
 ## 2. 铁律（每条都有线上崩溃背书）
 
 1. **`startForegroundService()` ≠ 「启动服务」，是「预约一次前台化义务」**：

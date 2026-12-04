@@ -34,8 +34,12 @@ android {
         // 蓝牙钥匙页电池优化按钮升级为一键豁免系统对话框（原为跳设置列表页）。
         // v0.3.014：极空新增「花费统计」页（维修/保养花费台账，不含充电；服务端同步留档），
         // 原「统计」页改名「里程统计」；底部导航扩为 5 Tab。
-        versionCode = 3021
-        versionName = "0.3.021"
+        // v0.3.022：修复 v0.3.021 升级启动崩溃（Gson 反序列化旧扫码存档时新增字段被置
+        // null，ScanRecord.copy 非空校验抛 NPE；ScanStore 改 GsonBuilder + InstanceCreator）。
+        // v0.3.021：快递扫码多端同步（服务端 scan_store 权威 + 本地缓存 + 实时订阅 +
+        // 上传状态机/回写/待重传；设备端记录 id Long→UUID；PC 端零改动）。
+        versionCode = 3022
+        versionName = "0.3.022"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

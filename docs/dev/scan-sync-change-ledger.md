@@ -140,3 +140,58 @@ from app.core.expense_store import build_expense_store
 - 同步不上报 → 查 `ScanSyncClient` 日志（`ScanSync` tag）、`ScanStore.onLocalChange` 是否注册。
 - 拉取不同步 → 查 `/api/scan/snapshot` 返回 rev、`scan_meta.rev` 是否推进。
 - 回执不回写 → 查 PC 端回执 `id` 是否等于记录 UUID、`ScanStore.writeReceipt` 是否命中。
+
+---
+
+## 阶段 5 · 启动崩溃修复（v0.3.022，线上致命）
+
+### 崩溃现象（已实锤，非推测）
+
+v0.3.021 升级后进入首页即崩，进程反复重启死循环（线上日志 14:05:33 / 14:06:00 / 14:06:13 / 14:06:27 / 14:06:44 / 14:06:53 共 6 次）。崩溃堆栈：
+
+```
+java.lang.NullPointerException: Parameter specified as non-null is null:
+  method my.bridge.com.scanner.ScanRecord.copy, parameter uploadState
+  at ScanRecord.copy(Unknown Source:25)
+  at ScanStore.normalizeForMigration(ScanStore.kt:492)
+  at ScanSyncClient.migrateIfNeeded(ScanSyncClient.kt:181)
+```
+
+### 根因
+
+旧版 `scan_sessions.json` 里的 `ScanRecord` **没有** v0.3.021 新增的 `uploadState/result/receiver/town` 字段。Gson 反序列化 Kotlin data class 时走 `Unsafe` 实例化、**绕过构造器**，Kotlin 声明的默认参数值（`= UploadState.PENDING` 等）**不生效**，这些缺失字段被置为 `null`。随后迁移逻辑 `normalizeForMigration` 里任何一次 `record.copy(...)`（copy 对非空参数做 `Intrinsics.checkNotNullParameter` 强校验）即抛 NPE。迁移未完成 → 进程重启 → 又迁移 → 又崩，死循环。
+
+**关键**：`r.uploadState ?: UploadState.PENDING` 这类写法救不了——`uploadState` 编译期是非空 `String`，Kotlin 编译器会优化掉 elvis 分支，运行时 null 照样穿透。
+
+### 修复（已本地 JVM 验证通过）
+
+`ScanStore.kt` 的 `gson` 实例从 `Gson()` 改为 `GsonBuilder()` 注册 `InstanceCreator`：
+
+```kotlin
+private val gson = GsonBuilder()
+    .registerTypeAdapter(ScanRecord::class.java, InstanceCreator<ScanRecord> {
+        ScanRecord(id = "", value = "", format = "", timestamp = 0L)
+    })
+    .registerTypeAdapter(ScanSession::class.java, InstanceCreator<ScanSession> {
+        ScanSession(id = null, date = "", name = "", createdAt = 0L, records = emptyList())
+    })
+    .create()
+```
+
+InstanceCreator 让 Gson 先走构造器拿到默认值（`uploadState=PENDING` 等非 null），再按 JSON 逐字段覆盖，缺失字段即保持默认值。JVM 验证：plain Gson 反序列化缺失字段 = `null`（崩溃根因）；加 InstanceCreator 后 = `PENDING`（修复生效），JSON 里存在的字段（id/value）正常覆盖。
+
+### 改前原文
+
+```kotlin
+    private val gson = Gson()
+```
+
+（`ScanStore.kt` 原第 72 行，本次唯一改动点）
+
+### 回滚配方
+
+将 `gson` 改回 `Gson()`，删除 `GsonBuilder`/`InstanceCreator` 两个 import。
+
+### 触发信号
+
+- 升级后启动即崩、日志 `ScanRecord.copy parameter uploadState` → 即本缺陷。

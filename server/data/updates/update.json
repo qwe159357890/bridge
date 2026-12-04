@@ -1,9 +1,9 @@
 {
-  "version": "0.3.021",
-  "versionCode": 3021,
-  "url": "/api/updates/bridge-v0.3.021.apk",
-  "sha256": "3F74301D8A4C115D307E90C07153E589EA24809EAE85AC14F3D954A28F54D1B6",
+  "version": "0.3.022",
+  "versionCode": 3022,
+  "url": "/api/updates/bridge-v0.3.022.apk",
+  "sha256": "D25CEFA29DE662A28D2E3A3BD89F0D4BEED9BC1A8933077402D960AEE9EA106B",
   "size": 63254618,
-  "notes": "0.3.021 快递扫码多端同步（服务端权威+实时同步+上传回写+待重传标记），记录 id 改全局 UUID",
-  "released_at": "2026-12-04T12:39:29+08:00"
+  "notes": "修复 v0.3.021 升级后启动崩溃（旧扫码存档反序列化字段 null 导致迁移 NPE）",
+  "released_at": "2026-12-04T14:25:55+08:00"
 }

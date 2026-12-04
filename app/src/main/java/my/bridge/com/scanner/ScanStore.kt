@@ -2,6 +2,8 @@ package my.bridge.com.scanner
 
 import android.content.Context
 import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import com.google.gson.InstanceCreator
 import com.google.gson.annotations.SerializedName
 import timber.log.Timber
 import java.io.File
@@ -69,7 +71,18 @@ object ScanStore {
         @SerializedName("migrated") val migrated: Boolean = false,
     )
 
-    private val gson = Gson()
+    private val gson = GsonBuilder()
+        // v0.3.022 修复线上启动崩溃：Gson 反序列化 Kotlin data class 时用 Unsafe 绕过构造器，
+        // 旧档缺失的新增字段（uploadState/result/receiver/town）会变成 null，后续 ScanRecord.copy
+        // 非空校验抛 NPE。注册 InstanceCreator 让 Gson 先走构造器拿到默认值，再按 JSON 逐字段覆盖，
+        // 缺失字段即保持默认值（非 null），从根上杜绝 null 穿透。
+        .registerTypeAdapter(ScanRecord::class.java, InstanceCreator<ScanRecord> {
+            ScanRecord(id = "", value = "", format = "", timestamp = 0L)
+        })
+        .registerTypeAdapter(ScanSession::class.java, InstanceCreator<ScanSession> {
+            ScanSession(id = null, date = "", name = "", createdAt = 0L, records = emptyList())
+        })
+        .create()
     private val saveExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "scan-store") }
     private val lock = Any()
 
@@ -111,7 +124,8 @@ object ScanStore {
                     migrated = data?.migrated ?: false
                 }
             }.onFailure { Timber.tag(TAG).e(it, "读取扫码存档失败") }
-            // 旧档迁移：v0.1.94 会话无 id，用 date 补齐为一等键
+            // 旧档迁移：v0.1.94 会话无 id，用 date 补齐为一等键。
+            // 记录新增字段的默认值由上方 Gson InstanceCreator 保证（v0.3.022 崩溃修复）。
             sessions = sessions.map { s -> if (s.id.isNullOrBlank()) s.copy(id = s.date) else s }
             loaded = true
             publish()
