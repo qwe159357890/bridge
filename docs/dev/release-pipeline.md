@@ -114,7 +114,7 @@ curl.exe -L -o releases\bridge-vX.Y.Z-ci.apk "https://v4.gh-proxy.org/https://gi
 # 4. 复核通过后删除下载副本（遵守唯一留存铁律）
 ```
 
-- **★ API 建 tag 的触发行为（v0.3.023 实测修正）**：POST `/git/refs` **新建** tag 会触发 `on:push:tags`，与 dispatch 形成**双 run**（同 commit 同环境，产物一致、无害，两个 run 都会在 tag 上 Create Release，softprops/action-gh-release 幂等更新不冲突）；PATCH 更新已有 tag 可能不触发。dispatch 仍是必要兜底（ref=标签名）。
+- **★ API 建 tag 的触发行为（v0.3.024 二次修正）**：POST `/git/refs` **新建** tag 会触发 `on:push:tags`，与 dispatch 形成**双 run**。两 run 同时构建，可能因网络瞬时抖动（实测 push run 撞上 KSP 插件 `2.0.21-1.0.28` 仓库解析失败）导致其中一个 **failure——并非无害，会浪费 CI + 产生红色失败记录**；但成功的 run 会正常产出 Release（softprops/action-gh-release 幂等更新不冲突）。建议 dispatch 前先取消 push 触发的 run，或只靠 push 触发不 dispatch。PATCH 更新已有 tag 可能不触发 push。dispatch 仍是必要兜底（ref=标签名）。
 - `release.yml` 内 `softprops/action-gh-release@v2` 在 tag 上自动创建 Release 并上传 APK，**无需手动上传**。
 - CI 环境：JDK 17 + Gradle 8.13，与本地严格匹配。
 - **回溯补历史 Release**（仅此场景）才需手动建 Release + 上传本地 APK 资产；`uploads.github.com` 必须直连（`ProxyHandler({})`），否则 404。
