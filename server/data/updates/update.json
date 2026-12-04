@@ -1,9 +1,9 @@
 {
-  "version": "0.3.024",
-  "versionCode": 3024,
-  "url": "/api/updates/bridge-v0.3.024.apk",
-  "sha256": "FFD298BABE9F37ECD15D16ACDC8AFFB22C299E95088047813992F93AFFA6AEAF",
-  "size": 63271002,
-  "notes": "修复会话列表排序乱序（误用 UUID 作排序键，改回按创建日期倒序「今日在前」）",
-  "released_at": "2026-12-04T15:50:32+08:00"
+  "version": "0.3.029",
+  "versionCode": 3029,
+  "url": "/api/updates/bridge-v0.3.029.apk",
+  "sha256": "9102264D0FF396C3B96FC0BF67B544413F97A9138CA66069EF7AB91FC2CD72E2",
+  "size": 63352981,
+  "notes": "新闻聚合优化：记忆左侧边栏折叠/展开状态，下次进入自动恢复用户上次的选择",
+  "released_at": "2026-12-04T20:25:02+08:00"
 }

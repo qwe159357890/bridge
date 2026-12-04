@@ -22,6 +22,66 @@
 
 ---
 
+## 2026-12-04 · 📰 新闻聚合（纯文字）落地（v0.3.026）
+
+**节点意义**：工具页新增「新闻」聚合页——纯文字版，客户端 OkHttp 直连公开接口，
+无音频、无服务端代理、无 API Key。借鉴 wxhelper 中心服务 PC 端同名工具的数据源与解析口径。
+
+**v0.3.026 · 客户端直连 + 纯文字聚合（根治）**：
+- `app/.../news/NewsSource.kt`：NewsSource/NewsItem 数据模型 + 源注册表（热榜 6 +
+  资讯 6 共 12 源）+ stripHtml/truncate/formatHot/normalizeTitle/hotValue 工具函数。
+- `app/.../news/NewsFetcher.kt`：独立 OkHttpClient（PC UA）直连；8 类 JSON 解析器
+  （百度/头条/B站/掘金/HN/知乎日报/微博 60s）+ RSS/Atom 解析（XmlPullParser，编码检测）；
+  协程并发抓取、单源失败隔离。
+- `app/.../news/NewsPage.kt`：NewsUiState 单例 + 全屏页（返回/标题/去重开关/刷新 +
+  源 Tab 横滑 + LazyColumn 排名徽章列表 + 点击打开原文 + 加载/空/错误态 + 聚合榜单交错合并去重）。
+- 工具页宫格第三位「📰 新闻」入口；MainScreen 覆盖层挂载。
+
+**数据源实测（2026-12-04，curl PC UA）**：百度/头条/B站/掘金/HN 热榜与 IT之家/少数派/
+Solidot/人民网/中新网 RSS 全部 HTTP 200；微博热搜（60s API）200；知乎/抖音热榜 429 限流
+（与 PC 端注释一致，未纳入）；60s 简报为独立卡片视图未纳入。
+
+**v0.3.027 · 左侧边栏 + 内嵌打开（UI 改版，应需求）**：
+- 顶部横滑「源 Tab」改为左侧源边栏（`NewsPage.SourceSidebar`）：聚合榜单 + 分类分组
+  （热榜/资讯）+ 源列表，对齐 PC 端 SourceListWidget 语义；顶部 ☰ 按钮收缩/展开
+  （AnimatedVisibility expandHorizontally/shrinkHorizontally 动画）。
+- 点击新闻由系统浏览器跳转改为内嵌 WebView 打开原文（新增 `NewsReader.kt`，复用家谱页
+  FamilyTreeWebPage 范式）：顶部栏返回/标题/刷新/「浏览器」兜底；返回键 WebView 后退栈优先，
+  否则关闭详情回列表。
+- 详情为覆盖层（`reader?.let { NewsReader(...) }`），列表页状态始终保留、切换不丢缓存。
+
+**v0.3.028 · 边栏宽度自适应（UI 优化，应需求）**：
+- 左侧边栏由固定 200dp 改为按内容自适应：`SourceSidebar` 用 `width(IntrinsicSize.Max)` +
+  `widthIn(max = 176.dp)`，宽度精确贴合最宽源名（「Hacker News」/「人民网·时政」约 116dp），
+  窄屏手机不再被边栏占据大半屏幕。
+
+**v0.3.029 · 记忆边栏折叠/展开状态（应需求）**：
+- 新增 `NewsPrefs`（SharedPreferences，`news_aggregate` / `news_sidebar_expanded`），
+  边栏折叠/展开状态持久化，下次进入新闻页自动恢复用户上次的选择。
+
+**关键经验沉淀**：
+- **借鉴跨端工具重在「数据源清单 + 解析口径」，不在照搬 UI**：解析逻辑 1:1 对齐（字段名/
+  热度格式化/去重归一化），UI 形态按端自决（PC 左右分栏 → 手机左侧可收缩边栏）。
+- **详情覆盖层优于 early-return 切换**：用覆盖层渲染详情，列表页 remember 状态（缓存/选中源）
+  始终在组合中不丢；若用 if/else early-return 切换，详情开关会重建列表页状态导致缓存丢失。
+- **第三方公开接口直连需 PC UA**：部分接口对非浏览器 UA 返回 403，客户端独立 OkHttpClient
+  固定 PC Chrome UA + Accept 头；RSS 编码用 XML 声明检测（gb2312/gbk → GB18030）。
+- **边栏/侧栏宽度优先自适应而非固定 dp**：固定宽度在窄屏（手机）必然挤压内容区；用
+  `IntrinsicSize.Max` 让宽度贴合最宽子项内容，必要时 `widthIn(max)` 兜底上限（配合
+  expandHorizontally 的 scaleX 缩放动画无测量冲突）。
+
+### 仓库同步锚点（v0.3.029 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道，补齐 v0.3.023～v0.3.029） |
+| 更新通道产物（mbh） | `bridge-v0.3.029.apk`，sha256 `9102264D0FF396C3B96FC0BF67B544413F97A9138CA66069EF7AB91FC2CD72E2`，63,352,981 字节 |
+| 定档文档 | `docs/research/news-aggregator.md`（SSOT） |
+| 真机装机 | 待真机验证 |
+| 本条锚点提交 | 见本文件本节所在 commit |
+
+---
+
 ## 2026-12-04 · 🐛 会话列表排序回归修复（v0.3.024）
 
 **节点意义**：v0.3.023 崩溃红线加固时，把 `ScanState.replace` 排序主键从 `date` 误改成

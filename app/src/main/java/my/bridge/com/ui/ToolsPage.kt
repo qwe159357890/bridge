@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import my.bridge.com.R
 import my.bridge.com.familytree.FamilyTreeUiState
+import my.bridge.com.news.NewsUiState
 
 /**
  * 「工具」页（v0.2.15x，替换原底部「管理」位置）。
@@ -101,6 +102,8 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                             "网络测速" -> SpeedUiState.showPage = true
                             // 「家谱」宫格 → 进入家谱内嵌页（v0.3.020，WebView 打开 familytree 前端）
                             "家谱" -> FamilyTreeUiState.showPage = true
+                            // 「新闻」宫格 → 进入新闻聚合页（v0.3.026，纯文字热榜+RSS 聚合，客户端直连）
+                            "新闻" -> NewsUiState.showPage = true
                             else -> Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -113,10 +116,11 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
 /** 工具项（emoji 图标 或 图片资源 + 名称）。 */
 private data class ToolPlaceholder(val emoji: String, val name: String, val iconRes: Int? = null)
 
-/** 工具入口列表；「网络测速」「家谱」为已实现功能，置顶前两位。 */
+/** 工具入口列表；「网络测速」「家谱」「新闻」为已实现功能，置顶前三位。 */
 private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("🚀", "网络测速"),
     ToolPlaceholder("", "家谱", R.drawable.ic_familytree),
+    ToolPlaceholder("📰", "新闻"),
     ToolPlaceholder("🧮", "计算器"),
     ToolPlaceholder("📝", "记事本"),
     ToolPlaceholder("⏱️", "秒表"),

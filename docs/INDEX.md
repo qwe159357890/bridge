@@ -100,6 +100,7 @@
 | [tailscale-integration.md](research/tailscale-integration.md) | **Tailscale 组网集成调研**（tsnet + gomobile 路线、userspace/SOCKS5 vs TUN 模式硬约束、与 VNT 互斥性分析；**v0.2.156 曾接入后因「与 VNT 互斥 + 单向互通」完全回退（v0.2.157 出包），本档仅作「未采用方案」存档**，回退脉络见 `CHANGELOG.md` 监控里程碑「脉络六」） |
 | [immich-integration.md](research/immich-integration.md) | **Immich 相册集成调研**（自托管 Google Photos 替代品：仓库含安卓端源码 `mobile/` Flutter 版 + REST/OpenAPI 协议（鉴权三体系、核心端点 Stable 状态逐一核实、timeline 端点 Internal 警示）；嵌入方案对比→**推荐原生 Compose 复刻 + 客户端直连**（同监控模式，Bridge 服务端零改动），可复用 ZoomableImageView/MonitorPlayer；部署门槛 Docker+6GB RAM、AGPLv3 许可证纪律、坑清单与 6 项决策清单；**已实现（2026-11-16，`app/.../immich/` 16 文件约 5670 行，随 v0.3.008 同批入库）**） |
 | [familytree-integration.md](research/familytree-integration.md) | **家谱（familytree）集成调研**（三端系统 FastAPI + SQLite 后端 / Vue3 Web 前端 / PyQt5 PC 客户端；前端已做移动端适配 + baseURL 相对路径 `/api` 同域托管，一个 URL 拿页面+接口；后端接口契约逐一核实（读公开 / 写 admin / 用户 super_admin）；方案对比→**推荐 WebView 内嵌**（复用 AdminWebPage 范式）；**已实现 v0.3.020**：`my.bridge.com.familytree` 包 + 工具页宫格「家谱」入口（第二位、复用 favicon 图标），登录态走 localStorage + domStorageEnabled 过渡，真机验证双指缩放正常） |
+| [news-aggregator.md](research/news-aggregator.md) | **★ 新闻聚合（纯文字）集成定档 v0.3.026→v0.3.029（SSOT）**（工具页宫格「📰 新闻」→ 原生 Compose 全屏页；**纯客户端直连公开接口，零服务端/零音频/零 API Key**；借鉴 wxhelper PC 端同名工具的「数据源清单 + 解析口径」不照搬 UI；12 源（热榜 6 百度/头条/微博/B站/掘金/HN + 资讯 6 知乎日报/IT之家/少数派/Solidot/人民网/中新网）；8 类 JSON 解析 + RSS/Atom 解析（XmlPullParser + 编码检测）+ 协程并发单源隔离；UI：左侧可收缩边栏（宽度 IntrinsicSize 自适应 + 状态持久化 NewsPrefs）+ 聚合榜单交错合并去重 + 内嵌 WebView 打开原文；音频版 v0.3.025 曾落地后**完全回退**，本文档含需求演进与坑/边界） |
 
 ### 管理后台（admin/）
 | 文档 | 说明 |
