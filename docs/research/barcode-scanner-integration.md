@@ -9,6 +9,8 @@
 > 服务端通道 + admin 看板待下一版）。设计原型：`assets/design/ui-mockup-barcode-scanner.html`。
 > **v0.1.95 真机反馈迭代**：会话自由增删改（§5.5 修订）、记录级编辑/删除/复制、同码冷却节流、
 > 提示音重做（SoundPool 双音效）、相机按需启停、入口设置、首次创建弹窗可编辑命名（§5.5/§6.6）。
+> **v0.2.02 起新增扫码结果实时上行 PC 端**（`ScanUploadClient`，单向推送非同步）；存储与上传架构的
+> 完整结论见 `docs/research/scan-storage-architecture.md`。
 
 ## 1. 参考项目概览
 
