@@ -1,0 +1,488 @@
+package my.bridge.com.aggmonitor
+
+import android.content.Context
+import my.bridge.com.core.common.DiagLog
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Date
+import java.util.Locale
+import java.util.Random
+
+private const val TAG = "聚合监控"
+
+/**
+ * 乔安智联平台适配器（移植自参考项目 core/cloud/qiaoan_cloud_api.py 与
+ * client/platforms/qiaoan_adapter.py）。
+ *
+ * 云端协议：SecHttp（X25519 ECDH + AES-256-GCM 全加密通道）调用
+ *   /v5/am/login（密码 AES-128-CFB）与 /v5/am/queryDeviceList；
+ * 设备：uid / devicePwd（解密盐）/ jooanDeviceInfo（nickName/isOnline/deviceModel/p2pType），
+ *       双镜头 TUTK 机型按 uid#0 球机 / uid#1 枪机拆卡；
+ * 告警：/v2/event/list_warn_msg 按天逐日拉取（warn_date 8 位数字）；
+ * 实时观看：P1 暂未接入 TUTK/OVT 原生 SDK（后续阶段单独攻坚）。
+ */
+class QiaoanAdapter : AggAdapter {
+
+    override val platform: AggPlatform = AggPlatform.QIAOAN
+
+    @Volatile
+    override var state: AggAccountState = AggAccountState.NONE
+
+    @Volatile
+    override var message: String = "未登录"
+
+    private val lock = Any()
+
+    /** SecHttp 客户端密钥对与共享密钥（首次使用时生成）。 */
+    private var privKey: ByteArray? = null
+    private var pubKey: ByteArray? = null
+    private var ssKey: ByteArray? = null
+
+    @Volatile
+    private var userId: String = ""
+
+    @Volatile
+    private var token: String = ""
+
+    @Volatile
+    private var loginTs: Long = 0L
+
+    @Volatile
+    private var phone: String = ""
+
+    @Volatile
+    private var password: String = ""
+
+    /** 读取已保存账号。 */
+    override fun savedUsername(context: Context): String =
+        AggPrefs.loadCred(context, platform)["username"].orEmpty()
+
+    /** 账号密码登录：保存凭据并走加密通道验证登录。 */
+    override fun login(context: Context, usernameIn: String, passwordIn: String, remember: Boolean) {
+        val cred = linkedMapOf("username" to usernameIn)
+        if (remember && passwordIn.isNotEmpty()) cred["password"] = passwordIn
+        AggPrefs.saveCred(context, platform, cred)
+        try {
+            ensureSec()
+            synchronized(lock) {
+                phone = usernameIn
+                password = passwordIn
+                userId = ""
+                token = ""
+                loginTs = 0L
+            }
+            doLogin()
+            state = AggAccountState.ONLINE
+            message = "在线"
+            DiagLog.i(TAG, "[乔安智联] 登录成功：${AggPrefs.maskedUser(usernameIn)}")
+        } catch (e: Exception) {
+            state = AggAccountState.ERROR
+            message = e.message ?: "登录失败"
+            DiagLog.w(TAG, "[乔安智联] 登录失败：${e.message}")
+            throw e
+        }
+    }
+
+    /** 静默自动登录：凭据齐全时重走加密通道登录。 */
+    override fun autoLogin(context: Context): Boolean {
+        val cred = AggPrefs.loadCred(context, platform)
+        val user = cred["username"].orEmpty()
+        val pwd = cred["password"].orEmpty()
+        if (user.isBlank() || pwd.isBlank()) {
+            state = AggAccountState.NONE
+            message = "未配置账号"
+            return false
+        }
+        return try {
+            ensureSec()
+            synchronized(lock) {
+                phone = user
+                password = pwd
+                userId = ""
+                token = ""
+                loginTs = 0L
+            }
+            doLogin()
+            state = AggAccountState.ONLINE
+            message = "在线"
+            true
+        } catch (e: Exception) {
+            state = AggAccountState.OFFLINE
+            message = "登录态失效：${e.message ?: "未知错误"}"
+            DiagLog.w(TAG, "[乔安智联] 自动登录失败：${e.message}")
+            false
+        }
+    }
+
+    /** 退出登录：清除 token 与保存的密码（保留账号名，与参考实现一致）。 */
+    override fun logout(context: Context) {
+        synchronized(lock) {
+            userId = ""
+            token = ""
+            loginTs = 0L
+            password = ""
+        }
+        val cred = linkedMapOf("username" to savedUsername(context))
+        AggPrefs.saveCred(context, platform, cred)
+        state = AggAccountState.NONE
+        message = "未登录"
+    }
+
+    /** 内部：初始化 X25519 客户端密钥与共享密钥。 */
+    private fun ensureSec() {
+        if (privKey != null && pubKey != null && ssKey != null) return
+        val (priv, pub) = AggCrypto.x25519KeyPair()
+        val shared = AggCrypto.x25519Agreement(priv, SERVER_PUB_RAW)
+        privKey = priv
+        pubKey = pub
+        ssKey = shared
+    }
+
+    /** 内部：执行 /v5/am/login（参考实现登录时连调两次，此处保持一致）。 */
+    private fun doLogin() {
+        val p: String
+        val pwd: String
+        synchronized(lock) {
+            p = phone
+            pwd = password
+        }
+        if (p.isBlank() || pwd.isBlank()) throw IllegalStateException("乔安智联未配置账号密码")
+        val body = buildLoginBody(p, pwd)
+        val resp = secRequest("/v5/am/login", body)
+        val b = resp.optJSONObject("body") ?: JSONObject()
+        val uid = b.optString("user_id")
+        val tok = b.optString("token")
+        if (uid.isBlank() || tok.isBlank()) {
+            throw IllegalStateException("乔安云登录失败：${resp.toString().take(150)}")
+        }
+        synchronized(lock) {
+            userId = uid
+            token = tok
+            loginTs = System.currentTimeMillis() / 1000
+        }
+    }
+
+    /** 内部：构造登录请求体（AES-128-CFB 加密密码）。 */
+    private fun buildLoginBody(phoneIn: String, pwd: String): JSONObject {
+        val key = derivePasswordKey(phoneIn)
+        val iv = AggCrypto.randomBytes(16)
+        val plain = pwd.toByteArray(Charsets.UTF_8)
+        val encrypted = AggCrypto.aesCfb128EncryptWithIv(key, iv, plain)
+        val passwordEnc = AggCrypto.b64(encrypted)
+        return JSONObject().apply {
+            put("header", JSONObject().apply {
+                put("seqno", genSeqno())
+                put("package_name", PACKAGE_NAME)
+                put("client_version", APP_VERSION)
+                put("phone_model", PHONE_MODEL)
+                put("language", LANGUAGE)
+            })
+            put("login_mode", "0")
+            put("phone_no", phoneIn)
+            put("password", passwordEnc)
+            put("app_version", APP_VERSION)
+            put("phone_model", PHONE_MODEL)
+            put("system_version", SYSTEM_VERSION)
+            put("client_id", CLIENT_ID)
+            put("package_name", PACKAGE_NAME)
+            put("phone_brand", PHONE_BRAND)
+        }
+    }
+
+    /** 派生登录密码密钥：'QiaoAn'+包名+手机号+机型 取后 16 位。 */
+    private fun derivePasswordKey(phoneIn: String): ByteArray {
+        var s = "QiaoAn" + PACKAGE_NAME + phoneIn + PHONE_MODEL
+        s = if (s.length >= 16) s.takeLast(16) else s.padEnd(16, 'A')
+        return s.toByteArray(Charsets.UTF_8)
+    }
+
+    /** 生成请求序号：yyyyMMddHHmmssSSS + 13 位随机数字。 */
+    private fun genSeqno(): String {
+        val ts = SimpleDateFormat("yyyyMMddHHmmssSSS", Locale.US).format(Date())
+        val rnd = (1..13).joinToString("") { Random().nextInt(10).toString() }
+        return ts + rnd
+    }
+
+    /** 生成 12 字节 GCM nonce：4 字节随机数字 + 8 字节小端毫秒时间戳。 */
+    private fun genNonce(): ByteArray {
+        val out = ByteArray(12)
+        val r = Random()
+        for (i in 0 until 4) out[i] = r.nextInt(10).toByte()
+        var ms = System.currentTimeMillis()
+        for (i in 0 until 8) {
+            out[4 + i] = (ms and 0xff).toByte()
+            ms = ms ushr 8
+        }
+        return out
+    }
+
+    /** SecHttp 加密请求：请求体/响应体均 AES-256-GCM（X25519 协商密钥 + 同一 nonce）。 */
+    private fun secRequest(path: String, body: JSONObject): JSONObject {
+        ensureSec()
+        val priv = privKey!!
+        val pub = pubKey!!
+        val ss = ssKey!!
+        val nonce = genNonce()
+        val payload = body.toString().toByteArray(Charsets.UTF_8)
+        val ct = AggCrypto.aesGcmEncrypt(ss, nonce, payload)
+        val pubHex = "302a300506032b656e032100" + AggCrypto.hex(pub)
+        val nonceHeader = AggCrypto.b64(nonce).replace("/", "_").replace("+", "-")
+        val req = Request.Builder().url(MAIN_URL + path)
+            .post(ct.toRequestBody("application/octet-stream".toMediaType()))
+            .header("Content-Type", "application/octet-stream")
+            .header("X-Sec-Content-Type", "application/json")
+            .header("X-Sec-PublicKey", pubHex)
+            .header("X-Nonce", nonceHeader)
+            .header("User-Agent", "okhttp/4.9.3")
+            .build()
+        AggHttp.trustAllClient.newCall(req).execute().use { resp ->
+            val bytes = resp.body?.bytes() ?: ByteArray(0)
+            if (!resp.isSuccessful) throw IllegalStateException("乔安云 HTTP ${resp.code}")
+            val pt = AggCrypto.aesGcmDecrypt(ss, nonce, bytes)
+            return JSONObject(String(pt, Charsets.UTF_8))
+        }
+    }
+
+    /** 内部：确保登录态有效（token 6 小时 TTL，过期或强制时重登）。 */
+    private fun ensureLogin(force: Boolean = false) {
+        val now = System.currentTimeMillis() / 1000
+        synchronized(lock) {
+            if (!force && token.isNotBlank() && now - loginTs < TOKEN_TTL_SECONDS) return
+        }
+        doLogin()
+    }
+
+    /** 业务请求（服务端返回 token 失效 E_000_003 时强制重登重试一次）。 */
+    private fun checkedRequest(path: String, bodyBuilder: () -> JSONObject): JSONObject {
+        ensureLogin()
+        var resp = secRequest(path, bodyBuilder())
+        val err = resp.optString("error_code", "0")
+        if (err == "E_000_003") {
+            ensureLogin(force = true)
+            resp = secRequest(path, bodyBuilder())
+        }
+        val err2 = resp.optString("error_code", "0")
+        if (err2 != "0" && err2.isNotBlank()) {
+            throw IllegalStateException("$path 报错 $err2：${resp.optString("error_msg").take(100)}")
+        }
+        return resp
+    }
+
+    /** 登录后通用 header（user_id / token 等）。 */
+    private fun buildHeader(): JSONObject = JSONObject().apply {
+        put("seqno", genSeqno())
+        put("package_name", PACKAGE_NAME)
+        put("client_version", APP_VERSION)
+        put("phone_model", PHONE_MODEL)
+        put("language", LANGUAGE)
+        put("user_id", userId)
+        put("token", token)
+        put("sdkVersion", SDK_VERSION)
+        put("appid", "")
+    }
+
+    /** 拉取原始设备行（含 uid/devicePwd/jooanDeviceInfo/binocularLensType）。 */
+    private fun deviceRows(): List<JSONObject> {
+        val resp = checkedRequest("/v5/am/queryDeviceList") {
+            JSONObject().put("header", buildHeader())
+        }
+        val rows = resp.optJSONObject("data")?.optJSONArray("rows") ?: JSONArray()
+        val out = mutableListOf<JSONObject>()
+        for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { out.add(it) }
+        return out
+    }
+
+    /** 从设备行提取显示名。 */
+    private fun rowName(row: JSONObject): String {
+        val jdi = row.optJSONObject("jooanDeviceInfo") ?: JSONObject()
+        return jdi.optString("nickName").ifBlank {
+            row.optString("deviceName").ifBlank {
+                row.optString("name").ifBlank { row.optString("uid") }
+            }
+        }
+    }
+
+    /** 拉取设备列表（双镜头 TUTK 机型拆球机/枪机两张卡）。 */
+    override fun listDevices(context: Context): List<AggDevice> {
+        val rows = deviceRows()
+        val out = mutableListOf<AggDevice>()
+        for (row in rows) {
+            val uid = row.optString("uid")
+            if (uid.isBlank()) continue
+            val jdi = row.optJSONObject("jooanDeviceInfo") ?: JSONObject()
+            val rawOnline = jdi.opt("isOnline") ?: row.opt("online") ?: row.opt("is_online")
+            val online = if (rawOnline == null) true else rawOnline.toString().uppercase() in setOf("Y", "1", "TRUE")
+            val name = rowName(row)
+            val model = jdi.optString("deviceModel")
+            val p2pType = jdi.optInt("p2pType", 0)
+            val binocular = row.optInt("binocularLensType", 0)
+            if (p2pType == 0 && binocular != 0) {
+                out.add(AggDevice(platform, "$uid#0", "$name 球机", online, model))
+                out.add(AggDevice(platform, "$uid#1", "$name 枪机", online, model))
+            } else {
+                out.add(AggDevice(platform, uid, name.ifBlank { uid }, online, model))
+            }
+        }
+        DiagLog.i(TAG, "[乔安智联] 设备列表 ${out.size} 台")
+        return out
+    }
+
+    /** 拉取某设备某天的报警消息（自动翻页 + eid 去重）。 */
+    private fun listWarnMsgs(uid: String, warnDate: String): List<JSONObject> {
+        val pageSize = 20
+        val seen = mutableSetOf<String>()
+        val all = mutableListOf<JSONObject>()
+        var retried = false
+        var index = 1
+        while (index <= 10) {
+            val hdr = buildHeader()
+            hdr.put("device_list", JSONArray().put(uid))
+            val body = JSONObject().apply {
+                put("warn_date", warnDate)
+                put("page", JSONObject().apply {
+                    put("mode", 1); put("from", 0); put("size", pageSize); put("index", index)
+                })
+                put("header", hdr)
+            }
+            val resp = secRequest("/v2/event/list_warn_msg", body)
+            val err = resp.optString("error_code", "0")
+            if (err == "E_000_003" && !retried) {
+                ensureLogin(force = true)
+                retried = true
+                continue
+            }
+            if (err != "0" && err.isNotBlank()) {
+                throw IllegalStateException("list_warn_msg 报错 $err：${resp.optString("error_msg").take(100)}")
+            }
+            val msgs = resp.optJSONObject("body_info")?.optJSONArray("warn_msg_list") ?: JSONArray()
+            val fresh = mutableListOf<JSONObject>()
+            for (i in 0 until msgs.length()) {
+                val m = msgs.optJSONObject(i) ?: continue
+                val eid = m.optString("eid").ifBlank {
+                    m.optString("id").ifBlank { m.optString("rowKey").ifBlank { m.optString("event_id") } }
+                }
+                if (eid.isNotBlank() && seen.add(eid)) fresh.add(m)
+                else if (eid.isBlank()) fresh.add(m)
+            }
+            all.addAll(fresh)
+            if (msgs.length() < pageSize) break
+            index += 1
+        }
+        return all
+    }
+
+    /** 拉取告警：今天起往回最多 7 天逐日拉取（增量过滤）。 */
+    override fun fetchMessages(
+        context: Context,
+        devices: List<AggDevice>,
+        sinceTs: (String) -> Long,
+    ): List<AggMessage> {
+        ensureLogin()
+        val rows = deviceRows()
+        if (rows.isEmpty()) return emptyList()
+        val out = mutableListOf<AggMessage>()
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val now = System.currentTimeMillis() / 1000
+        val dayFmt = DateTimeFormatter.ofPattern("yyyyMMdd")
+        val dateFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+        val fullFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        val saltMap = mutableMapOf<String, String>()
+        val nameMap = mutableMapOf<String, String>()
+        for (row in rows) {
+            val uid = row.optString("uid")
+            if (uid.isBlank()) continue
+            saltMap[uid] = row.optString("devicePwd").ifBlank { row.optString("p2pPwd") }
+            nameMap[uid] = rowName(row)
+        }
+        for ((uid, name) in nameMap) {
+            val anchor = sinceTs(uid).let { if (it > 0) it else now - 7 * 86400 }
+            for (d in 0 until 7) {
+                val day = today.minusDays(d.toLong())
+                val warnDate = day.format(dayFmt)
+                val dayStr = day.format(dateFmt)
+                val msgs = try {
+                    listWarnMsgs(uid, warnDate)
+                } catch (e: Exception) {
+                    DiagLog.w(TAG, "[乔安智联] 拉取消息失败（$uid $warnDate）：${e.message}")
+                    continue
+                }
+                for (m in msgs) {
+                    val etype = m.opt("event_type")?.toString().orEmpty()
+                    val typeName = m.optString("event_type_name").ifBlank {
+                        m.optString("bm_event_type_name").ifBlank { EVENT_TYPE_NAMES[etype] ?: "告警$etype" }
+                    }
+                    val dateStr = m.optString("event_date").ifBlank { dayStr }
+                    val timeStr = m.optString("event_time")
+                    val efile = m.optString("event_file")
+                    var ts = 0L
+                    val parts = efile.split("-")
+                    if (parts.size > 1) {
+                        val seg = parts[1].substringBefore("_")
+                        if (seg.isNotEmpty() && seg.all { it.isDigit() }) ts = seg.toLong()
+                    }
+                    if (ts <= 0L) {
+                        ts = runCatching {
+                            java.time.LocalDateTime.parse("$dateStr $timeStr", fullFmt)
+                                .atZone(zone).toEpochSecond()
+                        }.getOrDefault(0L)
+                    }
+                    if (ts <= 0L || ts <= anchor) continue
+                    val eid = m.optString("eid").ifBlank {
+                        m.optString("id").ifBlank { m.optString("rowKey").ifBlank { m.optString("event_id") } }
+                    }
+                    if (eid.isBlank()) continue
+                    val imgUrl = m.optString("event_file_url")
+                    val thumb = if (imgUrl.contains("/image/")) imgUrl else ""
+                    val tag = EVENT_TYPE_TAG[etype] ?: "qiaoan_$etype"
+                    out.add(
+                        AggMessage(
+                            platform = platform,
+                            deviceId = uid,
+                            msgId = "qiaoan_$eid",
+                            startTs = ts,
+                            startTime = "$dateStr $timeStr".trim(),
+                            tag = tag,
+                            tagName = typeName,
+                            thumbnail = thumb,
+                            nickname = name.ifBlank { uid },
+                        )
+                    )
+                }
+            }
+        }
+        DiagLog.i(TAG, "[乔安智联] 告警拉取 ${out.size} 条")
+        return out
+    }
+
+    companion object {
+        private const val MAIN_URL = "https://qacloudapi.jooancloud.com"
+        private const val PACKAGE_NAME = "com.jooan.qiaoanzhilian"
+        private const val APP_VERSION = "5.3.22.66"
+        private const val CLIENT_ID = "2FOOMZMA6ZNH2U36ANQO"
+        private const val PHONE_MODEL = "LE2110"
+        private const val PHONE_BRAND = "OnePlus"
+        private const val SYSTEM_VERSION = "12"
+        private const val LANGUAGE = "zh_CN"
+        private const val SDK_VERSION = "1.3.5.08"
+        private const val TOKEN_TTL_SECONDS = 6 * 3600
+
+        private val SERVER_PUB_RAW = AggCrypto.unhex("70785cd6207fee382af57d3d8c3a787244d35c038a70f3a6ef101a88e0c5a57e")
+
+        private val EVENT_TYPE_NAMES = mapOf(
+            "0" to "移动侦测", "102" to "人形侦测", "105" to "宠物侦测",
+            "107" to "车辆侦测", "106" to "哭声侦测",
+        )
+
+        private val EVENT_TYPE_TAG = mapOf(
+            "0" to "motion", "102" to "body", "105" to "pet", "107" to "car", "106" to "sound",
+        )
+    }
+}

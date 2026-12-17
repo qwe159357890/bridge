@@ -1,0 +1,560 @@
+package my.bridge.com.aggmonitor
+
+import android.content.Context
+import my.bridge.com.core.common.DiagLog
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.TreeMap
+import java.util.concurrent.TimeUnit
+
+private const val TAG = "聚合监控"
+
+/**
+ * 和家亲平台适配器（移植自参考项目 scripts/hejiaqin_test/pc_full_chain.py、
+ * client/hejiaqin/cloud.py、client/platforms/hejiaqin_adapter.py）。
+ *
+ * 登录链：passwdLogin（JSESSIONID）→ loginByHJQToken（video token，3 天）→
+ *         按设备 getCameraRegionInfo（vss HMAC 签名，24h JWT）→ accessxy getLiveAddress（TS 券）。
+ * 设备：andlink loginByKey → devices，desc 为设备名、connected 为真实在线状态。
+ * 告警：/alarm/alarms/getAlarmList（按天索引，逐日拉取，worthcloud MD5 签名）。
+ * 直播：HTTP MPEG-TS 流（ExoPlayer 渐进式播放）。
+ *
+ * 参考实现中这些云接口均关闭证书校验（verify=False），本适配器使用信任全部证书的客户端。
+ */
+class HejiaqinAdapter : AggAdapter {
+
+    override val platform: AggPlatform = AggPlatform.HEJIAQIN
+
+    @Volatile
+    override var state: AggAccountState = AggAccountState.NONE
+
+    @Volatile
+    override var message: String = "未登录"
+
+    @Volatile
+    private var jsessionid: String = ""
+
+    @Volatile
+    private var passId: String = ""
+
+    @Volatile
+    private var videoToken: String = ""
+
+    @Volatile
+    private var userId: String = ""
+
+    @Volatile
+    private var username: String = ""
+
+    /** 每设备区域 JWT 缓存：SN -> (jwt, dcsUrl)。 */
+    private val jwtCache = mutableMapOf<String, Pair<String, String>>()
+
+    private val lock = Any()
+
+    /** 读取已保存账号名。 */
+    override fun savedUsername(context: Context): String =
+        AggPrefs.loadCred(context, platform)["username"].orEmpty()
+
+    /** 账号密码登录：保存凭据并走完整云链（登录即验证）。 */
+    override fun login(context: Context, usernameIn: String, password: String, remember: Boolean) {
+        val cred = linkedMapOf("username" to usernameIn)
+        if (remember && password.isNotEmpty()) cred["password"] = password
+        AggPrefs.saveCred(context, platform, cred)
+        try {
+            doLoginChain(context, usernameIn, password)
+            state = AggAccountState.ONLINE
+            message = "在线"
+            DiagLog.i(TAG, "[和家亲] 登录成功：${AggPrefs.maskedUser(usernameIn)}")
+        } catch (e: Exception) {
+            state = AggAccountState.ERROR
+            message = e.message ?: "登录失败"
+            DiagLog.w(TAG, "[和家亲] 登录失败：${e.message}")
+            throw e
+        }
+    }
+
+    /** 静默自动登录：凭据齐全时重走全链（无长效 token）。 */
+    override fun autoLogin(context: Context): Boolean {
+        val cred = AggPrefs.loadCred(context, platform)
+        val user = cred["username"].orEmpty()
+        val pwd = cred["password"].orEmpty()
+        if (user.isBlank() || pwd.isBlank()) {
+            state = AggAccountState.NONE
+            message = "未配置账号"
+            return false
+        }
+        return try {
+            doLoginChain(context, user, pwd)
+            state = AggAccountState.ONLINE
+            message = "在线"
+            true
+        } catch (e: Exception) {
+            state = AggAccountState.OFFLINE
+            message = "登录态失效：${e.message ?: "未知错误"}"
+            DiagLog.w(TAG, "[和家亲] 自动登录失败：${e.message}")
+            false
+        }
+    }
+
+    /** 退出登录：丢弃会话与 JWT 缓存（保留账号密码供下次自动登录）。 */
+    override fun logout(context: Context) {
+        synchronized(lock) {
+            jsessionid = ""
+            passId = ""
+            videoToken = ""
+            userId = ""
+            jwtCache.clear()
+        }
+        state = AggAccountState.NONE
+        message = "未登录"
+    }
+
+    /** 内部：确保云链会话就绪（缺失时按凭据重登）。 */
+    private fun ensureSession(context: Context) {
+        if (videoToken.isNotBlank() && jsessionid.isNotBlank()) return
+        val cred = AggPrefs.loadCred(context, platform)
+        val user = cred["username"].orEmpty()
+        val pwd = cred["password"].orEmpty()
+        if (user.isBlank() || pwd.isBlank()) throw IllegalStateException("和家亲未配置账号密码")
+        doLoginChain(context, user, pwd)
+    }
+
+    /** 内部：执行完整登录链（密码登录 → video token）。 */
+    private fun doLoginChain(context: Context, user: String, pwd: String) {
+        synchronized(lock) {
+            username = user
+            jwtCache.clear()
+            jsessionid = ""
+            passId = ""
+            videoToken = ""
+            userId = ""
+        }
+        val sid = stepLogin(user, pwd)
+        val pid = synchronized(lock) { passId }
+        val token = stepVideoToken(user, sid, pid)
+        userId = user
+        synchronized(lock) {
+            jsessionid = sid
+            videoToken = token
+        }
+        // 把会话写入凭据（供下次快速复用；password 是否保留由保存阶段决定）
+        val old = AggPrefs.loadCred(context, platform).toMutableMap()
+        old["jsessionid"] = sid
+        old["videoToken"] = token
+        AggPrefs.saveCred(context, platform, old)
+    }
+
+    /** 第一步：密码登录获取 JSESSIONID 与 passId。 */
+    private fun stepLogin(user: String, pwd: String): String {
+        val body = JSONObject().apply {
+            put("devMac", "26:B3:FE:88:26:1F")
+            put("deviceUuid", "864457040909498")
+            put("wifiMac", "00:0e:1f:fb:a9:27")
+            put("deviceflag", "xiaolajiao")
+            put("imei", "864457040909498")
+            put("phoneID", "864457040909498")
+            put("imsi", "460023659618621")
+            put("wifiSsid", "CMCC-A924")
+            put("phoneType", "XLJ11")
+            put("os", "android")
+            put("appid", "01010811")
+            put("channelId", "4")
+            put("image", JSONObject().put("path", "token"))
+            put("timestamp", System.currentTimeMillis().toString())
+            put("phoneNumber", user)
+            put("userAccount", user)
+            put("isWifi", true)
+            put("authType", "10")
+            put("authdata", AggCrypto.sha1Hex("fetion.com.cn:$pwd"))
+            put("virtualAuthdata", AggCrypto.md5Hex(pwd))
+        }.toString()
+        val req = Request.Builder().url(BASE_LOGIN + PATH_LOGIN)
+            .post(body.toRequestBody("application/json;charset=UTF-8".toMediaType()))
+            .apply { LOGIN_HEADERS.forEach { (k, v) -> header(k, v) } }
+            .build()
+        AggHttp.trustAllClient.newCall(req).execute().use { resp ->
+            val text = resp.body?.string() ?: ""
+            if (!resp.isSuccessful) throw IllegalStateException("和家亲登录 HTTP ${resp.code}")
+            val result = JSONObject(text)
+            if (result.optString("code") != "1000000") {
+                throw IllegalStateException("和家亲登录失败：${result.optString("msg").ifBlank { result.optString("code") }}")
+            }
+            val setCookie = resp.headers.values("Set-Cookie").joinToString(" ")
+            val sid = Regex("JSESSIONID=([^;\\s]+)").find(setCookie)?.groupValues?.get(1)
+                ?: throw IllegalStateException("和家亲登录响应缺少 JSESSIONID")
+            passId = result.optJSONObject("data")?.optString("passId") ?: ""
+            return sid
+        }
+    }
+
+    /** 第二步：用 JSESSIONID 换取 32 位 video token。 */
+    private fun stepVideoToken(user: String, sid: String, passIdIn: String): String {
+        val ts = System.currentTimeMillis().toString()
+        val nonce = ts + AggCrypto.randomString(5, "abcdefghijklmnopqrstuvwxyz0123456789")
+        val params = linkedMapOf(
+            "HJQToken" to sid,
+            "passId" to passIdIn.ifBlank { "49381394378816" },
+            "userId" to user,
+            "nonce" to nonce,
+            "time" to ts,
+        )
+        val sign = wcSign(params, PATH_HJQ_TOKEN)
+        val query = (params.entries.map { "${urlEnc(it.key)}=${urlEnc(it.value)}" } + "sign=${urlEnc(sign)}")
+            .joinToString("&")
+        val headers = videoHeaders(user) + ("Cookie" to "JSESSIONID=$sid")
+        val url = BASE_VIDEO + PATH_HJQ_TOKEN + "?" + query
+        val text = AggHttp.postBody(
+            url, "",
+            headers = headers,
+            httpClient = AggHttp.trustAllClient,
+            contentType = "application/x-www-form-urlencoded",
+        )
+        val result = JSONObject(text)
+        if (result.optInt("code", -1) != 0) {
+            throw IllegalStateException("和家亲换 video token 失败：${result.optString("msg").ifBlank { result.optString("code") }}")
+        }
+        val data = result.optJSONObject("data") ?: throw IllegalStateException("和家亲 video token 响应为空")
+        return data.optString("token").also {
+            if (it.isBlank()) throw IllegalStateException("和家亲 video token 为空")
+        }
+    }
+
+    /** worthcloud MD5 签名：sorted(k+v) + 纯路径 + 密钥。 */
+    private fun wcSign(params: Map<String, String>, path: String): String {
+        val sorted = TreeMap<String, String>()
+        sorted.putAll(params)
+        val s = StringBuilder()
+        sorted.forEach { (k, v) -> s.append(k).append(v) }
+        s.append(path).append(SECRET_WC)
+        return AggCrypto.md5Hex(s.toString())
+    }
+
+    /** video 栈全量请求头（与参考实现一致，账号相关字段用当前手机号）。 */
+    private fun videoHeaders(user: String): LinkedHashMap<String, String> = linkedMapOf(
+        "AppName" to "hejiaqin",
+        "DeviceId" to "d09554858e03bd4c",
+        "Version" to "6.11.1",
+        "DeviceType" to "ANDROID",
+        "appVersion" to "10.13.0",
+        "PhoneModel" to "XLJ11",
+        "provinceCode" to "46",
+        "provCode" to "46",
+        "cityCode" to "371300",
+        "userSelectedProvCode" to "46",
+        "userSelectedCityCode" to "371300",
+        "HjqAppCategory" to "Phone",
+        "PhoneNum" to user,
+        "xup_id" to "103132535405069708798",
+        "OsType" to "7.1.1",
+        "phoneNumber" to user,
+        "User-Agent" to "okhttp/4.11.0",
+    )
+
+    /** 拉取设备列表：andlink 换 key → devices（真实名称与 connected 在线状态）。 */
+    override fun listDevices(context: Context): List<AggDevice> {
+        ensureSession(context)
+        val user = synchronized(lock) { username }.ifBlank { savedUsername(context) }
+        val sid = synchronized(lock) { jsessionid }
+        val out = mutableListOf<AggDevice>()
+        try {
+            val key = andlinkLoginByKey(user, sid)
+            val devs = andlinkDevices(key)
+            for (i in 0 until devs.length()) {
+                val d = devs.optJSONObject(i) ?: continue
+                val did = d.optString("id")
+                val sn = if (did.contains("-")) did.substringAfterLast("-") else ""
+                if (sn.isEmpty() || !sn.all { it.isDigit() }) continue
+                val name = d.optString("desc").ifBlank { "和家亲摄像头" }
+                val online = d.optBoolean("connected", false)
+                val typeSeg = did.split("-").getOrNull(1).orEmpty()
+                val model = if (sn == GST_SN || typeSeg == "232346") "GST-G360-CM" else "CM2P-S"
+                out.add(
+                    AggDevice(
+                        platform = platform,
+                        deviceId = sn,
+                        name = name,
+                        online = online,
+                        model = model,
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "[和家亲] andlink 设备查询失败：${e.message}")
+        }
+        if (out.isEmpty()) {
+            // 回退凭据里的默认单设备（如用户已配置 deviceSn）
+            val credSn = AggPrefs.loadCred(context, platform)["deviceSn"].orEmpty()
+            if (credSn.isNotBlank()) {
+                out.add(
+                    AggDevice(
+                        platform = platform,
+                        deviceId = credSn,
+                        name = AggPrefs.loadCred(context, platform)["nickname"].orEmpty().ifBlank { "和家亲摄像头" },
+                        online = true,
+                        model = if (credSn == GST_SN) "GST-G360-CM" else "CM2P-S",
+                    )
+                )
+            }
+        }
+        DiagLog.i(TAG, "[和家亲] 设备列表 ${out.size} 台")
+        return out
+    }
+
+    /** andlink：JSESSIONID 换长效 API key。 */
+    private fun andlinkLoginByKey(user: String, sid: String): String {
+        val seqId = "HJQA_${user}_${10000000 + java.util.Random().nextInt(90000000)}"
+        val headers = linkedMapOf(
+            "Content-Type" to "application/json;charset=UTF-8",
+            "User-Agent" to "okhttp/3.12.1",
+            "seqId" to seqId,
+            "API_KEY" to "$sid:010108:15",
+        )
+        val url = "https://andlink.komect.com/espapi/cloud/json/loginByKey?cloudName=CMCC&keyType=0"
+        val text = AggHttp.get(url, headers, AggHttp.trustAllClient)
+        val d = JSONObject(text)
+        if (d.optInt("resultCode", -1) != 0) {
+            throw IllegalStateException("andlink loginByKey 失败：${d.optInt("resultCode", -1)}")
+        }
+        val key = d.optString("key")
+        if (key.isBlank()) throw IllegalStateException("andlink loginByKey 未返回 key")
+        return key
+    }
+
+    /** andlink：用 API key 拉取账号下全部设备。 */
+    private fun andlinkDevices(key: String): JSONArray {
+        val seqId = "HJQA_${username}_${10000000 + java.util.Random().nextInt(90000000)}"
+        val headers = linkedMapOf(
+            "Content-Type" to "application/json;charset=UTF-8",
+            "User-Agent" to "okhttp/3.12.1",
+            "seqId" to seqId,
+            "API_KEY" to key,
+        )
+        val url = "https://andlink.komect.com/espapi/cloud/json/devices" +
+            "?checkPersistent=true&getAndMuCamera=true&getHyRouter=true&getShared=true&isDescOrder=true"
+        val text = AggHttp.get(url, headers, AggHttp.trustAllClient)
+        return JSONObject(text).optJSONArray("devices") ?: JSONArray()
+    }
+
+    /** 和家亲支持 HTTP TS 实时观看。 */
+    override val supportsLive: Boolean = true
+
+    /** 获取直播播放源：按设备签 JWT → accessxy 签直播券（MPEG-TS URL）。 */
+    override fun liveSource(context: Context, device: AggDevice): AggLiveSource? {
+        ensureSession(context)
+        val (jwt, dcs) = jwtFor(context, device.deviceId)
+        val mac = device.deviceId
+        val ts = System.currentTimeMillis().toString()
+        val url = "$dcs/dcs/device/getLiveAddress?macId=${urlEnc(mac)}&requestTime=$ts&globalEdge=1&container=whep"
+        val headers = linkedMapOf(
+            "AuthorizationJwtoken" to jwt,
+            "macId" to mac,
+            "User-Agent" to "okhttp/4.11.0",
+        )
+        val text = AggHttp.get(url, headers, AggHttp.trustAllClient)
+        val d = JSONObject(text)
+        if (d.optInt("code", -1) != 0) {
+            throw IllegalStateException("和家亲签直播券失败：${d.optString("msg").ifBlank { d.optString("code") }}")
+        }
+        val data = d.optJSONObject("data") ?: throw IllegalStateException("和家亲直播券响应为空")
+        val flv = data.optString("flv").takeIf { it.isNotBlank() }
+            ?: data.optString("url").takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("和家亲直播地址为空")
+        DiagLog.i(TAG, "[和家亲] 直播券已签发：${device.name}")
+        return AggLiveSource(AggLiveKind.MPEG_TS, flv)
+    }
+
+    /** 按设备取区域 JWT 与 DCS 入口（24 小时缓存）。 */
+    private fun jwtFor(context: Context, mac: String): Pair<String, String> {
+        synchronized(lock) { jwtCache[mac] }?.let { return it }
+        val token = synchronized(lock) { videoToken }
+        val user = synchronized(lock) { username }.ifBlank { savedUsername(context) }
+        val ts = System.currentTimeMillis().toString()
+        val nonce = ts + AggCrypto.randomString(6, "abcdefghijklmnopqrstuvwxyz0123456789")
+        val signParams = linkedMapOf(
+            "tenantCode" to TENANT,
+            "appKey" to APP_KEY_VSS,
+            "deviceId" to CLIENT_ID,
+            "deviceType" to "ANDROID",
+            "authorizationToken" to token,
+            "timestamp" to ts,
+            "nonce" to nonce,
+            "macId" to mac,
+        )
+        val sig = vssSign("POST", signParams)
+        val headers = linkedMapOf(
+            "appVersion" to "10.13.0",
+            "appKey" to "hejiaqin",
+            "AppName" to "hejiaqin",
+            "appType" to "ANDROID",
+            "osVersion" to "7.1.1",
+            "userLanguageType" to "0",
+            "operator" to user,
+            "osType" to "XLJ11",
+            "clientId" to CLIENT_ID,
+            "provCode" to "46",
+            "cityCode" to "371300",
+            "userSelectedProvCode" to "46",
+            "userSelectedCityCode" to "371300",
+            "VSS-Tenant-Code" to TENANT,
+            "VSS-App-Key" to APP_KEY_VSS,
+            "VSS-Device-Id" to CLIENT_ID,
+            "VSS-Device-Type" to "ANDROID",
+            "VSS-Authorization-Token" to token,
+            "VSS-Timestamp" to ts,
+            "VSS-Nonce" to nonce,
+            "User-Agent" to "okhttp/4.11.0",
+            "Content-Type" to "application/x-www-form-urlencoded",
+        )
+        val url = BASE_VIDEO + PATH_REGION + "?sign=" + urlEnc(sig)
+        val text = AggHttp.postBody(
+            url, "macId=${urlEnc(mac)}",
+            headers = headers,
+            httpClient = AggHttp.trustAllClient,
+            contentType = "application/x-www-form-urlencoded",
+        )
+        val d = JSONObject(text)
+        if (d.optInt("code", -1) != 0) {
+            throw IllegalStateException("和家亲 getCameraRegionInfo 失败：${d.optString("msg").ifBlank { d.optString("code") }}")
+        }
+        val data = d.optJSONObject("data") ?: throw IllegalStateException("和家亲区域信息为空")
+        val jwt = data.optString("jwtToken")
+        if (jwt.isBlank()) throw IllegalStateException("和家亲 JWT 为空")
+        val dcs = data.optString("outerDcsUrl").ifBlank { DCS_BASE }
+        val pair = jwt to dcs
+        synchronized(lock) { jwtCache[mac] = pair }
+        return pair
+    }
+
+    /** vss HMAC-SHA256 签名（stringToSign = METHOD&%2F&enc(sorted k=v)）。 */
+    private fun vssSign(method: String, params: Map<String, String>): String {
+        val sorted = TreeMap<String, String>()
+        sorted.putAll(params)
+        val qs = sorted.entries.joinToString("&") { "${AggCrypto.encRfc3986(it.key)}=${AggCrypto.encRfc3986(it.value)}" }
+        val stringToSign = "$method&${AggCrypto.encRfc3986("/")}&${AggCrypto.encRfc3986(qs)}"
+        val key = (SECRET_VSS + "&").toByteArray(Charsets.UTF_8)
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"))
+        return AggCrypto.b64(mac.doFinal(stringToSign.toByteArray(Charsets.UTF_8)))
+    }
+
+    /** 拉取告警：按天逐日调用 getAlarmList（服务端按天索引），增量过滤。 */
+    override fun fetchMessages(
+        context: Context,
+        devices: List<AggDevice>,
+        sinceTs: (String) -> Long,
+    ): List<AggMessage> {
+        if (devices.isEmpty()) return emptyList()
+        ensureSession(context)
+        val out = mutableListOf<AggMessage>()
+        val nowSec = System.currentTimeMillis() / 1000
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        for (dev in devices) {
+            val anchor = sinceTs(dev.deviceId).let { if (it > 0) it else nowSec - 7 * 86400 }
+            var day = java.time.Instant.ofEpochSecond(anchor).atZone(zone).toLocalDate()
+            while (!day.isAfter(today)) {
+                val from = day.atStartOfDay(zone).toInstant().toEpochMilli()
+                val to = from + 86400000L - 1
+                val ts = System.currentTimeMillis().toString()
+                val nonce = ts + AggCrypto.randomString(5, "abcdefghijklmnopqrstuvwxyz0123456789")
+                val params = linkedMapOf(
+                    "alarmType" to "",
+                    "devSn" to dev.deviceId,
+                    "endTime" to to.toString(),
+                    "lastId" to "",
+                    "nonce" to nonce,
+                    "number" to "300",
+                    "startTime" to from.toString(),
+                    "time" to ts,
+                    "userId" to synchronized(lock) { userId },
+                )
+                val sign = wcSign(params, ALARM_PATH)
+                val query = (params.entries.map { "${urlEnc(it.key)}=${urlEnc(it.value)}" } + "sign=${urlEnc(sign)}")
+                    .joinToString("&")
+                val headers = videoHeaders(synchronized(lock) { username }) +
+                    ("AuthorizationToken" to synchronized(lock) { videoToken })
+                try {
+                    val text = AggHttp.get(BASE_VIDEO + ALARM_PATH + "?" + query, headers, AggHttp.trustAllClient)
+                    val d = JSONObject(text)
+                    if (d.optInt("code", -1) == 0) {
+                        val arr = d.optJSONArray("data") ?: JSONArray()
+                        for (i in 0 until arr.length()) {
+                            val a = arr.optJSONObject(i) ?: continue
+                            val tsSec = (a.optLong("alarmTime", 0) / 1000).toInt().toLong()
+                            if (tsSec <= 0) continue
+                            if (tsSec <= anchor) continue
+                            val alarmId = a.optString("alarmId")
+                            val atype = a.optString("alarmType")
+                            val (tag, tagName) = when (atype) {
+                                "MoveDetection" -> "motion" to "移动侦测"
+                                "VOICE" -> "sound" to "声音侦测"
+                                else -> "hejiaqin_${atype.ifBlank { "other" }}" to atype.ifBlank { "告警" }
+                            }
+                            out.add(
+                                AggMessage(
+                                    platform = platform,
+                                    deviceId = dev.deviceId,
+                                    msgId = alarmId.ifBlank { "hjq_${tsSec}" },
+                                    startTs = tsSec,
+                                    startTime = java.time.Instant.ofEpochSecond(tsSec).atZone(zone).toLocalDateTime()
+                                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
+                                    tag = tag,
+                                    tagName = tagName,
+                                    thumbnail = a.optString("imageUrl"),
+                                    nickname = dev.name,
+                                )
+                            )
+                        }
+                    } else {
+                        DiagLog.w(TAG, "[和家亲] getAlarmList 失败：${d.optString("msg").ifBlank { d.optString("code") }}")
+                    }
+                } catch (e: Exception) {
+                    DiagLog.w(TAG, "[和家亲] 告警拉取异常（$day）：${e.message}")
+                }
+                day = day.plusDays(1)
+            }
+        }
+        DiagLog.i(TAG, "[和家亲] 告警拉取 ${out.size} 条")
+        return out
+    }
+
+    companion object {
+        private const val BASE_LOGIN = "https://base.hjq.komect.com"
+        private const val BASE_VIDEO = "https://video.komect.com"
+        private const val PATH_LOGIN = "/base/user/passwdLogin"
+        private const val PATH_HJQ_TOKEN = "/user/login/loginByHJQToken"
+        private const val PATH_REGION = "/vss/biz/gateway/camera/appapi/device/getCameraRegionInfo"
+        private const val DCS_BASE = "https://accessxy.region.video.komect.com:2443"
+        private const val ALARM_PATH = "/alarm/alarms/getAlarmList"
+        private const val SECRET_WC = "r8rw4d1kjwqgqqto9dwsq3ew0ip2np1b"
+        private const val SECRET_VSS = "2VLcmqsqI2iRkbuD"
+        private const val TENANT = "34994631"
+        private const val APP_KEY_VSS = "wJn4yD7dBNln"
+        private const val CLIENT_ID = "d09554858e03bd4c"
+        private const val GST_SN = "4999050000030783"
+
+        private val LOGIN_HEADERS = linkedMapOf(
+            "Cookie" to "",
+            "provCode" to "99",
+            "userSelectedProvCode" to "99",
+            "version" to "5.5.0",
+            "OS" to "2",
+            "OSVersion" to "7.1.1",
+            "language" to "0",
+            "phoneType" to "XLJ11",
+            "netStatus" to "WiFi",
+            "User-Agent" to "UniApp",
+            "Content-Type" to "application/json; charset=UTF-8",
+        )
+
+        /** URL 编码（空格编码为 %20，便于 query 拼接）。 */
+        private fun urlEnc(s: String): String =
+            URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    }
+}

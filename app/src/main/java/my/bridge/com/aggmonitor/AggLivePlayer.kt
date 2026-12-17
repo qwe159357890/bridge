@@ -1,0 +1,274 @@
+package my.bridge.com.aggmonitor
+
+import android.graphics.Bitmap
+import android.view.LayoutInflater
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import my.bridge.com.R
+import my.bridge.com.core.common.DiagLog
+import java.io.FileOutputStream
+
+private const val TAG = "聚合监控"
+
+/**
+ * 聚合监控全屏直播播放器（P1：千里眼 relay RTSP）。
+ *
+ * 流程：
+ * 1. 后台向适配器取实时播放地址（千里眼 = vnplayer BFF relay RTSP）；
+ * 2. Media3 ExoPlayer + RtspMediaSource（强制 RTP over TCP）播放；
+ * 3. 首帧渲染后从 TextureView 抓取一帧保存为设备封面，并通知设备列表刷新；
+ * 4. 失败/断开显示错误与重试按钮（重新取址重建媒体源）；
+ * 5. 离开组合时释放播放器（保证设备单路观看会话释放）。
+ */
+@Composable
+fun AggLivePlayer(device: AggDevice, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("正在获取云端播放地址…") }
+    var connected by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var retryKey by remember { mutableIntStateOf(0) }
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
+
+    // 播放器随组合创建，离开组合立即释放（设备单路观看流约束）
+    val exoPlayer = remember {
+        ExoPlayer.Builder(context).build().apply { playWhenReady = true }
+    }
+
+    // 返回键优先关闭播放器
+    BackHandler { onClose() }
+
+    // 释放播放器
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { exoPlayer.release() }
+            DiagLog.i(TAG, "聚合直播已释放：${device.platform.label} ${device.name}")
+        }
+    }
+
+    // 播放事件监听
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> if (error == null) status = "正在缓冲…"
+                    Player.STATE_READY -> {
+                        connected = true
+                        status = "已连接"
+                    }
+                    Player.STATE_ENDED -> {
+                        connected = false
+                        status = "连接已断开"
+                        error = "连接已断开，请重试"
+                    }
+                    else -> {}
+                }
+            }
+
+            override fun onRenderedFirstFrame() {
+                connected = true
+                status = "已连接"
+                DiagLog.i(TAG, "聚合直播首帧已渲染：${device.platform.label} ${device.name}")
+                // 首帧后稍作延迟再抓取纹理画面（等画面真正上屏），保存为设备封面
+                scope.launch {
+                    delay(180)
+                    val tv = playerView?.videoSurfaceView as? android.view.TextureView
+                    val bmp = runCatching { tv?.bitmap }.getOrNull() ?: return@launch
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val file = AggPrefs.coverFile(context, device.platform, device.deviceId)
+                            file.parentFile?.mkdirs()
+                            FileOutputStream(file).use { out ->
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                            }
+                        }.getOrDefault(false)
+                    }
+                    if (saved) {
+                        AggMonitorStore.onCoverSaved()
+                        DiagLog.i(TAG, "聚合直播首帧已保存为封面：${device.platform.label} ${device.name}")
+                    }
+                }
+            }
+
+            override fun onPlayerError(err: PlaybackException) {
+                connected = false
+                error = err.message ?: "播放失败"
+                status = "播放失败"
+                DiagLog.w(TAG, "聚合直播错误（${device.name}）：${err.message}")
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose { exoPlayer.removeListener(listener) }
+    }
+
+    // 取播放地址并装载媒体源（retryKey 变化 = 重新取址重连）
+    LaunchedEffect(retryKey) {
+        error = null
+        connected = false
+        status = "正在获取云端播放地址…"
+        val adapter = AggMonitorStore.adapter(device.platform)
+        try {
+            val src = withContext(Dispatchers.IO) { adapter.liveSource(context, device) }
+                ?: throw IllegalStateException("${device.platform.label} 实时观看将在后续阶段接入")
+            if (src.url.isBlank()) throw IllegalStateException("播放地址为空")
+            status = "正在连接设备…"
+            DiagLog.i(TAG, "聚合直播取址成功：${device.platform.label} ${device.name}（${src.kind}）")
+            val source = when (src.kind) {
+                AggLiveKind.RTSP -> RtspMediaSource.Factory()
+                    .setForceUseRtpTcp(true)
+                    .createMediaSource(MediaItem.fromUri(src.url))
+                AggLiveKind.MPEG_TS -> {
+                    // 和家亲直播券为 HTTP MPEG-TS 流；云接口证书校验关闭，沿用信任客户端
+                    val dsFactory = OkHttpDataSource.Factory(AggHttp.trustAllClient)
+                        .setUserAgent("Mozilla/5.0")
+                    val extractors = DefaultExtractorsFactory()
+                    // 不强制 MIME：Extractor 会按流内容自动识别 MPEG-TS/FLV
+                    val item = MediaItem.fromUri(src.url)
+                    ProgressiveMediaSource.Factory(dsFactory, extractors).createMediaSource(item)
+                }
+            }
+            exoPlayer.setMediaSource(source)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+        } catch (e: Exception) {
+            error = e.message ?: "获取播放地址失败"
+            status = "连接失败"
+            DiagLog.w(TAG, "聚合直播取址失败（${device.name}）：${e.message}")
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // 视频画面（TextureView 便于首帧抓取位图存封面）
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                // XML 里已配置 surface_type=texture_view / use_controller=false（PlayerView 无公开 setter）
+                (LayoutInflater.from(ctx).inflate(R.layout.agg_player_view, null) as PlayerView).apply {
+                    keepScreenOn = true
+                    playerView = this
+                    player = exoPlayer
+                }
+            },
+            update = { pv ->
+                pv.player = exoPlayer
+                playerView = pv
+            },
+        )
+        // 顶部栏：返回 + 设备名 + 平台角标
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(Color(0x66000000))
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = Color.White,
+                )
+            }
+            Text(
+                device.name,
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                device.platform.label,
+                color = Color.White,
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .background(device.platform.color, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+        }
+        // 中央状态 / 错误提示
+        val err = error
+        if (err != null) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(err, color = Color.White, fontSize = 14.sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { retryKey += 1 }) { Text("重试") }
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = onClose) { Text("返回设备列表", color = Color(0xFFCCD3DD)) }
+            }
+        } else if (!connected) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.height(10.dp))
+                Text(status, color = Color.White, fontSize = 13.sp)
+            }
+        } else {
+            Text(
+                status,
+                color = Color(0xCCFFFFFF),
+                fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
+            )
+        }
+    }
+}

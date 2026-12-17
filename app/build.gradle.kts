@@ -56,8 +56,11 @@ android {
         // 查看数值；天气预报支持 10/15/30 天预设 + 任意 1-30 天（付费档位自动降级 7 天提示）。
         // v0.3.032：查询工具再优化——天气自定义天数输入框高度修正（placeholder 不再被遮挡）；
         // 金价/油价走势图支持双指缩放 + 单指拖动平移 + 双击复位。
-        versionCode = 3032
-        versionName = "0.3.032"
+        // v0.3.033：主页顶部新增独立「聚合监控」页（与旧「监控」页零关系）：六平台账号中枢 +
+        // 设备列表/封面 + 五平台告警消息（本地 SQLite + 筛选 + 缩略图缓存）；千里眼/和家亲
+        // 实时观看（RTSP / HTTP MPEG-TS）；旧监控页代码与配置零改动。
+        versionCode = 3033
+        versionName = "0.3.033"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），
@@ -158,6 +161,9 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui)
+    // ---- 聚合监控（独立页）：千里眼/大华等 relay RTSP + 和家亲 HTTP TS 实时流播放 ----
+    implementation(libs.media3.exoplayer.rtsp)
+    implementation(libs.media3.datasource.okhttp)
 
     // ---- 后台周期任务（位置兜底上报 WorkManager）----
     implementation(libs.androidx.work.runtime)

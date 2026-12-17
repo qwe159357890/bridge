@@ -1,0 +1,334 @@
+package my.bridge.com.aggmonitor
+
+import android.content.Context
+import my.bridge.com.core.common.DiagLog
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+
+private const val TAG = "聚合监控"
+
+/**
+ * 大华云联平台适配器（移植自参考项目 client/dahua/cloud.py 与 client/platforms/dahua_adapter.py）。
+ *
+ * 登录：getSalt → 双重 HmacMD5 → oauth/token；
+ * 网关：X-DD-Signature 三层签名（9 行明文 HMAC-SHA256 + Content-MD5/Content-Signature）；
+ * 设备：getDeviceListAndShareDeviceByCompanyId（SN / 名称 / 在线 / 型号 / playInfo）；
+ * 告警：messagePage 全局告警 feed（按行内 deviceId 归位，缩略图链接为加密 DHAV，暂只展示文字）；
+ * 实时观看：P1 暂未接入（Tou 隧道 / DHAV 解密路线后续阶段补齐）。
+ */
+class DahuaAdapter : AggAdapter {
+
+    override val platform: AggPlatform = AggPlatform.DAHUA
+
+    @Volatile
+    override var state: AggAccountState = AggAccountState.NONE
+
+    @Volatile
+    override var message: String = "未登录"
+
+    private val lock = Any()
+
+    @Volatile
+    private var accessToken: String = ""
+
+    @Volatile
+    private var salt: String = ""
+
+    @Volatile
+    private var userId: String = ""
+
+    @Volatile
+    private var companyId: String = ""
+
+    /** 读取已保存账号。 */
+    override fun savedUsername(context: Context): String =
+        AggPrefs.loadCred(context, platform)["username"].orEmpty()
+
+    /** 账号密码登录：保存凭据并验证 oauth/token。 */
+    override fun login(context: Context, usernameIn: String, password: String, remember: Boolean) {
+        val cred = linkedMapOf("username" to usernameIn)
+        if (remember && password.isNotEmpty()) cred["password"] = password
+        AggPrefs.saveCred(context, platform, cred)
+        try {
+            passwordLogin(context, usernameIn, password)
+            state = AggAccountState.ONLINE
+            message = "在线"
+            DiagLog.i(TAG, "[大华云联] 登录成功：${AggPrefs.maskedUser(usernameIn)}")
+        } catch (e: Exception) {
+            state = AggAccountState.ERROR
+            message = e.message ?: "登录失败"
+            DiagLog.w(TAG, "[大华云联] 登录失败：${e.message}")
+            throw e
+        }
+    }
+
+    /** 静默自动登录：凭据可用时重新获取短时令牌。 */
+    override fun autoLogin(context: Context): Boolean {
+        val cred = AggPrefs.loadCred(context, platform)
+        val user = cred["username"].orEmpty()
+        val pwd = cred["password"].orEmpty()
+        if (user.isBlank() || pwd.isBlank()) {
+            state = AggAccountState.NONE
+            message = "未配置账号"
+            return false
+        }
+        return try {
+            passwordLogin(context, user, pwd)
+            state = AggAccountState.ONLINE
+            message = "在线"
+            true
+        } catch (e: Exception) {
+            state = AggAccountState.OFFLINE
+            message = "登录态失效：${e.message ?: "未知错误"}"
+            DiagLog.w(TAG, "[大华云联] 自动登录失败：${e.message}")
+            false
+        }
+    }
+
+    /** 退出登录：清除会话与密码（保留账号名）。 */
+    override fun logout(context: Context) {
+        synchronized(lock) {
+            accessToken = ""
+            salt = ""
+            userId = ""
+            companyId = ""
+        }
+        AggPrefs.saveCred(context, platform, linkedMapOf("username" to savedUsername(context)))
+        state = AggAccountState.NONE
+        message = "未登录"
+    }
+
+    /** 内部：账号密码登录获取 access_token / salt / userId / companyId。 */
+    private fun passwordLogin(context: Context, user: String, pwd: String) {
+        val h = baseHeaders()
+        val saltUrl = "$HOST/gateway/auth/user/getSalt?username=${AggCrypto.encRfc3986(user)}"
+        val d = JSONObject(AggHttp.get(saltUrl, h, AggHttp.client))
+        val data = d.optJSONObject("data") ?: throw IllegalStateException("大华 getSalt 响应异常")
+        val saltVal = data.optString("salt")
+        val random = data.optString("random")
+        if (saltVal.isBlank() || random.isBlank()) throw IllegalStateException("大华 getSalt 缺少 salt/random")
+        val a = AggCrypto.hmacMd5Hex(saltVal, pwd)
+        val sign = AggCrypto.hmacMd5Hex(random, a)
+        val tokenUrl = "$HOST/gateway/auth/oauth/token?username=${AggCrypto.encRfc3986(user)}" +
+            "&password=$sign&grant_type=password&scope=ui&client_id=litepc&client_secret=browser" +
+            "&uniqueCode=pybridge001"
+        val res = JSONObject(
+            AggHttp.postBody(
+                tokenUrl, "{}", headers = h, httpClient = AggHttp.client,
+                contentType = "application/json;charset=utf-8",
+            )
+        )
+        if (res.optString("code") != "0") {
+            throw IllegalStateException("大华密码登录失败：${res.toString().take(160)}")
+        }
+        val rd = res.optJSONObject("data") ?: throw IllegalStateException("大华登录响应为空")
+        val tok = rd.optString("access_token")
+        val saltOut = rd.optString("salt")
+        if (tok.isBlank()) throw IllegalStateException("大华登录未返回 access_token")
+        synchronized(lock) {
+            accessToken = tok
+            salt = saltOut.ifBlank { saltVal }
+            userId = rd.opt("userId")?.toString().orEmpty()
+            companyId = rd.optString("companyId").ifBlank { DEFAULT_COMPANY_ID }
+        }
+        val old = AggPrefs.loadCred(context, platform).toMutableMap()
+        old["company_id"] = synchronized(lock) { companyId }
+        AggPrefs.saveCred(context, platform, old)
+    }
+
+    /** 基础请求头（与参考实现一致，签名体系的一部分）。 */
+    private fun baseHeaders(): LinkedHashMap<String, String> = linkedMapOf(
+        "accept" to "application/json, text/plain, */*",
+        "content-type" to "application/json",
+        "x-dd-client" to "windows",
+        "clientid" to "100108",
+        "x-dd-clientversion" to "",
+        "x-dd-clienttype" to "pc",
+        "x-dd-nonce" to "",
+        "clienttype" to "8",
+        "version" to "v8",
+        "origin" to HOST,
+        "referer" to "$HOST/xw/workbench/basic/videoSurveillance",
+        "user-agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    )
+
+    /** 计算网关三层签名头。 */
+    private fun signHeaders(method: String, urlPath: String, bodyJson: String): Map<String, String> {
+        val tok: String
+        val saltVal: String
+        synchronized(lock) {
+            tok = accessToken
+            saltVal = salt
+        }
+        val ts = System.currentTimeMillis().toString()
+        val nonce = UUID.randomUUID().toString().replace("-", "")
+        var norm = if (urlPath.startsWith("/gateway")) urlPath else "/gateway$urlPath"
+        norm = norm.replace("/gateway//", "/gateway/")
+        val contentSha = AggCrypto.sha256Hex(bodyJson)
+        val lines = listOf(
+            "url:$norm", "method:${method.uppercase()}", "content-type:application/json",
+            "content-sha256:$contentSha", "x-dd-client:windows", "x-dd-clienttype:pc",
+            "x-dd-clientversion:", "x-dd-time:$ts", "x-dd-nonce:$nonce",
+        ).sorted()
+        val sig = AggCrypto.hmacSha256Hex(saltVal, lines.joinToString("\n"))
+        val h = baseHeaders()
+        h["authorization"] = "Bearer $tok"
+        h["timestamp"] = ts
+        h["timeoffset"] = "-28800000"
+        h["nonce"] = nonce
+        h["x-dd-time"] = ts
+        h["x-dd-nonce"] = nonce
+        h["x-dd-signature"] = sig
+        if (method.uppercase() == "POST") {
+            val contentMd5 = AggCrypto.hmacMd5Hex(saltVal, "body=$bodyJson")
+            h["content-md5"] = contentMd5
+            val f = AggCrypto.md5Hex(saltVal + nonce + ts)
+            h["content-signature"] = AggCrypto.b64(AggCrypto.unhex(AggCrypto.hmacSha256Hex(f, contentMd5)))
+        }
+        return h
+    }
+
+    /** 带签名调用网关接口（urlPath 原样保留双斜杠以匹配服务端路由）。 */
+    private fun callGateway(method: String, urlPath: String, data: JSONObject? = null): JSONObject {
+        val bodyJson = data?.toString() ?: "{}"
+        val headers = signHeaders(method, urlPath, bodyJson)
+        val text = if (method.uppercase() == "POST") {
+            AggHttp.postBody(HOST + urlPath, bodyJson, headers, AggHttp.client)
+        } else {
+            AggHttp.get(HOST + urlPath, headers, AggHttp.client)
+        }
+        return JSONObject(text.ifBlank { "{}" })
+    }
+
+    /** 拉取设备列表。 */
+    override fun listDevices(context: Context): List<AggDevice> {
+        val cid = synchronized(lock) { companyId }.ifBlank {
+            AggPrefs.loadCred(context, platform)["company_id"].orEmpty().ifBlank { DEFAULT_COMPANY_ID }
+        }
+        val body = JSONObject().apply {
+            put("companyId", cid)
+            put("page", 1)
+            put("size", 100)
+        }
+        val r = callGateway(
+            "POST",
+            "/gateway/device/lechange/getDeviceListAndShareDeviceByCompanyId",
+            body,
+        )
+        val arr = r.optJSONArray("data") ?: JSONArray()
+        val out = mutableListOf<AggDevice>()
+        for (i in 0 until arr.length()) {
+            val d = arr.optJSONObject(i) ?: continue
+            val sn = d.optString("deviceId")
+            if (sn.isBlank()) continue
+            val onlineStr = d.opt("status")?.toString() ?: d.opt("online")?.toString().orEmpty()
+            out.add(
+                AggDevice(
+                    platform = platform,
+                    deviceId = sn,
+                    name = d.optString("deviceName").ifBlank { d.optString("name").ifBlank { "(未命名)" } },
+                    online = onlineStr.lowercase() in setOf("1", "online", "true"),
+                    model = d.optString("deviceModel").ifBlank {
+                        d.optString("model").ifBlank { d.optString("deviceType") }
+                    },
+                )
+            )
+        }
+        DiagLog.i(TAG, "[大华云联] 设备列表 ${out.size} 台")
+        return out
+    }
+
+    /** 告警分页（全局 feed，按行内 deviceId 归位）。 */
+    private fun messagePage(page: Int, pageSize: Int, days: Int): JSONArray {
+        val now = java.time.LocalDateTime.now()
+        val start = now.minusDays(days.toLong())
+        val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        val enc = { s: String -> s.replace(" ", "%20") }
+        val uid = synchronized(lock) { userId }
+        val urlPath = "/gateway//messagecenter/message/messagePage?pageSize=$pageSize&pageNum=$page" +
+            "&msgTypes=1&createStartTime=${enc(start.format(fmt))}&createEndTime=${enc(now.format(fmt))}" +
+            "&alarmType=&userId=$uid&status="
+        val r = callGateway("GET", urlPath)
+        return r.optJSONObject("data")?.optJSONArray("rows") ?: JSONArray()
+    }
+
+    /** 拉取告警：messagePage 全局 feed 按设备归位并增量过滤。 */
+    override fun fetchMessages(
+        context: Context,
+        devices: List<AggDevice>,
+        sinceTs: (String) -> Long,
+    ): List<AggMessage> {
+        if (devices.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis() / 1000
+        val starts = mutableMapOf<String, Long>()
+        for (d in devices) {
+            starts[d.deviceId] = sinceTs(d.deviceId).let { if (it > 0) it else now - 7 * 86400 }
+        }
+        val minStart = starts.values.minOrNull() ?: (now - 7 * 86400)
+        val days = (((now - minStart) / 86400).toInt() + 1).coerceIn(7, 90)
+        val out = mutableListOf<AggMessage>()
+        val zone = ZoneId.systemDefault()
+        val timeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        val done = mutableMapOf<String, Boolean>()
+        val limit = 30
+        var page = 1
+        while (page <= 50 && !starts.keys.all { done[it] == true }) {
+            val rows = messagePage(page, limit, days)
+            if (rows.length() == 0) break
+            var newestTs = 0L
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val rdev = row.optString("deviceId")
+                if (!starts.containsKey(rdev) || done[rdev] == true) continue
+                val ts = row.optLong("createTime", 0) / 1000
+                newestTs = maxOf(newestTs, ts)
+                if (ts <= (starts[rdev] ?: 0L)) {
+                    done[rdev] = true
+                    continue
+                }
+                val urls = row.optJSONArray("origPictureUrls") ?: JSONArray()
+                var jpg = ""
+                var thumb = ""
+                for (j in 0 until urls.length()) {
+                    val u = urls.optString(j)
+                    if (u.lowercase().contains(".jpg")) {
+                        if (jpg.isBlank()) jpg = u
+                        if (u.lowercase().contains("thumb_qcif") && thumb.isBlank()) thumb = u
+                    }
+                }
+                if (thumb.isBlank()) thumb = jpg
+                val tsStr = Instant.ofEpochSecond(ts).atZone(zone).toLocalDateTime().format(timeFmt)
+                val mid = row.optString("id").ifBlank { row.optString("alarmId") }
+                if (mid.isBlank()) continue
+                out.add(
+                    AggMessage(
+                        platform = platform,
+                        deviceId = rdev,
+                        msgId = mid,
+                        startTs = ts,
+                        startTime = tsStr,
+                        tag = row.optString("alarmType"),
+                        tagName = row.optString("alarmTypeStr").ifBlank { row.optString("alarmType") },
+                        thumbnail = thumb,
+                        nickname = row.optString("deviceName"),
+                    )
+                )
+            }
+            if (newestTs <= minStart) break
+            if (rows.length() < limit) break
+            page += 1
+        }
+        DiagLog.i(TAG, "[大华云联] 告警拉取 ${out.size} 条")
+        return out
+    }
+
+    companion object {
+        private const val HOST = "https://smb.cloud-dahua.com"
+        private const val DEFAULT_COMPANY_ID = "701359971"
+    }
+}

@@ -520,6 +520,7 @@ fun HomePage(
             6 -> JikongPage() // 极空保护板页（v0.2.55 新增，BLE 连接 + 状态上报 + 远程控制）
             7 -> AdminWebPage(onExitToHome = { onTabChange(0) }) // 管理后台页（v0.2.15x 从底部工具栏移入，末尾）
             8 -> my.bridge.com.immich.ImmichPage(onExitToHome = { onTabChange(0) }) // 相册页（v0.2.164 新增，Immich 复刻 UI）
+            9 -> my.bridge.com.aggmonitor.AggMonitorPage(onExitToHome = { onTabChange(0) }) // 聚合监控（独立页，与旧监控页无关）
         }
         // v0.2.169：自动备份成功横幅（顶层浮层，3 秒自动消失）
         ImmichSuccessBanner()
