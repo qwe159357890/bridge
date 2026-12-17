@@ -91,6 +91,7 @@ class WoseeAdapter : AggAdapter {
 
     /** 退出登录：清除 token、密码与消息 JWT，保留账号名。 */
     override fun logout(context: Context) {
+        WoseeLiveManager.stop()
         val cred = AggPrefs.loadCred(context, platform).toMutableMap()
         listOf("access_token", "refresh_token", "access_expires_at", "password", "device_id",
             "msg_jwt", "msg_jwt_saved_at").forEach { cred.remove(it) }
@@ -200,6 +201,84 @@ class WoseeAdapter : AggAdapter {
             throw IllegalStateException("$path 失败 code=${obj.optInt("code", -1)} ${obj.optString("msg")}")
         }
         return obj
+    }
+
+    /** 爱国者支持实时观看（PPCS UDP 直连打洞）。 */
+    override val supportsLive: Boolean = true
+
+    /** 获取直播播放源：启动 PPCS UDP 打洞会话并返回本地 MPEG-TS URL。 */
+    override fun liveSource(context: Context, device: AggDevice): AggLiveSource? {
+        DiagLog.i(TAG, "[爱国者] 启动实时观看：${device.name}（${device.deviceId}）")
+        val url = WoseeLiveManager.start(context, device)
+        DiagLog.i(TAG, "[爱国者] 本地直播地址已就绪：$url")
+        return AggLiveSource(AggLiveKind.MPEG_TS, url)
+    }
+
+    /** 停止爱国者直播会话。 */
+    override fun stopLive(deviceId: String) {
+        DiagLog.i(TAG, "[爱国者] 请求停止直播会话：$deviceId")
+        WoseeLiveManager.stop()
+    }
+
+    /**
+     * 获取设备连接信息（/v2/device/connection + XOR 解密，对齐 wosee_cloud.get_connection_info）。
+     *
+     * @return 解密后的连接信息 JSON（含 pwd/ppcs/relay 等）
+     */
+    fun getConnectionInfo(context: Context, deviceId: String): JSONObject {
+        val obj = postWithAuth(context, "/v2/device/connection", JSONObject().put("device_id", deviceId))
+        val data = obj.optJSONObject("data") ?: throw IllegalStateException("爱国者连接信息响应为空")
+        val enc = data.opt(deviceId)
+            ?: throw IllegalStateException("爱国者连接信息响应缺少设备 $deviceId")
+        val info = JSONObject()
+        if (enc is String) {
+            mergeDecryptedConnection(info, enc, "")
+        } else if (enc is JSONObject) {
+            val keys = enc.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = enc.opt(k)
+                if (v is String && v.isNotBlank()) mergeDecryptedConnection(info, v, k)
+            }
+        }
+        if (info.optString("pwd").isBlank()) {
+            throw IllegalStateException("爱国者连接信息缺少 pwd（密钥）")
+        }
+        DiagLog.i(TAG, "[爱国者] 连接信息解密成功（DID=${info.optJSONObject("ppcs")?.optString("p2pid").orEmpty()}）")
+        return info
+    }
+
+    /** XOR 解密连接信息条目并合并到目标 JSON。 */
+    private fun mergeDecryptedConnection(dst: JSONObject, b64: String, fallbackKey: String) {
+        val raw = AggCrypto.unb64(b64)
+        val key = byteArrayOf(
+            0xF0.toByte(), 0xE1.toByte(), 0xD2.toByte(), 0xC3.toByte(),
+            0xB4.toByte(), 0xA5.toByte(), 0x96.toByte(), 0x87.toByte(),
+        )
+        val plain = ByteArray(raw.size) { i -> (raw[i].toInt() xor key[i % key.size].toInt()).toByte() }
+        val text = String(plain, Charsets.UTF_8)
+        val js = runCatching { JSONObject(text) }.getOrNull()
+        if (js != null) {
+            val keys = js.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = js.opt(k)
+                if (v is String && (k == "ppcs" || k == "webrtc" || k == "tgwebrtc2") &&
+                    (v.trimStart().startsWith("{") || v.trimStart().startsWith("["))
+                ) {
+                    val parsed = runCatching {
+                        if (v.trimStart().startsWith("{")) JSONObject(v) else JSONArray(v)
+                    }.getOrNull()
+                    if (parsed != null) {
+                        dst.put(k, parsed)
+                        continue
+                    }
+                }
+                dst.put(k, v)
+            }
+        } else {
+            dst.put(fallbackKey, js ?: text)
+        }
     }
 
     /** 拉取设备列表（uuid 设备 + 在线状态）。 */

@@ -29,7 +29,7 @@ object AggPrefs {
         context.applicationContext.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
 
     /**
-     * 首次启动预置六平台默认账号凭据（仅当该平台尚无凭据键时写入，不覆盖用户自定义账号）。
+     * 首次启动预置六平台默认账号凭据与参考客户端昵称映射（仅补缺失项，不覆盖用户自定义）。
      */
     fun seedDefaultsIfMissing(context: Context) {
         val prefs = sp(context)
@@ -37,7 +37,36 @@ object AggPrefs {
             val key = CRED_PREFIX + p.id
             if (!prefs.contains(key)) {
                 saveCred(context, p, AggDefaults.cred(p))
+            } else if (p == AggPlatform.XIAOYI) {
+                // 老安装补齐小翼直播所需 ehomeToken（不覆盖用户已有值）
+                val cur = loadCred(context, p).toMutableMap()
+                if (cur["ehomeToken"].isNullOrBlank()) {
+                    cur["ehomeToken"] = AggDefaults.XIAOYI_EHOME_TOKEN
+                    saveCred(context, p, cur)
+                }
             }
+        }
+        seedNicknamesIfMissing(context)
+    }
+
+    /** 补入参考客户端的昵称映射（已有同名键保留用户设置，仅补缺失项）。 */
+    private fun seedNicknamesIfMissing(context: Context) {
+        val raw = sp(context).getString(KEY_NICKNAMES, null)
+        val root = runCatching { if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw) }
+            .getOrDefault(JSONObject())
+        var changed = false
+        AggDefaults.NICKNAMES.forEach { (platform, mapping) ->
+            val plat = root.optJSONObject(platform.id) ?: JSONObject()
+            mapping.forEach { (deviceId, nick) ->
+                if (!plat.has(deviceId) || plat.optString(deviceId).isBlank()) {
+                    plat.put(deviceId, nick)
+                    changed = true
+                }
+            }
+            root.put(platform.id, plat)
+        }
+        if (changed) {
+            sp(context).edit().putString(KEY_NICKNAMES, root.toString()).apply()
         }
     }
 

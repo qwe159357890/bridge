@@ -20,7 +20,7 @@ private const val TAG = "聚合监控"
  *       deviceIndexList / getDeviceInfo；
  * 告警：ehome vpaas 自签网关（AES-CBC params + HMAC-SHA256）按天拉取
  *       getAlarmMessageListByAbility（imageUrl 依赖云存储，免费原则不接）；
- * 实时观看：P1 暂未接入（需 ICE/TURN + 加密媒体解析，后续阶段补齐）。
+ * 实时观看：路线 B 纯协议 ICE/TURN 直拉（XiaoyiLive.kt：自签注册→6213→TURN→6422/6424→ICE→5010 解密→本地 MPEG-TS）。
  */
 class XiaoyiAdapter : AggAdapter {
 
@@ -104,12 +104,30 @@ class XiaoyiAdapter : AggAdapter {
 
     /** 退出登录：清内存 token（保留账号名与缓存 token 供下次快登）。 */
     override fun logout(context: Context) {
+        XiaoyiLiveManager.stop()
         synchronized(lock) {
             tyToken = ""
             phone = ""
         }
         state = AggAccountState.NONE
         message = "未登录"
+    }
+
+    /** 小翼管家支持实时观看（纯协议 ICE/TURN 直拉）。 */
+    override val supportsLive: Boolean = true
+
+    /** 获取直播播放源：启动自建小翼会话并返回本地 MPEG-TS URL。 */
+    override fun liveSource(context: Context, device: AggDevice): AggLiveSource? {
+        DiagLog.i(TAG, "[小翼管家] 启动实时观看：${device.name}（SN=${device.deviceId}）")
+        val url = XiaoyiLiveManager.start(context, device)
+        DiagLog.i(TAG, "[小翼管家] 本地直播地址已就绪：$url")
+        return AggLiveSource(AggLiveKind.MPEG_TS, url)
+    }
+
+    /** 停止小翼直播会话。 */
+    override fun stopLive(deviceId: String) {
+        DiagLog.i(TAG, "[小翼管家] 请求停止直播会话：$deviceId")
+        XiaoyiLiveManager.stop()
     }
 
     /** 内部：确保有可用 accessToken（没有则按保存手机号重取）。 */

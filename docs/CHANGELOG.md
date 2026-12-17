@@ -22,6 +22,60 @@
 
 ---
 
+## 2026-12-18 · 📹 聚合监控六平台直播全接入（v0.3.035）
+
+**节点意义**：聚合监控完成参考 Python 客户端全平台对照——六平台实时观看全部接入（千里眼、和家亲老款+GST、
+小翼管家、爱国者、大华云联、乔安智联），设备卡片交互/布局与参考客户端对齐，并首次将乔安官方 arm64
+原生 SDK 通过自研 JNI 桥接纳入 Android 客户端。
+
+**设备卡片与昵称对齐（v0.3.035）**：
+- 卡片封面左上角新增刷新按钮（在线显示；透明抓帧刷新单台封面）；封面左下角新增时间角标
+  （近 5 分钟绿色「实时画面 HH:mm:ss」，否则「上次画面 MM-dd HH:mm:ss」）。
+- 平台名从封面左上移至封面下方信息行：`平台简称角标 + 昵称/原名 + ● 在线/● 离线`，移除卡片型号行。
+- 内置参考客户端 `nicknames.json` 当前映射（大华 3、乔安 3、小翼 1、千里眼 1、和家亲 2），首次自动补缺失，
+  不覆盖用户自定义；消息列表/详情同步应用昵称。
+
+**新增四平台实时观看（v0.3.035）**：
+- **小翼管家**（`XiaoyiLive.kt`）：自签注册 6210→6213 信令→6415 P2P→TURN Allocate/SRFLX/CreatePermission→
+  6422/6424 SDP/媒体密钥→ICE 打洞→5010 媒体解密（AES/参数集缓存/首 IDR 对齐/音频 320B 块）→
+  HEVC AnnexB AU 组装 + G.711A→MediaCodec AAC→本地 TS；默认凭据补齐 `ehomeToken`（参考当前值 2026-12-28 到期）。
+- **爱国者**（`WoseeLive.kt`）：`/v2/device/connection` XOR 解密密钥/ppcs.p2pid→PPCS UDP HELLO/P2P_REQ/
+  PUNCH_TO/顺序型对称 NAT 端口预测→32770 登录/768/511→DRW 收包 20ms 批量 ACK + ALIVE + 帧重组/音频重组→TS。
+  当前仅直连打洞，随机端口对称 NAT 无 relay 兜底（日志会明确提示）。
+- **大华云联**（`DahuaLive.kt`）：St_ 票据缓存/失败重登→乐橙开放平台 getRtspUrl（HMAC-SHA256 信封）→
+  媒体节点伪 RTSP（PLAY `&method=0`、10 秒 `&method=2` 保活、剥离穿插 HTTP 头）→`$` 交织 RTP→DHAV 帧重组→
+  I 帧 0x95 密区 + 音频 AES-128-ECB 解密→TS；无音频设备 2 秒后 G.711A 静音兜底。
+- **乔安智联（arm64 JNI）**：
+  - 新增 `app/src/main/cpp/qiaoan_jni.cpp`，NDK r27c 编译 `libqiaoan_jni.so`；官方 arm64 库纳入
+    `app/src/main/jniLibs/arm64-v8a/`：TUTK `libTUTKGlobalAPIsT/libIOTCAPIsT/libAVAPIsT/libjson-c`、
+    JaRTC `librtcsdk/libja-rtc`；TUTK license 放 `assets/qiaoan_tutk_license.key`。
+  - TUTK 老款（`QiaoanLive.kt`）：4 次重试连接→双镜头自动开 ch0+ch1→66336→511→768→H.264 直写 TS +
+    ch0 AAC-ADTS 拆帧写 TS→停止 769→767→关通道/会话。
+  - JaRTC/OVT 新款：0x534 配置 + 21 槽回调表（槽 8 按反汇编确认的 arm64 `RtcVideoFrame` 布局拷贝 I420）→
+    StartP2P/SetShouldReceive→START→STOP→SET_STREAM→START 切主码流→MediaCodec I420→H.264（AVCC 自动转
+    AnnexB、SPS/PPS 随关键帧下发、分辨率变化重建编码器）→TS。当前 OVT 仅视频（音频需另行研究 SDK 接口）。
+  - `GstTsMuxer` 支持 `videoH264` 模式（PMT H.264 0x1B），原 HEVC 路径不变。
+
+**关键经验沉淀**：
+- **Android arm64 结构体布局必须按 64 位指针重算**：TUTK `InConfig` 指针字段在 arm64 下自然为 64B；OVT
+  `RtcVideoFrame` 需从 `libja-rtc.so` 的 `onReceiveFrame` 反汇编确认为 width/height + Y/U/V 指针（+8/+24/+40）
+  与 stride（+16/+32/+48），不能照搬 32 位 Windows ctypes 布局。
+- **TUTK 双镜头设备要求主通道先开**：ch0 必须先 open+START，再开 ch1；停止必须按 769→767→关通道顺序。
+- **OVT 切主码流必须 STOP→SET_STREAM→START**，直接发 66336 不生效；H264 MediaCodec 输出需兼容 AVCC/AnnexB。
+- **JNI 大帧接收避免逐次拷贝**：TUTK 收帧在原生侧维护每通道 4MB 缓冲，按实际长度回填 Java byte[]。
+
+### 仓库同步锚点（v0.3.035 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道，含全部源码、arm64 原生库、license 资产与文档） |
+| 更新通道产物（mbh） | `bridge-v0.3.035.apk`，sha256 `2EB5E602A24C3E940CA6BBB8FCCF276465C657AA099B51F12D96AEAA8961D888`，93,502,523 字节 |
+| aapt 验证 | `versionCode=3035` / `versionName=0.3.035` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.035 后逐平台测试六平台直播与卡片样式） |
+
+---
+
 ## 2026-12-17 · 📹 聚合监控落地与完善（v0.3.033~034）
 
 **节点意义**：主页顶部新增独立「聚合监控」页（与旧「监控」页**完全无关**，旧页代码/配置零改动），

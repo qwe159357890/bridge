@@ -62,6 +62,10 @@ data class AggDevice(
     val deviceToken: String = "",
     /** 最后离线时间（"MM-dd HH:mm"，无该字段的平台为空串）。 */
     val offlineTime: String = "",
+    /** 乔安 P2P 密码（仅乔安使用，其它平台为空）。 */
+    val p2pPwd: String = "",
+    /** 乔安 P2P 类型：0=TUTK 老款，1=OVT/JaRTC 新款。 */
+    val p2pType: Int = 0,
 )
 
 /** 统一告警消息模型（六平台共用同一结构，字段对齐参考项目消息页）。 */

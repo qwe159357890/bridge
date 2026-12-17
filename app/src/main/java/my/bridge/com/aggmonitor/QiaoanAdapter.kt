@@ -123,6 +123,7 @@ class QiaoanAdapter : AggAdapter {
 
     /** 退出登录：清除 token 与保存的密码（保留账号名，与参考实现一致）。 */
     override fun logout(context: Context) {
+        QiaoanLiveManager.stop()
         synchronized(lock) {
             userId = ""
             token = ""
@@ -332,6 +333,7 @@ class QiaoanAdapter : AggAdapter {
             val name = rowName(row)
             val model = jdi.optString("deviceModel")
             val p2pType = jdi.optInt("p2pType", 0)
+            val p2pPwd = row.optString("devicePwd").ifBlank { row.optString("p2pPwd") }
             val binocular = row.optInt("binocularLensType", 0)
             val offlineMs = row.optLong("mqttOfflineTime", 0)
             val offlineStr = if (!online && offlineMs > 0) {
@@ -343,10 +345,25 @@ class QiaoanAdapter : AggAdapter {
                 ""
             }
             if (p2pType == 0 && binocular != 0) {
-                out.add(AggDevice(platform, "$uid#0", "$name 球机", online, model, offlineTime = offlineStr))
-                out.add(AggDevice(platform, "$uid#1", "$name 枪机", online, model, offlineTime = offlineStr))
+                out.add(
+                    AggDevice(
+                        platform, "$uid#0", "$name 球机", online, model,
+                        offlineTime = offlineStr, p2pPwd = p2pPwd, p2pType = p2pType,
+                    )
+                )
+                out.add(
+                    AggDevice(
+                        platform, "$uid#1", "$name 枪机", online, model,
+                        offlineTime = offlineStr, p2pPwd = p2pPwd, p2pType = p2pType,
+                    )
+                )
             } else {
-                out.add(AggDevice(platform, uid, name.ifBlank { uid }, online, model, offlineTime = offlineStr))
+                out.add(
+                    AggDevice(
+                        platform, uid, name.ifBlank { uid }, online, model,
+                        offlineTime = offlineStr, p2pPwd = p2pPwd, p2pType = p2pType,
+                    )
+                )
             }
         }
         DiagLog.i(
@@ -483,6 +500,57 @@ class QiaoanAdapter : AggAdapter {
         }
         DiagLog.i(TAG, "[乔安智联] 告警拉取 ${out.size} 条")
         return out
+    }
+
+    /** 乔安实时观看参数（UID/P2P 密码/P2P 类型/选定通道）。 */
+    data class QiaoanLiveParams(
+        val uid: String,
+        val pwd: String,
+        val p2pType: Int,
+        val selectedChannel: Int,
+    )
+
+    /** 乔安支持实时观看（TUTK 老款直连 + JaRTC/OVT 新款 I420 编码转 TS）。 */
+    override val supportsLive: Boolean = true
+
+    /** 获取直播播放源：启动乔安会话并返回本地 MPEG-TS URL。 */
+    override fun liveSource(context: Context, device: AggDevice): AggLiveSource? {
+        DiagLog.i(TAG, "[乔安智联] 启动实时观看：${device.name}（${device.deviceId}）")
+        val url = QiaoanLiveManager.start(context, device)
+        DiagLog.i(TAG, "[乔安智联] 本地直播地址已就绪：$url")
+        return AggLiveSource(AggLiveKind.MPEG_TS, url)
+    }
+
+    /** 停止乔安直播会话。 */
+    override fun stopLive(deviceId: String) {
+        DiagLog.i(TAG, "[乔安智联] 请求停止直播会话：$deviceId")
+        QiaoanLiveManager.stop()
+    }
+
+    /**
+     * 获取设备直播参数：优先用列表缓存；缺失时重新拉取设备行补齐（UID/密码/P2P 类型）。
+     */
+    fun liveParams(context: Context, device: AggDevice): QiaoanLiveParams {
+        val rawId = device.deviceId
+        val uid = rawId.substringBefore("#")
+        val ch = rawId.substringAfter("#", "").toIntOrNull() ?: 0
+        var pwd = device.p2pPwd
+        var p2pType = device.p2pType
+        if (pwd.isBlank()) {
+            DiagLog.i(TAG, "[乔安智联] 缓存缺少 P2P 密码，重新拉取设备列表补齐：$uid")
+            val rows = deviceRows()
+            val row = rows.firstOrNull { it.optString("uid") == uid }
+                ?: throw IllegalStateException("未找到乔安设备 $uid")
+            pwd = row.optString("devicePwd").ifBlank { row.optString("p2pPwd") }
+            val jdi = row.optJSONObject("jooanDeviceInfo") ?: JSONObject()
+            p2pType = jdi.optInt("p2pType", 0)
+        }
+        if (pwd.isBlank()) throw IllegalStateException("乔安设备缺少 P2P 密码（uid=$uid）")
+        DiagLog.i(
+            TAG,
+            "[乔安智联] 直播参数：uid=$uid p2pType=${if (p2pType == 1) "OVT/JaRTC" else "TUTK"} 通道=$ch 密码长度=${pwd.length}",
+        )
+        return QiaoanLiveParams(uid, pwd, p2pType, ch)
     }
 
     companion object {

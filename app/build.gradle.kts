@@ -64,8 +64,12 @@ android {
         // 在线离线差异化样式、自定义昵称；全链路详细诊断日志；和家亲 GST-G360-CM 完整移植：
         // relay 实时直播 + 自研 MPEG-TS 复用（A-law→AAC，本地 HTTP 供 ExoPlayer）、nhe 事件告警、
         // SD 卡远程回放 + MediaCodec HEVC 解码生成告警缩略图。
-        versionCode = 3034
-        versionName = "0.3.034"
+        // v0.3.035：聚合监控六平台直播全接入——卡片对齐参考布局（左上刷新按钮/左下刷新时间角标/
+        // 封面下方平台名+昵称+在线状态）、默认昵称映射内置；新增小翼管家（ICE/TURN）、爱国者（PPCS UDP）、
+        // 大华云联（getRtspUrl + DHAV 解密）、乔安智联（arm64 JNI：TUTK 老款 + JaRTC/OVT 新款 I420→H264）
+        // 实时观看；小翼新增 ehomeToken 默认值；旧监控页零改动。
+        versionCode = 3035
+        versionName = "0.3.035"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

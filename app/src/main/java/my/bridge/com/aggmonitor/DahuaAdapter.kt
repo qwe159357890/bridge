@@ -18,7 +18,7 @@ private const val TAG = "聚合监控"
  * 网关：X-DD-Signature 三层签名（9 行明文 HMAC-SHA256 + Content-MD5/Content-Signature）；
  * 设备：getDeviceListAndShareDeviceByCompanyId（SN / 名称 / 在线 / 型号 / playInfo）；
  * 告警：messagePage 全局告警 feed（按行内 deviceId 归位，缩略图链接为加密 DHAV，暂只展示文字）；
- * 实时观看：P1 暂未接入（Tou 隧道 / DHAV 解密路线后续阶段补齐）。
+ * 实时观看：云端 getRtspUrl → 媒体节点伪 RTSP → DHAV 重组 + I 帧/音频 AES 解密 → 本地 MPEG-TS（DahuaLive.kt）。
  */
 class DahuaAdapter : AggAdapter {
 
@@ -91,6 +91,7 @@ class DahuaAdapter : AggAdapter {
 
     /** 退出登录：清除会话与密码（保留账号名）。 */
     override fun logout(context: Context) {
+        DahuaLiveManager.stop()
         synchronized(lock) {
             accessToken = ""
             salt = ""
@@ -142,6 +143,80 @@ class DahuaAdapter : AggAdapter {
         val old = AggPrefs.loadCred(context, platform).toMutableMap()
         old["company_id"] = synchronized(lock) { companyId }
         AggPrefs.saveCred(context, platform, old)
+    }
+
+    /** 大华支持实时观看（云端 getRtspUrl + DHAV 纯协议解密）。 */
+    override val supportsLive: Boolean = true
+
+    /** 获取直播播放源：启动大华云端取流会话并返回本地 MPEG-TS URL。 */
+    override fun liveSource(context: Context, device: AggDevice): AggLiveSource? {
+        DiagLog.i(TAG, "[大华云联] 启动实时观看：${device.name}（SN=${device.deviceId}）")
+        val url = DahuaLiveManager.start(context, device)
+        DiagLog.i(TAG, "[大华云联] 本地直播地址已就绪：$url")
+        return AggLiveSource(AggLiveKind.MPEG_TS, url)
+    }
+
+    /** 停止大华直播会话。 */
+    override fun stopLive(deviceId: String) {
+        DiagLog.i(TAG, "[大华云联] 请求停止直播会话：$deviceId")
+        DahuaLiveManager.stop()
+    }
+
+    /** 内部：确保网关会话有效（token/salt 缺失时按保存的账号密码重登）。 */
+    private fun ensureGatewaySession(context: Context) {
+        val missing = synchronized(lock) { accessToken.isBlank() || salt.isBlank() }
+        if (!missing) return
+        val cred = AggPrefs.loadCred(context, platform)
+        val user = cred["username"].orEmpty()
+        val pwd = cred["password"].orEmpty()
+        if (user.isBlank() || pwd.isBlank()) throw IllegalStateException("大华云联登录态已失效，请重新登录")
+        passwordLogin(context, user, pwd)
+    }
+
+    /** 从 getToken 响应中提取 St_ 票据。 */
+    private fun extractStToken(resp: JSONObject): String {
+        val d = resp.opt("data")
+        return when (d) {
+            is String -> if (d.startsWith("St_")) d else ""
+            is JSONObject -> d.optString("token").ifBlank { d.optString("data") }.takeIf { it.startsWith("St_") }.orEmpty()
+            else -> ""
+        }
+    }
+
+    /** 获取（并缓存）St_ 票据：有效期约 3 天，本地按 2 天内复用；失败自动重登重试一次。 */
+    fun getStToken(context: Context): String {
+        val cred = AggPrefs.loadCred(context, platform)
+        val cached = cred["st_token"].orEmpty()
+        val savedAt = cred["st_token_time"].orEmpty().toLongOrNull() ?: 0L
+        val now = System.currentTimeMillis() / 1000
+        if (cached.startsWith("St_") && savedAt > 0 && now - savedAt < 2 * 86400) return cached
+
+        ensureGatewaySession(context)
+        var resp = callGateway("GET", "/gateway//device/lechange/getToken")
+        var st = extractStToken(resp)
+        if (st.isBlank()) {
+            DiagLog.w(TAG, "[大华云联] getToken 首次失败，重登后重试：${resp.toString().take(160)}")
+            val user = cred["username"].orEmpty()
+            val pwd = cred["password"].orEmpty()
+            if (user.isNotBlank() && pwd.isNotBlank()) {
+                passwordLogin(context, user, pwd)
+                resp = callGateway("GET", "/gateway//device/lechange/getToken")
+                st = extractStToken(resp)
+            }
+        }
+        if (st.isBlank()) throw IllegalStateException("大华 getToken 失败：${resp.toString().take(200)}")
+        val updated = AggPrefs.loadCred(context, platform).toMutableMap()
+        updated["st_token"] = st
+        updated["st_token_time"] = now.toString()
+        AggPrefs.saveCred(context, platform, updated)
+        DiagLog.i(TAG, "[大华云联] St_ 票据已刷新（长度=${st.length}）")
+        return st
+    }
+
+    /** 获取设备当前直播媒体节点地址（getRtspUrl）。 */
+    fun getLiveRtspUrl(context: Context, sn: String): String {
+        val st = getStToken(context)
+        return DahuaOpenApi.getRtspUrl(st, sn)
     }
 
     /** 基础请求头（与参考实现一致，签名体系的一部分）。 */

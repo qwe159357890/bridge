@@ -119,6 +119,28 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
     var nicknameDevice by remember { mutableStateOf<AggDevice?>(null) }
     var coverDevice by remember { mutableStateOf<AggDevice?>(null) }
     var infoDialog by remember { mutableStateOf<Pair<String, List<Pair<String, String>>>?>(null) }
+    // 卡片左上角刷新按钮：当前正在重新截取封面的设备（null=无）
+    var coverRefreshDevice by remember { mutableStateOf<AggDevice?>(null) }
+
+    // 卡片左上角刷新按钮：重新截取该设备此刻画面作为封面（对齐参考项目 refresh_one_cover）
+    fun startRefreshCover(dev: AggDevice) {
+        val displayName = AggPrefs.displayName(context, dev.platform, dev.deviceId, dev.name)
+        if (!dev.online) {
+            Toast.makeText(context, "设备离线，暂时无法刷新封面", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (coverRefreshDevice != null) {
+            Toast.makeText(context, "正在截取封面，请稍等", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!AggMonitorStore.adapter(dev.platform).supportsLive) {
+            DiagLog.w(TAG, "刷新封面被拦：${dev.platform.label} 实时观看尚未接入（$displayName）")
+            Toast.makeText(context, "${dev.platform.label} 实时观看尚未接入，暂不能刷新封面", Toast.LENGTH_SHORT).show()
+            return
+        }
+        DiagLog.i(TAG, "点击卡片刷新按钮：${dev.platform.label} $displayName（${dev.deviceId}）")
+        coverRefreshDevice = dev
+    }
 
     // 卡片菜单动作处理（对齐参考项目 DeviceCard.contextMenuEvent 动作清单）
     fun handleDeviceAction(action: DeviceMenuAction, dev: AggDevice) {
@@ -376,6 +398,7 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                             }
                         },
                         onAction = { action, dev -> handleDeviceAction(action, dev) },
+                        onRefreshCover = { dev -> startRefreshCover(dev) },
                     )
                     1 -> MessagesContent(context = context, filter = filter, scope = scope)
                 }
@@ -397,6 +420,15 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                     onClose = { playingDevice = null },
                 )
             }
+        }
+
+        // 单台封面刷新覆盖层（透明底 + 顶部提示，首帧保存后自动结束）
+        coverRefreshDevice?.let { cd ->
+            AggCoverRefresher(
+                device = cd,
+                title = AggPrefs.displayName(context, cd.platform, cd.deviceId, cd.name),
+                onDone = { coverRefreshDevice = null },
+            )
         }
     }
 
@@ -674,6 +706,7 @@ private fun DeviceListContent(
     filter: String,
     onPlay: (AggDevice) -> Unit,
     onAction: (DeviceMenuAction, AggDevice) -> Unit,
+    onRefreshCover: (AggDevice) -> Unit,
 ) {
     val order = AggPrefs.platformOrder(context)
     val devicesMap = AggMonitorStore.devices
@@ -767,6 +800,7 @@ private fun DeviceListContent(
                             nicknameVersion = nicknameVersion,
                             onClick = { onPlay(dev) },
                             onAction = onAction,
+                            onRefreshCover = { onRefreshCover(dev) },
                         )
                     }
                 }
@@ -827,6 +861,7 @@ private fun AggDeviceCard(
     nicknameVersion: Int,
     onClick: () -> Unit,
     onAction: (DeviceMenuAction, AggDevice) -> Unit,
+    onRefreshCover: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val displayName = remember(device.platform, device.deviceId, device.name, nicknameVersion) {
@@ -919,49 +954,86 @@ private fun AggDeviceCard(
                         }
                     }
                 }
-                // 左上平台角标（简称）
+                // 左上角刷新按钮（仅在线设备显示，与参考项目 DeviceCard.rbtn 对齐）
+                if (device.online) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x99000000))
+                            .clickable(onClick = onRefreshCover),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = "刷新封面",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                // 左下角刷新时间角标（有封面时显示：近 5 分钟为绿色「实时画面」，否则「上次画面」）
+                if (lastMod > 0) {
+                    val nowMs = System.currentTimeMillis()
+                    val isFresh = nowMs - lastMod < 5 * 60 * 1000L
+                    val timeText = remember(lastMod, isFresh) {
+                        val pattern = if (isFresh) "HH:mm:ss" else "MM-dd HH:mm:ss"
+                        runCatching {
+                            java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault())
+                                .format(java.util.Date(lastMod))
+                        }.getOrDefault("")
+                    }
+                    Text(
+                        (if (isFresh) "实时画面 " else "上次画面 ") + timeText,
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                            .background(
+                                if (isFresh) Color(0xCC1F9D55) else Color(0xAA000000),
+                                RoundedCornerShape(6.dp),
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            // 封面下方信息行：平台角标 + 昵称/原名 + 在线状态（对齐参考项目 DeviceCard 布局）
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     cardShortLabel(device.platform),
                     color = Color.White,
                     fontSize = 10.sp,
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
                         .background(device.platform.color, RoundedCornerShape(6.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
-            }
-            Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        displayName,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (device.online) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        if (device.online) "● 在线" else "● 离线",
-                        fontSize = 11.sp,
-                        color = if (device.online) onlineColor else offlineColor,
-                    )
-                }
-                if (device.model.isNotBlank()) {
-                    Text(
-                        device.model,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    displayName,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (device.online) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    if (device.online) "● 在线" else "● 离线",
+                    fontSize = 11.sp,
+                    color = if (device.online) onlineColor else offlineColor,
+                )
             }
         }
         // 卡片长按菜单（每一项之间加分隔线，对齐参考项目右键菜单）
@@ -1126,8 +1198,12 @@ private fun MessageCard(context: Context, msg: AggMessage, onClick: () -> Unit) 
                 )
             }
             Spacer(Modifier.height(3.dp))
+            val nicknameVersion = AggMonitorStore.nicknameVersion
+            val deviceDisplay = remember(msg.platform, msg.deviceId, msg.nickname, nicknameVersion) {
+                AggPrefs.displayName(context, msg.platform, msg.deviceId, msg.nickname)
+            }
             Text(
-                msg.nickname.ifBlank { msg.deviceId },
+                deviceDisplay.ifBlank { msg.deviceId },
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1240,8 +1316,9 @@ private fun MessageDetailDialog(context: Context, msg: AggMessage, onDismiss: ()
                     )
                     Spacer(Modifier.height(8.dp))
                 }
+                val detailName = AggPrefs.displayName(context, msg.platform, msg.deviceId, msg.nickname)
                 Text(
-                    "设备：${msg.nickname.ifBlank { msg.deviceId }}\n时间：${msg.startTime.ifBlank { formatEpochSec(msg.startTs) }}",
+                    "设备：${detailName.ifBlank { msg.deviceId }}\n时间：${msg.startTime.ifBlank { formatEpochSec(msg.startTs) }}",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

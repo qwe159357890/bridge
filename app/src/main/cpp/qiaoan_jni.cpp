@@ -1,0 +1,624 @@
+// 乔安智联 arm64 JNI 桥接库：封装 TUTK（IOTCAPIs/AVAPIs）与 JaRTC/OVT（librtcsdk）原生 SDK。
+// 参考实现：docs/乔安/01-音视频流.md、client/qiaoan/puller.py、client/qiaoan/ovt_puller.py。
+#include <jni.h>
+#include <android/log.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define TAG "QiaoanJNI"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
+
+static char* jstr_dup(JNIEnv* env, jstring s) {
+    if (s == nullptr) return strdup("");
+    const char* p = env->GetStringUTFChars(s, nullptr);
+    char* r = strdup(p ? p : "");
+    if (p) env->ReleaseStringUTFChars(s, p);
+    return r;
+}
+
+// ======================= 一、TUTK（老款双镜头） =======================
+typedef int (*fn_set_license)(const char*);
+typedef int (*fn_set_region)(const char*);
+typedef int (*fn_iotc_init2)(unsigned short);
+typedef int (*fn_int_void)(void);
+typedef int (*fn_int_int)(int);
+typedef int (*fn_get_sid)(void);
+typedef int (*fn_connect_uid)(const char*, int, void*);
+typedef int (*fn_session_check)(int, void*);
+typedef int (*fn_session_close)(int);
+typedef int (*fn_av_init)(int);
+typedef int (*fn_av_start_ex)(void*, void*);
+typedef int (*fn_av_send_ioctrl)(int, int, const void*, int);
+typedef int (*fn_av_recv_frame2)(int, char*, int, int*, int*, char*, int, int*, int*);
+typedef int (*fn_av_recv_audio)(int, char*, int, int*, int, char*);
+typedef void (*fn_av_stop)(int);
+typedef void (*fn_av_exit)(int, int);
+typedef int (*fn_av_set_buf)(int, int);
+
+static void* h_global = nullptr;
+static void* h_iotc = nullptr;
+static void* h_av = nullptr;
+static bool g_tutk_loaded = false;
+static bool g_tutk_inited = false;
+
+static fn_set_license p_set_license = nullptr;
+static fn_set_region p_set_region = nullptr;
+static fn_iotc_init2 p_iotc_init2 = nullptr;
+static fn_int_void p_iotc_get_sid = nullptr;
+static fn_connect_uid p_iotc_connect = nullptr;
+static fn_int_int p_iotc_connect_stop = nullptr;
+static fn_session_check p_iotc_check = nullptr;
+static fn_int_void p_iotc_wakeup_init = nullptr;
+static fn_int_int p_iotc_auto_wakeup = nullptr;
+static fn_session_close p_iotc_session_close = nullptr;
+static fn_int_void p_iotc_deinit = nullptr;
+static fn_av_init p_av_init = nullptr;
+static fn_av_start_ex p_av_start_ex = nullptr;
+static fn_av_send_ioctrl p_av_send_ioctrl = nullptr;
+static fn_av_recv_frame2 p_av_recv_frame2 = nullptr;
+static fn_av_recv_audio p_av_recv_audio = nullptr;
+static fn_av_stop p_av_stop = nullptr;
+static fn_av_exit p_av_exit = nullptr;
+static fn_av_set_buf p_av_set_buf = nullptr;
+
+struct InConfig64 {
+    int32_t size;
+    int32_t iotc_session_id;
+    uint8_t iotc_channel_id;
+    uint8_t pad[3];
+    int32_t timeout_sec;
+    const char* account;
+    const char* password;
+    int32_t resend;
+    int32_t security_mode;
+    int32_t auth_type;
+    int32_t sync_recv_data;
+    const char* dtls_cipher_suites;
+    int32_t request_video;
+    int32_t request_audio;
+};
+struct OutConfig32 {
+    int32_t size;
+    int32_t server_type;
+    int32_t resend;
+    int32_t two_way;
+    int32_t sync_recv;
+    int32_t security_mode;
+    int32_t video;
+    int32_t audio;
+};
+static_assert(sizeof(InConfig64) == 64, "InConfig64 must be 64 bytes");
+static_assert(sizeof(OutConfig32) == 32, "OutConfig32 must be 32 bytes");
+
+static bool load_tutk() {
+    if (g_tutk_loaded) return true;
+    h_global = dlopen("libTUTKGlobalAPIsT.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!h_global) h_global = dlopen("libTUTKGlobalAPIs.so", RTLD_NOW | RTLD_GLOBAL);
+    h_iotc = dlopen("libIOTCAPIsT.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!h_iotc) h_iotc = dlopen("libIOTCAPIs.so", RTLD_NOW | RTLD_GLOBAL);
+    h_av = dlopen("libAVAPIsT.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!h_av) h_av = dlopen("libAVAPIs.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!h_global || !h_iotc || !h_av) {
+        LOGE("TUTK dlopen 失败: global=%p iotc=%p av=%p err=%s", h_global, h_iotc, h_av, dlerror());
+        return false;
+    }
+    p_set_license = (fn_set_license)dlsym(h_global, "SetLicenseKey");
+    p_set_region = (fn_set_region)dlsym(h_global, "TUTK_SDK_Set_Region");
+    p_iotc_init2 = (fn_iotc_init2)dlsym(h_iotc, "IOTC_Initialize2");
+    p_iotc_get_sid = (fn_get_sid)dlsym(h_iotc, "IOTC_Get_SessionID");
+    p_iotc_connect = (fn_connect_uid)dlsym(h_iotc, "IOTC_Connect_ByUIDEx");
+    p_iotc_connect_stop = (fn_int_int)dlsym(h_iotc, "IOTC_Connect_Stop_BySID");
+    p_iotc_check = (fn_session_check)dlsym(h_iotc, "IOTC_Session_Check_Ex");
+    p_iotc_wakeup_init = (fn_int_void)dlsym(h_iotc, "IOTC_WakeUp_Init");
+    p_iotc_auto_wakeup = (fn_int_int)dlsym(h_iotc, "IOTC_WakeUp_Setup_Auto_WakeUp");
+    p_iotc_session_close = (fn_session_close)dlsym(h_iotc, "IOTC_Session_Close");
+    p_iotc_deinit = (fn_int_void)dlsym(h_iotc, "IOTC_DeInitialize");
+    p_av_init = (fn_av_init)dlsym(h_av, "avInitialize");
+    p_av_start_ex = (fn_av_start_ex)dlsym(h_av, "avClientStartEx");
+    p_av_send_ioctrl = (fn_av_send_ioctrl)dlsym(h_av, "avSendIOCtrl");
+    p_av_recv_frame2 = (fn_av_recv_frame2)dlsym(h_av, "avRecvFrameData2");
+    p_av_recv_audio = (fn_av_recv_audio)dlsym(h_av, "avRecvAudioData");
+    p_av_stop = (fn_av_stop)dlsym(h_av, "avClientStop");
+    p_av_exit = (fn_av_exit)dlsym(h_av, "avClientExit");
+    p_av_set_buf = (fn_av_set_buf)dlsym(h_av, "avClientSetRecvBufMaxSize");
+    if (!p_set_license || !p_iotc_init2 || !p_iotc_connect || !p_av_init || !p_av_start_ex ||
+        !p_av_send_ioctrl || !p_av_recv_frame2 || !p_av_recv_audio) {
+        LOGE("TUTK 关键符号缺失");
+        return false;
+    }
+    g_tutk_loaded = true;
+    return true;
+}
+
+// 每个 AV 通道的收帧缓冲（避免每次 JNI 拷贝 16MB）
+struct VideoBuf {
+    int ai;
+    uint8_t* buf;
+    int cap;
+};
+static VideoBuf g_vbufs[8] = {{-1, nullptr, 0}};
+static pthread_mutex_t g_vbuf_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint8_t* get_vbuf(int ai) {
+    pthread_mutex_lock(&g_vbuf_lock);
+    uint8_t* p = nullptr;
+    for (int i = 0; i < 8; i++) {
+        if (g_vbufs[i].ai == ai) { p = g_vbufs[i].buf; break; }
+        if (g_vbufs[i].ai == -1) {
+            g_vbufs[i].ai = ai;
+            g_vbufs[i].cap = 4 * 1024 * 1024;
+            g_vbufs[i].buf = (uint8_t*)malloc(g_vbufs[i].cap);
+            p = g_vbufs[i].buf;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_vbuf_lock);
+    return p;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_tutkInit(JNIEnv* env, jobject, jstring license) {
+    if (!load_tutk()) return -1001;
+    if (g_tutk_inited) return 0;
+    char* lic = jstr_dup(env, license);
+    int r = p_set_license(lic);
+    free(lic);
+    if (r != 0) {
+        LOGE("SetLicenseKey 失败 ret=%d", r);
+        return r;
+    }
+    if (p_set_region) p_set_region("1");
+    unsigned short port = (unsigned short)(10000 + (int)(time(nullptr) % 10000));
+    int r1 = p_iotc_init2(port);
+    int r2 = p_av_init(4096);
+    if (p_iotc_wakeup_init) p_iotc_wakeup_init();
+    if (p_iotc_auto_wakeup) p_iotc_auto_wakeup(1);
+    LOGI("TUTK 初始化完成 iotc=%d av=%d port=%u", r1, r2, port);
+    if (r1 < 0 || r2 < 0) return r1 < 0 ? r1 : r2;
+    g_tutk_inited = true;
+    return 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_tutkConnect(JNIEnv* env, jobject, jstring uid) {
+    if (!g_tutk_loaded) return -1002;
+    char* u = jstr_dup(env, uid);
+    uint8_t info[160];
+    memset(info, 0, sizeof(info));
+    *(int32_t*)info = 160;
+    memcpy(info + 8, "00000000", 8);
+    memcpy(info + 16, "cn\0\0", 4);
+    *(int32_t*)(info + 148) = 10;
+    int sid = p_iotc_get_sid();
+    int ret = p_iotc_connect(u, sid, info);
+    if (ret < 0 && p_iotc_connect_stop) p_iotc_connect_stop(sid);
+    LOGI("IOTC_Connect_ByUIDEx uid=%s sid=%d ret=%d", u, sid, ret);
+    free(u);
+    return ret;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_tutkOpenChannel(
+        JNIEnv* env, jobject, jint sid, jint ch, jstring user, jstring pwd) {
+    if (!g_tutk_loaded) return -1003;
+    InConfig64 ic;
+    memset(&ic, 0, sizeof(ic));
+    ic.size = (int32_t)sizeof(InConfig64);
+    ic.iotc_session_id = sid;
+    ic.iotc_channel_id = (uint8_t)ch;
+    ic.timeout_sec = 30;
+    ic.account = jstr_dup(env, user);
+    ic.password = jstr_dup(env, pwd);
+    ic.resend = 1;
+    ic.security_mode = 2;
+    ic.auth_type = 0;
+    ic.sync_recv_data = 0;
+    ic.dtls_cipher_suites = nullptr;
+    ic.request_video = 1;
+    ic.request_audio = 1;
+    OutConfig32 oc;
+    memset(&oc, 0, sizeof(oc));
+    oc.size = (int32_t)sizeof(OutConfig32);
+    int ai = p_av_start_ex(&ic, &oc);
+    free((void*)ic.account);
+    free((void*)ic.password);
+    if (ai >= 0 && p_av_set_buf) p_av_set_buf(ai, 0x2800);
+    LOGI("avClientStartEx ch=%d -> ai=%d video=%d audio=%d", ch, ai, oc.video, oc.audio);
+    return ai;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_tutkSendIoctrl(
+        JNIEnv* env, jobject, jint ai, jint code, jbyteArray payload) {
+    if (!g_tutk_loaded) return -1004;
+    if (payload == nullptr) return p_av_send_ioctrl(ai, code, nullptr, 0);
+    jsize len = env->GetArrayLength(payload);
+    if (len <= 0) return p_av_send_ioctrl(ai, code, nullptr, 0);
+    jbyte* p = env->GetByteArrayElements(payload, nullptr);
+    int r = p_av_send_ioctrl(ai, code, p, len);
+    env->ReleaseByteArrayElements(payload, p, JNI_ABORT);
+    return r;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_tutkRecvFrame(
+        JNIEnv* env, jobject, jint ai, jbyteArray out) {
+    if (!g_tutk_loaded) return -1005;
+    uint8_t* buf = get_vbuf(ai);
+    if (!buf) return -1006;
+    int bufSize = 4 * 1024 * 1024;
+    int frameNo = 0, frameInfo = 0, vw = 0, vh = 0;
+    char ts[24];
+    memset(ts, 0, sizeof(ts));
+    int n = p_av_recv_frame2(ai, (char*)buf, bufSize, &frameNo, &frameInfo, ts, 24, &vw, &vh);
+    if (n > 0) {
+        jsize outLen = env->GetArrayLength(out);
+        if (n > outLen) {
+            LOGW("TUTK 帧超过 Kotlin 缓冲 n=%d out=%d", n, outLen);
+            return -1007;
+        }
+        env->SetByteArrayRegion(out, 0, n, (const jbyte*)buf);
+    }
+    return n;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_tutkRecvAudio(
+        JNIEnv* env, jobject, jint ai, jbyteArray out) {
+    if (!g_tutk_loaded) return -1008;
+    char abuf[4096];
+    int frameNo = 0;
+    char ts[24];
+    memset(ts, 0, sizeof(ts));
+    int n = p_av_recv_audio(ai, abuf, (int)sizeof(abuf), &frameNo, 80, ts);
+    if (n > 0) {
+        jsize outLen = env->GetArrayLength(out);
+        if (n > outLen) return -1009;
+        env->SetByteArrayRegion(out, 0, n, (const jbyte*)abuf);
+    }
+    return n;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_tutkStopChannel(
+        JNIEnv*, jobject, jint ai, jint sid, jint ch) {
+    if (!g_tutk_loaded) return;
+    if (ai >= 0 && p_av_stop) p_av_stop(ai);
+    if (ai >= 0 && p_av_exit) p_av_exit(sid, ch);
+    pthread_mutex_lock(&g_vbuf_lock);
+    for (int i = 0; i < 8; i++) {
+        if (g_vbufs[i].ai == ai) {
+            free(g_vbufs[i].buf);
+            g_vbufs[i].ai = -1;
+            g_vbufs[i].buf = nullptr;
+            g_vbufs[i].cap = 0;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_vbuf_lock);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_tutkCloseSession(JNIEnv*, jobject, jint sid) {
+    if (!g_tutk_loaded || !p_iotc_session_close) return -1;
+    return p_iotc_session_close(sid);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_tutkDeinit(JNIEnv*, jobject) {
+    if (!g_tutk_loaded) return;
+    if (p_iotc_auto_wakeup) p_iotc_auto_wakeup(0);
+}
+
+// ======================= 二、JaRTC / OVT（新款单镜头） =======================
+typedef int (*fn_ovt_initiate)(void*, void*, void*);
+typedef int (*fn_ovt_void)(void);
+typedef int (*fn_ovt_ptr)(void*);
+typedef int (*fn_ovt_handle)(int);
+typedef int (*fn_ovt_receive)(int, int, int);
+typedef int (*fn_ovt_send)(int, const char*, int);
+typedef int (*fn_ovt_int)(int);
+typedef int (*fn_ovt_speaker)(int, int);
+typedef int (*fn_ovt_str)(const char*);
+
+static void* h_rtc = nullptr;
+static void* h_jar = nullptr;
+static bool g_ovt_loaded = false;
+static fn_ovt_initiate p_ovt_initiate = nullptr;
+static fn_ovt_void p_ovt_terminate = nullptr;
+static fn_ovt_ptr p_ovt_start_p2p = nullptr;
+static fn_ovt_int p_ovt_stop_p2p = nullptr;
+static fn_ovt_receive p_ovt_receive = nullptr;
+static fn_ovt_send p_ovt_send = nullptr;
+static fn_ovt_int p_ovt_log_level = nullptr;
+static fn_ovt_speaker p_ovt_speaker = nullptr;
+static fn_ovt_speaker p_ovt_mic = nullptr;
+static fn_ovt_ptr p_wakeup_init = nullptr;
+static fn_ovt_void p_wakeup_cleanup = nullptr;
+
+// Android arm64 RtcVideoFrame 布局（由 libja-rtc onReceiveFrame 反汇编确认）
+struct RtcVideoFrame64 {
+    int32_t width;
+    int32_t height;
+    uint8_t* y;
+    int32_t y_stride;
+    int32_t f14;
+    uint8_t* u;
+    int32_t u_stride;
+    int32_t f24;
+    uint8_t* v;
+    int32_t v_stride;
+    int32_t f34;
+    uint64_t extra;
+};
+
+static pthread_mutex_t g_frame_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_frame_cond = PTHREAD_COND_INITIALIZER;
+static uint8_t* g_frame_data = nullptr;
+static size_t g_frame_cap = 0;
+static int g_frame_w = 0;
+static int g_frame_h = 0;
+static uint64_t g_frame_seq = 0;
+static uint64_t g_frame_read_seq = 0;
+static volatile int g_ovt_closed = 0;
+
+typedef int (*generic_cb_t)(void*, void*, void*, void*, void*, void*, void*, void*);
+
+static int noop_cb(void*, void*, void*, void*, void*, void*, void*, void*) {
+    return 0;
+}
+
+static int closed_cb(void*, void*, void*, void*, void*, void*, void*, void*) {
+    g_ovt_closed = 1;
+    LOGI("OVT 会话关闭回调(槽14)");
+    return 0;
+}
+
+static int frame_cb(void*, void*, void* info, void*, void*, void*, void*, void*) {
+    if (info == nullptr) return 0;
+    RtcVideoFrame64* f = (RtcVideoFrame64*)info;
+    int w = f->width;
+    int h = f->height;
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || !f->y || !f->u || !f->v) return 0;
+    size_t ysz = (size_t)w * (size_t)h;
+    size_t uvsz = (size_t)(w / 2) * (size_t)(h / 2);
+    size_t total = ysz + 2 * uvsz;
+    pthread_mutex_lock(&g_frame_lock);
+    if (g_frame_cap < total) {
+        uint8_t* nb = (uint8_t*)realloc(g_frame_data, total);
+        if (nb) {
+            g_frame_data = nb;
+            g_frame_cap = total;
+        } else {
+            pthread_mutex_unlock(&g_frame_lock);
+            return 0;
+        }
+    }
+    if (g_frame_data && f->y && f->u && f->v) {
+        for (int r = 0; r < h; r++) {
+            memcpy(g_frame_data + (size_t)r * w, f->y + (size_t)r * f->y_stride, w);
+        }
+        uint8_t* dstU = g_frame_data + ysz;
+        for (int r = 0; r < h / 2; r++) {
+            memcpy(dstU + (size_t)r * (w / 2), f->u + (size_t)r * f->u_stride, w / 2);
+        }
+        uint8_t* dstV = dstU + uvsz;
+        for (int r = 0; r < h / 2; r++) {
+            memcpy(dstV + (size_t)r * (w / 2), f->v + (size_t)r * f->v_stride, w / 2);
+        }
+        g_frame_w = w;
+        g_frame_h = h;
+        g_frame_seq++;
+        pthread_cond_broadcast(&g_frame_cond);
+    }
+    pthread_mutex_unlock(&g_frame_lock);
+    return 0;
+}
+
+static void* g_cbs[21];
+
+static void* find_ovt_sym(const char* name) {
+    void* p = h_rtc ? dlsym(h_rtc, name) : nullptr;
+    if (!p && h_jar) p = dlsym(h_jar, name);
+    return p;
+}
+
+static bool load_ovt() {
+    if (g_ovt_loaded) return true;
+    h_rtc = dlopen("librtcsdk.so", RTLD_NOW | RTLD_GLOBAL);
+    h_jar = dlopen("libja-rtc.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!h_rtc && !h_jar) {
+        LOGE("JaRTC dlopen 失败: %s", dlerror());
+        return false;
+    }
+    p_ovt_initiate = (fn_ovt_initiate)find_ovt_sym("RtcForappInitiate");
+    p_ovt_terminate = (fn_ovt_void)find_ovt_sym("RtcForappTerminate");
+    p_ovt_start_p2p = (fn_ovt_ptr)find_ovt_sym("RtcForappStartP2P");
+    p_ovt_stop_p2p = (fn_ovt_int)find_ovt_sym("RtcForappStopP2P");
+    p_ovt_receive = (fn_ovt_receive)find_ovt_sym("RtcForappSetShouldReceive");
+    p_ovt_send = (fn_ovt_send)find_ovt_sym("RtcForappSendUserData");
+    p_ovt_log_level = (fn_ovt_int)find_ovt_sym("RtcForappSetLogLevel");
+    p_ovt_speaker = (fn_ovt_speaker)find_ovt_sym("RtcForappEnableSpeaker");
+    p_ovt_mic = (fn_ovt_speaker)find_ovt_sym("RtcForappEnableMicrophone");
+    p_wakeup_init = (fn_ovt_ptr)find_ovt_sym("QaWakeupGlobalInit");
+    p_wakeup_cleanup = (fn_ovt_void)find_ovt_sym("QaWakeupGlobalCleanup");
+    if (!p_ovt_initiate || !p_ovt_start_p2p || !p_ovt_send || !p_wakeup_init) {
+        LOGE("JaRTC 关键符号缺失 init=%p start=%p send=%p wake=%p",
+             (void*)p_ovt_initiate, (void*)p_ovt_start_p2p, (void*)p_ovt_send, (void*)p_wakeup_init);
+        return false;
+    }
+    g_ovt_loaded = true;
+    return true;
+}
+
+static void set_str_buf(uint8_t* buf, int cap, int off, const char* text) {
+    if (off < 0 || off >= cap) return;
+    int maxLen = cap - off - 1;
+    if (maxLen <= 0) return;
+    int n = (int)strlen(text);
+    if (n > maxLen) n = maxLen;
+    memcpy(buf + off, text, n);
+    buf[off + n] = 0;
+}
+
+static void set_dword(uint8_t* buf, int off, uint32_t v) {
+    memcpy(buf + off, &v, 4);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInit(
+        JNIEnv* env, jobject, jstring certDir, jstring logDir) {
+    if (!load_ovt()) return -2001;
+    char* cert = jstr_dup(env, certDir);
+    char* logd = jstr_dup(env, logDir);
+    size_t certLen = strlen(cert);
+    size_t logLen = strlen(logd);
+    char* certSlash = (char*)malloc(certLen + 2);
+    char* logSlash = (char*)malloc(logLen + 2);
+    snprintf(certSlash, certLen + 2, "%s%s", cert, (certLen > 0 && cert[certLen - 1] == '/') ? "" : "/");
+    snprintf(logSlash, logLen + 2, "%s%s", logd, (logLen > 0 && logd[logLen - 1] == '/') ? "" : "/");
+    uint8_t* cfg = (uint8_t*)calloc(0x534, 1);
+    if (!cfg) { free(cert); free(logd); free(certSlash); free(logSlash); return -2002; }
+    set_str_buf(cfg, 0x534, 0x000, certSlash);
+    set_str_buf(cfg, 0x534, 0x101, logSlash);
+    set_dword(cfg, 0x204, 4);
+    set_str_buf(cfg, 0x534, 0x215, "stqa.jooaniot.com");
+    set_dword(cfg, 0x318, 443);
+    set_str_buf(cfg, 0x534, 0x31C, "stqa.jooancloud.com");
+    set_dword(cfg, 0x420, 443);
+    set_str_buf(cfg, 0x534, 0x424, "stqa.qalink.cn");
+    set_dword(cfg, 0x528, 443);
+    for (int i = 0; i < 21; i++) g_cbs[i] = (void*)noop_cb;
+    g_cbs[8] = (void*)frame_cb;
+    g_cbs[14] = (void*)closed_cb;
+    g_cbs[20] = nullptr;
+    g_ovt_closed = 0;
+    int r0 = p_wakeup_init(cfg);
+    int r1 = p_ovt_initiate(cfg, (void*)g_cbs, (void*)(uintptr_t)0x0BADF00D);
+    if (p_ovt_log_level) p_ovt_log_level(1);
+    LOGI("OVT 初始化 wake=%d initiate=%d cert=%s log=%s", r0, r1, certSlash, logSlash);
+    free(cfg);
+    free(cert); free(logd); free(certSlash); free(logSlash);
+    return (r1 == 0) ? 0 : r1;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtStartP2P(
+        JNIEnv* env, jobject, jstring uid, jstring pwd) {
+    if (!g_ovt_loaded) return -2003;
+    char* u = jstr_dup(env, uid);
+    char* p = jstr_dup(env, pwd);
+    uint8_t* args = (uint8_t*)calloc(0x4A0, 1);
+    if (!args) { free(u); free(p); return -2004; }
+    args[0x00] = 0;
+    set_str_buf(args, 0x4A0, 0x01, u);
+    set_str_buf(args, 0x4A0, 0x42, p);
+    set_str_buf(args, 0x4A0, 0x83, "jooan");
+    set_str_buf(args, 0x4A0, 0x184, "p2p.jooancloud.com");
+    set_dword(args, 0x288, 443);
+    set_str_buf(args, 0x4A0, 0x28C, "p2p.jooancloud.com");
+    set_dword(args, 0x390, 443);
+    uint16_t w = 0x0101;
+    memcpy(args + 0x394, &w, 2);
+    set_dword(args, 0x398, 1);
+    args[0x39C] = 1;
+    args[0x49E] = 0;
+    int handle = p_ovt_start_p2p(args);
+    LOGI("OVT StartP2P uid=%s -> handle=%d", u, handle);
+    free(args); free(u); free(p);
+    return handle;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtSetShouldReceive(JNIEnv*, jobject, jint handle) {
+    if (!g_ovt_loaded || !p_ovt_receive) return -2005;
+    return p_ovt_receive(handle, -1, 1);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtEnableSpeaker(JNIEnv*, jobject, jint handle, jboolean on) {
+    if (!g_ovt_loaded || !p_ovt_speaker) return -2006;
+    return p_ovt_speaker(handle, on ? 1 : 0);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtEnableMic(JNIEnv*, jobject, jint handle, jboolean on) {
+    if (!g_ovt_loaded || !p_ovt_mic) return -2007;
+    return p_ovt_mic(handle, on ? 1 : 0);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtSendUserData(
+        JNIEnv* env, jobject, jint handle, jbyteArray data) {
+    if (!g_ovt_loaded || !p_ovt_send) return -2008;
+    jsize len = env->GetArrayLength(data);
+    if (len <= 0) return p_ovt_send(handle, "", 0);
+    jbyte* p = env->GetByteArrayElements(data, nullptr);
+    int r = p_ovt_send(handle, (const char*)p, len);
+    env->ReleaseByteArrayElements(data, p, JNI_ABORT);
+    return r;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtRecvFrame(
+        JNIEnv* env, jobject, jbyteArray out, jintArray meta) {
+    if (!g_ovt_loaded) return -2009;
+    pthread_mutex_lock(&g_frame_lock);
+    if (g_frame_seq == g_frame_read_seq) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += 0;
+        ts.tv_nsec += 500000000L;
+        if (ts.tv_nsec >= 1000000000L) {
+            ts.tv_nsec -= 1000000000L;
+            ts.tv_sec += 1;
+        }
+        pthread_cond_timedwait(&g_frame_cond, &g_frame_lock, &ts);
+    }
+    if (g_frame_seq == g_frame_read_seq || !g_frame_data) {
+        pthread_mutex_unlock(&g_frame_lock);
+        return -1;
+    }
+    int w = g_frame_w;
+    int h = g_frame_h;
+    size_t total = (size_t)w * (size_t)h * 3 / 2;
+    jsize outLen = env->GetArrayLength(out);
+    if ((size_t)outLen < total) {
+        pthread_mutex_unlock(&g_frame_lock);
+        return -2;
+    }
+    env->SetByteArrayRegion(out, 0, (jsize)total, (const jbyte*)g_frame_data);
+    jint m[2] = {w, h};
+    env->SetIntArrayRegion(meta, 0, 2, m);
+    g_frame_read_seq = g_frame_seq;
+    pthread_mutex_unlock(&g_frame_lock);
+    return (jint)total;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtStopP2P(JNIEnv*, jobject, jint handle) {
+    if (!g_ovt_loaded || !p_ovt_stop_p2p) return -2010;
+    return p_ovt_stop_p2p(handle);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtTerminate(JNIEnv*, jobject) {
+    if (!g_ovt_loaded) return;
+    if (p_ovt_terminate) p_ovt_terminate();
+    if (p_wakeup_cleanup) p_wakeup_cleanup();
+    pthread_mutex_lock(&g_frame_lock);
+    g_frame_seq = 0;
+    g_frame_read_seq = 0;
+    g_frame_w = 0;
+    g_frame_h = 0;
+    pthread_mutex_unlock(&g_frame_lock);
+    LOGI("OVT Terminate + Cleanup 完成");
+}

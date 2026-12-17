@@ -152,7 +152,7 @@ class GstLocalTsServer(private val buffer: GstStreamBuffer) {
  * 音频 PTS = 音频首帧 PTS + (AAC 帧序号 - 1) * 11520（1024 样本 @8kHz = 128ms，含编码前置延迟补偿）；
  * PAT/PMT 每 0.5 秒重复下发，保证后接入播放器及时拿到节目表。
  */
-class GstTsMuxer(private val buffer: GstStreamBuffer) {
+class GstTsMuxer(private val buffer: GstStreamBuffer, private val videoH264: Boolean = false) {
 
     @Volatile
     var audioEnabled: Boolean = true
@@ -231,13 +231,18 @@ class GstTsMuxer(private val buffer: GstStreamBuffer) {
         val body = ByteArrayOutputStream()
         // 固定头部：program_number=1 / version / section / PCR_PID=0x100 / program_info_length=0
         body.write(byteArrayOf(0x00, 0x01, 0xC1.toByte(), 0x00, 0x00, 0xE1.toByte(), 0x00, 0xF0.toByte(), 0x00))
-        // HEVC 视频流条目 + HEVC registration descriptor
-        body.write(
-            byteArrayOf(
-                0x24, 0xE1.toByte(), 0x00, 0xF0.toByte(), 0x06, 0x05, 0x04,
-                'H'.code.toByte(), 'E'.code.toByte(), 'V'.code.toByte(), 'C'.code.toByte(),
+        if (videoH264) {
+            // H.264 视频流条目（stream_type=0x1B）
+            body.write(byteArrayOf(0x1B, 0xE1.toByte(), 0x00, 0xF0.toByte(), 0x00))
+        } else {
+            // HEVC 视频流条目 + HEVC registration descriptor
+            body.write(
+                byteArrayOf(
+                    0x24, 0xE1.toByte(), 0x00, 0xF0.toByte(), 0x06, 0x05, 0x04,
+                    'H'.code.toByte(), 'E'.code.toByte(), 'V'.code.toByte(), 'C'.code.toByte(),
+                )
             )
-        )
+        }
         if (audioEnabled) {
             // AAC 音频流条目（ADTS）
             body.write(byteArrayOf(0x0F, 0xE1.toByte(), 0x01, 0xF0.toByte(), 0x00))

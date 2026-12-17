@@ -1,7 +1,10 @@
 package my.bridge.com.aggmonitor
 
 import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
 import android.view.LayoutInflater
+import android.view.Surface
+import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -34,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -283,6 +287,160 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                 fontSize = 11.sp,
                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
             )
+        }
+    }
+}
+
+/**
+ * 单台设备封面刷新器（卡片左上角刷新按钮触发，对齐参考项目 refresh_one_cover）。
+ *
+ * 透明覆盖层：后台起与直播相同的 ExoPlayer 会话，用 1% 透明度 TextureView 接收首帧，
+ * 首帧渲染后抓取位图写入设备封面并通知列表刷新；完成后回调 onDone 关闭覆盖层。
+ */
+@Composable
+fun AggCoverRefresher(device: AggDevice, title: String, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("正在截取「$title」封面…") }
+    var textureView by remember { mutableStateOf<TextureView?>(null) }
+    var finished by remember { mutableStateOf(false) }
+    val exoPlayer = remember {
+        ExoPlayer.Builder(context).build().apply { playWhenReady = true }
+    }
+
+    // 完成收尾（幂等）
+    fun finish() {
+        if (!finished) {
+            finished = true
+            onDone()
+        }
+    }
+
+    // 释放播放器与直播会话
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { AggMonitorStore.adapter(device.platform).stopLive(device.deviceId) }
+            runCatching { exoPlayer.release() }
+        }
+    }
+
+    // 首帧渲染即抓图保存封面
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                scope.launch {
+                    delay(200)
+                    val tv = textureView
+                    val bmp = runCatching { tv?.bitmap }.getOrNull()
+                    if (bmp != null) {
+                        val saved = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val file = AggPrefs.coverFile(context, device.platform, device.deviceId)
+                                file.parentFile?.mkdirs()
+                                FileOutputStream(file).use { out ->
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                                }
+                            }.getOrDefault(false)
+                        }
+                        if (saved) {
+                            AggMonitorStore.onCoverSaved()
+                            DiagLog.i(TAG, "刷新封面成功：${device.platform.label} $title（${bmp.width}x${bmp.height}）")
+                        } else {
+                            DiagLog.w(TAG, "刷新封面保存失败：${device.platform.label} $title")
+                            status = "封面保存失败"
+                            delay(1200)
+                        }
+                    } else {
+                        DiagLog.w(TAG, "刷新封面抓帧为空：${device.platform.label} $title")
+                        status = "封面截取失败"
+                        delay(1200)
+                    }
+                    finish()
+                }
+            }
+
+            override fun onPlayerError(err: PlaybackException) {
+                DiagLog.e(TAG, "刷新封面播放错误（${device.platform.label} $title）：${err.message}", err)
+                scope.launch {
+                    status = "刷新封面失败：${err.message ?: "播放失败"}"
+                    delay(1800)
+                    finish()
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose { exoPlayer.removeListener(listener) }
+    }
+
+    // 取播放地址并启动隐藏播放器
+    LaunchedEffect(Unit) {
+        try {
+            DiagLog.i(TAG, "开始刷新单台封面：${device.platform.label} $title（${device.deviceId}）")
+            val adapter = AggMonitorStore.adapter(device.platform)
+            withContext(Dispatchers.IO) { runCatching { adapter.stopLive(device.deviceId) } }
+            val src = withContext(Dispatchers.IO) { adapter.liveSource(context, device) }
+                ?: throw IllegalStateException("该平台暂不支持实时观看")
+            val source = when (src.kind) {
+                AggLiveKind.RTSP -> RtspMediaSource.Factory()
+                    .setForceUseRtpTcp(true)
+                    .createMediaSource(MediaItem.fromUri(src.url))
+                AggLiveKind.MPEG_TS -> {
+                    val dsFactory = OkHttpDataSource.Factory(AggHttp.trustAllClient)
+                        .setUserAgent("Mozilla/5.0")
+                    ProgressiveMediaSource.Factory(dsFactory, DefaultExtractorsFactory())
+                        .createMediaSource(MediaItem.fromUri(src.url))
+                }
+            }
+            exoPlayer.setMediaSource(source)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+        } catch (e: Exception) {
+            DiagLog.e(TAG, "刷新封面取址失败（${device.platform.label} $title）：${e.message}", e)
+            status = "刷新封面失败：${e.message ?: "获取播放地址失败"}"
+            delay(1800)
+            finish()
+        }
+    }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        // 隐藏 TextureView（1% 透明度保留解码绘制，不遮挡页面）
+        AndroidView(
+            modifier = Modifier
+                .size(320.dp, 180.dp)
+                .align(Alignment.BottomEnd)
+                .alpha(0.01f),
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        var surface: Surface? = null
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                            surface = Surface(st)
+                            exoPlayer.setVideoSurface(surface)
+                        }
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            exoPlayer.clearVideoSurface()
+                            runCatching { surface?.release() }
+                            surface = null
+                            return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
+                    textureView = this
+                }
+            },
+        )
+        // 顶部提示胶囊
+        Row(
+            modifier = Modifier
+                .padding(top = 16.dp)
+                .background(Color(0xCC000000), RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(status, color = Color.White, fontSize = 12.sp)
         }
     }
 }
