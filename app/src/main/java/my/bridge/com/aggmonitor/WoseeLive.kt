@@ -22,12 +22,28 @@ private object WoseeCfg {
     const val MSG_PUNCH_TO = 0x40
     const val MSG_PUNCH_PKT = 0x41
     const val MSG_P2P_RDY = 0x42
+    const val MSG_LIST_REQ1 = 0x67
+    const val MSG_LIST_REQ = 0x68
+    const val MSG_LIST_REQ_ACK = 0x69
+    const val MSG_RLY_HELLO = 0x70
+    const val MSG_RLY_PORT = 0x72
+    const val MSG_RLY_PORT_ACK = 0x73
+    const val MSG_RLY_REQ = 0x80
+    const val MSG_RLY_REQ_ACK = 0x81
+    const val MSG_RLY_TO = 0x82
+    const val MSG_RLY_PKT = 0x83
+    const val MSG_RLY_RDY = 0x84
     const val MSG_DRW = 0xD0
     const val MSG_DRW_ACK = 0xD1
     const val MSG_ALIVE = 0xE0
     const val MSG_ALIVE_ACK = 0xE1
     const val MSG_CLOSE = 0xF0
+    const val MSG_REPORT_SESSION_RDY = 0xF9
     const val DRW_MAGIC = 0xD1
+    const val SESSION_RDY_BODY_LEN = 0x54
+    const val CS2_SESSION_KEY = "SSD@cs2-network."
+    const val DIRECT_TIMEOUT_MS = 6000L
+    const val RELAY_TIMEOUT_MS = 25000L
     const val ACK_INTERVAL_MS = 20L
     const val ACK_BATCH = 17
     const val NO_VIDEO_TIMEOUT_MS = 30000L
@@ -102,10 +118,73 @@ private object WoseeCodec {
         val ip = (3 downTo 0).joinToString(".") { i -> (b[off + 4 + i].toInt() and 0xFF).toString() }
         return ip to port
     }
+
+    /** 把会话密钥揉成 4 个有效状态字节（对齐 prop_select4key）。 */
+    fun propSelect4Key(key: ByteArray): IntArray {
+        var s = 0
+        var n = 0
+        var x = 0
+        for (b in key) {
+            val v = b.toInt() and 0xFF
+            s = (s + v) and 0xFF
+            n = (n - v) and 0xFF
+            x = x xor v
+        }
+        var t = 0
+        for (b in key) {
+            val v = b.toInt() and 0xFF
+            t = (t + ((v * 0xAB) shr 9)) and 0xFF
+        }
+        return intArrayOf(s, n, t, x and 0xFF)
+    }
+
+    /** CS2 会话表加密（对齐 prop_enc）。 */
+    fun propEnc(data: ByteArray, key: ByteArray, table: ByteArray): ByteArray {
+        val out = ByteArray(data.size)
+        if (data.isEmpty()) return out
+        val k = propSelect4Key(key)
+        out[0] = ((table[k[0]].toInt() and 0xFF) xor (data[0].toInt() and 0xFF)).toByte()
+        for (i in 1 until data.size) {
+            val prev = out[i - 1].toInt() and 0xFF
+            val t = table[(k[prev and 3] + prev) and 0xFF].toInt() and 0xFF
+            out[i] = (t xor (data[i].toInt() and 0xFF)).toByte()
+        }
+        return out
+    }
+
+    /** CS2 会话表解密（对齐 prop_dec）。 */
+    fun propDec(data: ByteArray, key: ByteArray, table: ByteArray): ByteArray {
+        val out = ByteArray(data.size)
+        if (data.isEmpty()) return out
+        val k = propSelect4Key(key)
+        out[0] = ((table[k[0]].toInt() and 0xFF) xor (data[0].toInt() and 0xFF)).toByte()
+        for (i in 1 until data.size) {
+            val prev = data[i - 1].toInt() and 0xFF
+            val t = table[(k[prev and 3] + prev) and 0xFF].toInt() and 0xFF
+            out[i] = (t xor (data[i].toInt() and 0xFF)).toByte()
+        }
+        return out
+    }
+
+    /** 在字节数组里查找子序列起始下标（未找到返回 -1）。 */
+    fun indexOfBytes(hay: ByteArray, needle: ByteArray): Int {
+        if (needle.isEmpty() || needle.size > hay.size) return -1
+        outer@ for (i in 0..hay.size - needle.size) {
+            for (j in needle.indices) {
+                if (hay[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
 }
 
-/** 爱国者 UDP 打洞客户端（移植自 wosee_pull.WoseeClient + wosee_udp_pull.UdpClient）。 */
-private class WoseeUdpClient(private val did: String, private val pwd: String) {
+/** 爱国者 UDP 打洞客户端（移植自 wosee_pull.WoseeClient + wosee_udp_pull.UdpClient + cs2pppp relay）。 */
+private class WoseeUdpClient(
+    private val did: String,
+    private val pwd: String,
+    private val propTable: ByteArray? = null,
+) {
 
     private val uid = WoseeCodec.packUid(did)
     private val sock: DatagramSocket = DatagramSocket(null).apply {
@@ -117,6 +196,10 @@ private class WoseeUdpClient(private val did: String, private val pwd: String) {
     private var ourWan: Pair<String, Int>? = null
     private val punchTargets = mutableListOf<Pair<String, Int>>()
     private var drwIndex = 0
+    private var via: String = ""
+    private var loopback: Boolean = false
+    private var rsrMarker: ByteArray? = null
+    private var lastError: String = ""
 
     /** 发送到指定地址。 */
     private fun send(data: ByteArray, addr: Pair<String, Int>) {
@@ -249,6 +332,347 @@ private class WoseeUdpClient(private val did: String, private val pwd: String) {
         }
         DiagLog.w(TAG, "[爱国者] 打洞超时 targets=${punchTargets.joinToString { "${it.first}:${it.second}" }}")
         return false
+    }
+
+    /** 完整建链：优先直连打洞，失败自动转 relay 兜底（对齐 open_any）。 */
+    fun openAny(directTimeoutMs: Long, relayTimeoutMs: Long): Boolean {
+        lastError = ""
+        if (open(directTimeoutMs)) {
+            via = "direct"
+            loopback = false
+            return true
+        }
+        DiagLog.w(TAG, "[爱国者] 直连打洞失败，转 relay 兜底路径")
+        ensureHello()
+        if (!openRelay(relayTimeoutMs)) return false
+        if (loopback) {
+            lastError = "relay 会话是回声（loopback），非真实设备会话"
+            DiagLog.e(TAG, "[爱国者] $lastError")
+            return false
+        }
+        return true
+    }
+
+    /** 建链通道（direct / relay）。 */
+    fun getVia(): String = via
+
+    /** relay 会话是否为 loopback 回声。 */
+    fun isLoopback(): Boolean = loopback
+
+    /** 最近一次建链失败原因。 */
+    fun getLastError(): String = lastError
+
+    /** 仅当尚未取得公网映射时重新跑一次目录 HELLO 握手。 */
+    private fun ensureHello() {
+        if (ourWan != null) return
+        for (ip in WoseeCfg.servers) send(WoseeCodec.header(WoseeCfg.MSG_HELLO, 0), ip to WoseeCfg.DIR_PORT)
+        val end = System.currentTimeMillis() + 1500
+        while (System.currentTimeMillis() < end && ourWan == null) {
+            for ((data, addr) in recv(300)) {
+                if (data.size >= 20 && (data[0].toInt() and 0xFF) == WoseeCfg.MAGIC &&
+                    (data[1].toInt() and 0xFF) == WoseeCfg.MSG_HELLO_ACK
+                ) {
+                    ourWan = WoseeCodec.parseSockaddr(data, 4)
+                    DiagLog.i(
+                        TAG,
+                        "[爱国者] relay 建链取得公网映射 ${ourWan!!.first}:${ourWan!!.second}（via ${addr.first}）",
+                    )
+                    break
+                }
+            }
+        }
+    }
+
+    /** 发 P2P_REQ 唤醒设备，等待期间收集 PUNCH_TO 并补发打洞包（对齐 _wake_device）。 */
+    private fun wakeDevice(localPort: Int, waitMs: Long) {
+        val sa = ourWan?.let { WoseeCodec.packSockaddr(it.first, it.second) }
+            ?: WoseeCodec.packSockaddr("0.0.0.0", localPort)
+        val req = WoseeCodec.header(WoseeCfg.MSG_P2P_REQ, 36) + uid + sa
+        for (ip in WoseeCfg.servers) send(req, ip to WoseeCfg.DIR_PORT)
+        DiagLog.i(TAG, "[爱国者] relay 前唤醒设备（P2P_REQ）")
+        val deadline = System.currentTimeMillis() + waitMs
+        while (System.currentTimeMillis() < deadline) {
+            for ((data, addr) in recv(350)) {
+                if (data.size < 2 || (data[0].toInt() and 0xFF) != WoseeCfg.MAGIC) continue
+                val t = data[1].toInt() and 0xFF
+                if (t == WoseeCfg.MSG_P2P_REQ_ACK && data.size >= 5) {
+                    DiagLog.i(
+                        TAG,
+                        "[爱国者] 唤醒应答 result=0x${(data[4].toInt() and 0xFF).toString(16)}（via ${addr.first}）",
+                    )
+                } else if (t == WoseeCfg.MSG_PUNCH_TO && data.size >= 20) {
+                    val ep = WoseeCodec.parseSockaddr(data, 4)
+                    if (ep !in punchTargets) {
+                        punchTargets.add(ep)
+                        DiagLog.i(TAG, "[爱国者] 收到 PUNCH_TO 目标：${ep.first}:${ep.second}")
+                    }
+                    sendPunches()
+                }
+            }
+            if (punchTargets.isNotEmpty()) sendPunches()
+        }
+    }
+
+    /** 走 directory relay 建链（对齐 PpppSession._open_relay）。 */
+    private fun openRelay(timeoutMs: Long): Boolean {
+        wakeDevice(sock.localPort, 3000)
+        for (ip in WoseeCfg.servers) {
+            send(WoseeCodec.header(WoseeCfg.MSG_LIST_REQ1, 20) + uid, ip to WoseeCfg.DIR_PORT)
+            send(WoseeCodec.header(WoseeCfg.MSG_LIST_REQ, 0), ip to WoseeCfg.DIR_PORT)
+        }
+        val relays = mutableListOf<Pair<String, Int>>()
+        for ((data, addr) in recv(3000)) {
+            if (data.size < 2 || (data[0].toInt() and 0xFF) != WoseeCfg.MAGIC) continue
+            val t = data[1].toInt() and 0xFF
+            if (t == WoseeCfg.MSG_LIST_REQ_ACK && data.size >= 8) {
+                val n = data[4].toInt() and 0xFF
+                var off = 8
+                for (i in 0 until n) {
+                    if (off + 16 > data.size) break
+                    val ep = WoseeCodec.parseSockaddr(data, off)
+                    if (ep !in relays) relays.add(ep)
+                    off += 16
+                }
+            } else if (t == WoseeCfg.MSG_RLY_TO && data.size >= 20) {
+                val ep = WoseeCodec.parseSockaddr(data, 4)
+                if (ep !in relays) relays.add(ep)
+            }
+        }
+        DiagLog.i(
+            TAG,
+            "[爱国者] relay 列表：${relays.size} 个 ${relays.joinToString { "${it.first}:${it.second}" }}",
+        )
+        if (relays.isEmpty()) {
+            lastError = "relay 目录未返回可用中继"
+            DiagLog.w(TAG, "[爱国者] $lastError")
+            return false
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        val errors = mutableListOf<String>()
+        for (allowLoopback in listOf(false, true)) {
+            for (rel in relays) {
+                if (System.currentTimeMillis() > deadline) break
+                if (tryOneRelay(rel, deadline, allowLoopback, errors)) {
+                    via = "relay"
+                    return true
+                }
+            }
+        }
+        lastError = "全部 relay 建链失败（${errors.take(8).joinToString("; ")}）"
+        DiagLog.w(TAG, "[爱国者] $lastError")
+        return false
+    }
+
+    /** 尝试单个 relay 节点（对齐 PpppSession._try_one_relay）。 */
+    private fun tryOneRelay(
+        rel: Pair<String, Int>,
+        deadline: Long,
+        allowLoopback: Boolean,
+        errors: MutableList<String>,
+    ): Boolean {
+        val rip = rel.first
+        val rport = rel.second
+        send(WoseeCodec.header(WoseeCfg.MSG_RLY_HELLO, 0), rip to rport)
+        send(WoseeCodec.header(WoseeCfg.MSG_RLY_PORT, 0), rip to rport)
+        var magic: ByteArray? = null
+        var aport = 0
+        for ((data, addr) in recv(2000)) {
+            if (data.size >= 12 && (data[0].toInt() and 0xFF) == WoseeCfg.MAGIC &&
+                (data[1].toInt() and 0xFF) == WoseeCfg.MSG_RLY_PORT_ACK && addr.first == rip
+            ) {
+                magic = data.copyOfRange(4, 8)
+                aport = ((data[8].toInt() and 0xFF) shl 8) or (data[9].toInt() and 0xFF)
+                DiagLog.i(TAG, "[爱国者] RLY_PORT_ACK $rip aport=$aport")
+                break
+            }
+        }
+        val m = magic
+        if (m == null || aport == 0) {
+            errors.add("$rip:$rport:lb=$allowLoopback:no RLY_PORT_ACK")
+            DiagLog.w(TAG, "[爱国者] relay $rip:$rport 未返回 RLY_PORT_ACK")
+            return false
+        }
+        val body = uid + WoseeCodec.packSockaddr(rip, rport) + m
+        val bodyAport = uid + WoseeCodec.packSockaddr(rip, aport) + m
+        for (ip in WoseeCfg.servers) {
+            send(WoseeCodec.header(WoseeCfg.MSG_RLY_REQ, 40) + body, ip to WoseeCfg.DIR_PORT)
+            send(WoseeCodec.header(WoseeCfg.MSG_RLY_REQ, 40) + bodyAport, ip to WoseeCfg.DIR_PORT)
+        }
+        var ok = false
+        for ((data, addr) in recv(2500)) {
+            if (data.size < 2 || (data[0].toInt() and 0xFF) != WoseeCfg.MAGIC) continue
+            val t = data[1].toInt() and 0xFF
+            if (t == WoseeCfg.MSG_RLY_REQ_ACK && data.size >= 5 && data[4].toInt() == 0) {
+                ok = true
+                DiagLog.i(TAG, "[爱国者] RLY_REQ_ACK 成功（via ${addr.first}）")
+            }
+            if (t == WoseeCfg.MSG_RLY_RDY && addr.first == rip) {
+                peer = addr
+                via = "relay"
+                loopback = false
+                DiagLog.i(TAG, "[爱国者] 中继提前就绪（RLY_RDY）peer=${addr.first}:${addr.second}")
+                relayAliveBurst()
+                return true
+            }
+        }
+        if (!ok) {
+            errors.add("$rip:$rport:lb=$allowLoopback:RLY_REQ failed")
+            DiagLog.w(TAG, "[爱国者] relay $rip:$rport RLY_REQ 失败")
+            return false
+        }
+        val phases = mutableListOf<Triple<List<Int>, Long, Boolean>>()
+        phases.add(Triple(listOf(0), 8000L, false))
+        if (allowLoopback) phases.add(Triple(listOf(0, 1), 3000L, true))
+        for ((flags, wait, loopbackPhase) in phases) {
+            if (System.currentTimeMillis() >= deadline) break
+            val phaseName = if (loopbackPhase) "loopback" else "client"
+            DiagLog.i(TAG, "[爱国者] RLY_PKT 阶段=$phaseName flags=$flags")
+            val t0 = System.currentTimeMillis()
+            var lastReq = 0L
+            while (System.currentTimeMillis() < minOf(deadline, t0 + wait)) {
+                for (flag in flags) {
+                    val pkt = m + uid + byteArrayOf(flag.toByte(), 0, 0, 0)
+                    send(WoseeCodec.header(WoseeCfg.MSG_RLY_PKT, 28) + pkt, rip to rport)
+                    send(WoseeCodec.header(WoseeCfg.MSG_RLY_PKT, 28) + pkt, rip to aport)
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastReq > 1500) {
+                    for (ip in WoseeCfg.servers) {
+                        send(WoseeCodec.header(WoseeCfg.MSG_RLY_REQ, 40) + body, ip to WoseeCfg.DIR_PORT)
+                    }
+                    lastReq = now
+                }
+                for ((data, addr) in recv(250)) {
+                    if (data.size < 2 || (data[0].toInt() and 0xFF) != WoseeCfg.MAGIC) continue
+                    val t = data[1].toInt() and 0xFF
+                    if (t == WoseeCfg.MSG_RLY_TO || t == WoseeCfg.MSG_RLY_PORT_ACK ||
+                        t == WoseeCfg.MSG_RLY_REQ_ACK
+                    ) continue
+                    if (t == WoseeCfg.MSG_RLY_RDY && addr.first == rip) {
+                        peer = addr
+                        via = "relay"
+                        loopback = loopbackPhase
+                        DiagLog.i(
+                            TAG,
+                            "[爱国者] 中继就绪 peer=${addr.first}:${addr.second} 阶段=$phaseName loopback=$loopbackPhase",
+                        )
+                        relayAliveBurst()
+                        return true
+                    }
+                    if ((t == WoseeCfg.MSG_PUNCH_PKT || t == WoseeCfg.MSG_P2P_RDY ||
+                            t == WoseeCfg.MSG_ALIVE || t == WoseeCfg.MSG_DRW ||
+                            t == WoseeCfg.MSG_REPORT_SESSION_RDY) && addr.first == rip
+                    ) {
+                        peer = addr
+                        via = "relay"
+                        loopback = loopbackPhase
+                        DiagLog.i(
+                            TAG,
+                            "[爱国者] 中继对端已响应 type=0x${t.toString(16)} peer=${addr.first}:${addr.second} " +
+                                "阶段=$phaseName loopback=$loopbackPhase",
+                        )
+                        relayAliveBurst()
+                        return true
+                    }
+                }
+            }
+        }
+        errors.add("$rip:$rport:lb=$allowLoopback:timeout waiting RLY_RDY")
+        DiagLog.w(
+            TAG,
+            "[爱国者] relay $rip:$rport 等待 RLY_RDY 超时（loopback=${if (allowLoopback) "已尝试" else "未尝试"}）",
+        )
+        return false
+    }
+
+    /** 构造加密的 REPORT_SESSION_RDY 帧（对齐 _build_report_session_rdy）。 */
+    private fun buildReportSessionRdy(): ByteArray {
+        val body = ByteArray(WoseeCfg.SESSION_RDY_BODY_LEN)
+        System.arraycopy(uid, 0, body, 0, minOf(uid.size, 20))
+        ourWan?.let {
+            System.arraycopy(WoseeCodec.packSockaddr(it.first, it.second), 0, body, 0x28, 16)
+        }
+        peer?.let {
+            System.arraycopy(WoseeCodec.packSockaddr(it.first, it.second), 0, body, 0x38, 16)
+        }
+        var marker = rsrMarker
+        if (marker == null) {
+            val ts = ((System.currentTimeMillis() / 1000L) and 0xFFFFFFFFL).toInt()
+            marker = byteArrayOf(
+                ((ts shr 24) and 0xFF).toByte(), ((ts shr 16) and 0xFF).toByte(),
+                ((ts shr 8) and 0xFF).toByte(), (ts and 0xFF).toByte(),
+            )
+            rsrMarker = marker
+        }
+        System.arraycopy(marker, 0, body, 0x50, 4)
+        val table = propTable
+        val ct = if (table != null && table.size == 256) {
+            WoseeCodec.propEnc(body, WoseeCfg.CS2_SESSION_KEY.toByteArray(Charsets.US_ASCII), table)
+        } else {
+            DiagLog.w(TAG, "[爱国者] 缺少有效的 prop_table，RSR 未加密（relay 可能无法通过校验）")
+            body
+        }
+        return WoseeCodec.header(WoseeCfg.MSG_REPORT_SESSION_RDY, ct.size) + ct
+    }
+
+    /** relay 建链后的握手收敛（对齐 PpppSession._alive_burst）。 */
+    private fun relayAliveBurst() {
+        val p = peer ?: return
+        send(WoseeCodec.header(WoseeCfg.MSG_RLY_RDY, 20) + uid, p)
+        send(WoseeCodec.header(WoseeCfg.MSG_P2P_RDY, 20) + uid, p)
+        send(WoseeCodec.header(WoseeCfg.MSG_PUNCH_PKT, 20) + uid, p)
+        val rsr = buildReportSessionRdy()
+        send(rsr, p)
+        DiagLog.i(TAG, "[爱国者] 已发送 REPORT_SESSION_RDY（${rsr.size}B），开始 relay 握手收敛")
+        repeat(8) { send(WoseeCodec.header(WoseeCfg.MSG_ALIVE, 0), p) }
+        var answeredRdy = false
+        var peerRsr = false
+        var aliveAcks = 0
+        var lastRsr = System.currentTimeMillis()
+        val deadline = lastRsr + 6000
+        val key = WoseeCfg.CS2_SESSION_KEY.toByteArray(Charsets.US_ASCII)
+        while (System.currentTimeMillis() < deadline) {
+            val now = System.currentTimeMillis()
+            if (now - lastRsr > 2000) {
+                send(rsr, p)
+                send(WoseeCodec.header(WoseeCfg.MSG_ALIVE, 0), p)
+                lastRsr = now
+            }
+            for ((data, addr) in recv(350)) {
+                if (data.size < 2 || (data[0].toInt() and 0xFF) != WoseeCfg.MAGIC) continue
+                val t = data[1].toInt() and 0xFF
+                when {
+                    t == WoseeCfg.MSG_ALIVE -> send(WoseeCodec.header(WoseeCfg.MSG_ALIVE_ACK, 0), addr)
+                    t == WoseeCfg.MSG_ALIVE_ACK -> aliveAcks++
+                    t == WoseeCfg.MSG_REPORT_SESSION_RDY -> {
+                        val table = propTable
+                        val pt = if (table != null && table.size == 256) {
+                            runCatching { WoseeCodec.propDec(data.copyOfRange(4, data.size), key, table) }.getOrNull()
+                        } else {
+                            null
+                        }
+                        val marker = rsrMarker
+                        if (pt != null && marker != null && WoseeCodec.indexOfBytes(pt, marker) >= 0) {
+                            loopback = true
+                            DiagLog.w(TAG, "[爱国者] 收到含本端标记的 REPORT_SESSION_RDY，判定为 loopback 回声")
+                        } else {
+                            peerRsr = true
+                        }
+                        send(rsr, addr)
+                    }
+                    (t == WoseeCfg.MSG_RLY_RDY || t == WoseeCfg.MSG_P2P_RDY) && !answeredRdy -> {
+                        send(WoseeCodec.header(WoseeCfg.MSG_RLY_RDY, 20) + uid, addr)
+                        send(WoseeCodec.header(WoseeCfg.MSG_P2P_RDY, 20) + uid, addr)
+                        answeredRdy = true
+                    }
+                    t == WoseeCfg.MSG_PUNCH_PKT -> {
+                        send(WoseeCodec.header(WoseeCfg.MSG_PUNCH_PKT, 20) + uid, addr)
+                        send(WoseeCodec.header(WoseeCfg.MSG_P2P_RDY, 20) + uid, addr)
+                    }
+                }
+            }
+        }
+        DiagLog.i(TAG, "[爱国者] relay 握手收敛：peer_rsr=$peerRsr alive_acks=$aliveAcks loopback=$loopback")
     }
 
     // 兼容记录 HELLO_ACK 首次 WAN
@@ -610,12 +1034,21 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
             val p2pid = ppcs?.optString("p2pid").orEmpty().substringBefore(",").trim()
             if (p2pid.isBlank()) throw IllegalStateException("爱国者连接信息缺少 ppcs.p2pid")
             DiagLog.i(TAG, "[爱国者] 已获取连接信息：DID=$p2pid 密钥长度=${pwd.length}")
-            val c = WoseeUdpClient(p2pid, pwd)
-            client = c
-            if (!c.open(15000)) {
-                throw IllegalStateException("爱国者 P2P 打洞失败（对称 NAT 需 relay 兜底，暂未接入）")
+            val propTable = runCatching {
+                context.assets.open("wosee_prop_table.bin").use { it.readBytes() }
+            }.getOrNull()
+            if (propTable == null || propTable.size != 256) {
+                DiagLog.w(TAG, "[爱国者] 读取 prop_table 失败或长度非 256（${propTable?.size ?: -1}），relay RSR 可能无法加密")
             }
-            c.hello(1500)
+            val c = WoseeUdpClient(p2pid, pwd, propTable)
+            client = c
+            if (!c.openAny(WoseeCfg.DIRECT_TIMEOUT_MS, WoseeCfg.RELAY_TIMEOUT_MS)) {
+                val reason = c.getLastError().ifBlank { "直连打洞与 relay 兜底均超时" }
+                throw IllegalStateException("爱国者 P2P 建链失败：$reason")
+            }
+            val peerAddr = c.getPeer()?.let { "${it.first}:${it.second}" } ?: "未知"
+            DiagLog.i(TAG, "[爱国者] 建链成功：通道=${c.getVia()} peer=$peerAddr loopback=${c.isLoopback()}")
+            if (c.getVia() == "direct") c.hello(1500)
             val enc = GstAudioEncoder(muxer)
             if (enc.start()) {
                 encoder = enc

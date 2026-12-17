@@ -83,6 +83,19 @@ object QiaoanNative {
      */
     external fun ovtRecvFrame(out: ByteArray, meta: IntArray): Int
 
+    /**
+     * 读取一包解密后的 OVT 音频 RTP（PT=100）写入 out。
+     *
+     * @return 包长度；0 表示队列暂无数据；-1 表示输出缓冲不足（该包已丢弃）
+     */
+    external fun ovtReadAudioRtp(out: ByteArray): Int
+
+    /** OVT 音频 hook（SRTP 解密出口抓包）是否安装成功。 */
+    external fun ovtAudioHookReady(): Boolean
+
+    /** 读取 OVT 音频 hook 统计：[unprotect成功数, PT100包数, 已入队, 丢弃数]。 */
+    external fun ovtAudioHookCounters(out: LongArray)
+
     /** 停止 P2P 连接。 */
     external fun ovtStopP2P(handle: Int): Int
 

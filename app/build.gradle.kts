@@ -68,8 +68,12 @@ android {
         // 封面下方平台名+昵称+在线状态）、默认昵称映射内置；新增小翼管家（ICE/TURN）、爱国者（PPCS UDP）、
         // 大华云联（getRtspUrl + DHAV 解密）、乔安智联（arm64 JNI：TUTK 老款 + JaRTC/OVT 新款 I420→H264）
         // 实时观看；小翼新增 ehomeToken 默认值；旧监控页零改动。
-        versionCode = 3035
-        versionName = "0.3.035"
+        // v0.3.036：聚合监控兜底补齐——爱国者直连失败自动转 cs2pppp relay 兜底（wosee_prop_table.bin 资产 +
+        //   RLY_HELLO/RLY_PORT/RLY_REQ/RLY_PKT/RLY_RDY/REPORT_SESSION_RDY/ALIVE 握手与 loopback 检测）；
+        //   乔安 OVT 音频——native hook librtcsdk SRTP 解密出口抓取 PT=100 RTP（AAC-ADTS），
+        //   Kotlin 按 RTP seq 排序去重提取 ADTS 并按实际采样率写入 TS 音轨（16kHz→5760 tick/帧）。
+        versionCode = 3036
+        versionName = "0.3.036"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

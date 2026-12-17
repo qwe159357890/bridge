@@ -88,6 +88,37 @@ private fun normalizeH264(data: ByteArray): ByteArray {
     return byteArrayOf(0, 0, 0, 1) + data
 }
 
+/** 无符号 16bit RTP seq 比较：a < b 返回 true（差值小于 32768 视为 a 在前）。 */
+private fun seqLess(a: Int, b: Int): Boolean = ((a - b) and 0xFFFF) > 0x8000
+
+/** 从 from 起查找 ADTS 同步字 0xFF + 指定第二字节，返回下标（未找到返回 -1）。 */
+private fun findOvtAdtsSync(b: ByteArray, len: Int, from: Int, second: Int): Int {
+    var i = from
+    while (i + 1 < len) {
+        if ((b[i].toInt() and 0xFF) == 0xFF && (b[i + 1].toInt() and 0xFF) == second) return i
+        i++
+    }
+    return -1
+}
+
+/** ADTS 采样率索引映射为采样率（未知回退 16000Hz）。 */
+private fun adtsSampleRate(idx: Int): Int = when (idx) {
+    0 -> 96000
+    1 -> 88200
+    2 -> 64000
+    3 -> 48000
+    4 -> 44100
+    5 -> 32000
+    6 -> 24000
+    7 -> 22050
+    8 -> 16000
+    9 -> 12000
+    10 -> 11025
+    11 -> 8000
+    12 -> 7350
+    else -> 16000
+}
+
 /**
  * OVT I420 原始帧 → MediaCodec H.264 编码器 → TS 复用器。
  */
@@ -254,6 +285,11 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     private var tutkAudioIdx = 0
     private var tutkVideoFrames = 0
     private var tutkAudioFrames = 0
+    private var ovtAudioBase: Long? = null
+    private var ovtAudioIdx = 0
+    private var ovtAudioTicks = 5760L
+    private var ovtAudioPackets = 0
+    private var ovtAudioFrames = 0
 
     private fun elapsedMs(): Long = (System.nanoTime() - sessionStartNs) / 1_000_000L
 
@@ -430,6 +466,10 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         logDir.mkdirs()
         val initRet = QiaoanNative.ovtInit(certDir.absolutePath, logDir.absolutePath)
         if (initRet != 0) throw IllegalStateException("OVT 初始化失败 ret=$initRet")
+        val audioHookReady = QiaoanNative.ovtAudioHookReady()
+        // 必须在首帧写入（PMT 首次生成）前确定音频轨开关
+        muxer.audioEnabled = audioHookReady
+        DiagLog.i(TAG, "[乔安] OVT 音频 hook 状态：${if (audioHookReady) "就绪" else "不可用"}")
         val handle = QiaoanNative.ovtStartP2P(p.uid, p.pwd)
         if (handle < 0) throw IllegalStateException("OVT StartP2P 失败 ret=$handle")
         ovtHandle = handle
@@ -475,7 +515,113 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         val url = "http://127.0.0.1:$port/live.ts"
         DiagLog.i(TAG, "[乔安] OVT 本地地址=$url")
         startThread("qiaoan-ovt") { ovtReadLoop(frameBuf, meta) }
+        if (audioHookReady) {
+            startThread("qiaoan-ovt-audio") { ovtAudioLoop() }
+            DiagLog.i(TAG, "[乔安] OVT 已启用 AAC 音轨并启动音频线程")
+        } else {
+            DiagLog.w(TAG, "[乔安] OVT 音频 hook 未就绪，降级为纯视频播放")
+        }
         return url
+    }
+
+    /** OVT 音频线程：从 native hook 队列取 PT=100 RTP 包，按 seq 排序去重后提取 ADTS 写 TS。 */
+    private fun ovtAudioLoop() {
+        val buf = ByteArray(2048)
+        val pend = HashMap<Int, ByteArray>()
+        var nextSeq: Int? = null
+        var lastFlush = System.currentTimeMillis()
+        var lastStat = System.currentTimeMillis()
+        var loggedFormat = false
+        val counters = LongArray(4)
+        try {
+            while (!stopped) {
+                val n = QiaoanNative.ovtReadAudioRtp(buf)
+                val now = System.currentTimeMillis()
+                if (n <= 0) {
+                    // 乱序窗口超时：放弃丢失空洞，从最小暂存 seq 继续
+                    if (pend.isNotEmpty() && now - lastFlush > 300) {
+                        val nxt = pend.keys.minOrNull()
+                        if (nxt != null) {
+                            nextSeq = nxt
+                            lastFlush = now
+                        }
+                    }
+                    if (now - lastStat >= 5000) {
+                        lastStat = now
+                        QiaoanNative.ovtAudioHookCounters(counters)
+                        DiagLog.i(
+                            TAG,
+                            "[乔安] OVT 音频状态：RTP包=$ovtAudioPackets 输出=$ovtAudioFrames " +
+                                "hook[unprotect=${counters[0]} pt100=${counters[1]} 入队=${counters[2]} 丢弃=${counters[3]}]",
+                        )
+                    }
+                    try {
+                        Thread.sleep(5)
+                    } catch (e: InterruptedException) {
+                        break
+                    }
+                    continue
+                }
+                if (n < 12) continue
+                ovtAudioPackets++
+                val seq = ((buf[2].toInt() and 0xFF) shl 8) or (buf[3].toInt() and 0xFF)
+                var idx = findOvtAdtsSync(buf, n, 12, 0xF1)
+                if (idx < 0) idx = findOvtAdtsSync(buf, n, 12, 0xF9)
+                if (idx < 0 || idx + 7 > n) continue
+                val flen = ((buf[idx + 3].toInt() and 0x03) shl 11) or
+                    ((buf[idx + 4].toInt() and 0xFF) shl 3) or
+                    ((buf[idx + 5].toInt() and 0xE0) shr 5)
+                if (flen < 7 || flen > n - idx) continue
+                val frame = buf.copyOfRange(idx, idx + flen)
+                if (!loggedFormat) {
+                    loggedFormat = true
+                    val b2 = frame[2].toInt() and 0xFF
+                    val freqIdx = (b2 shr 2) and 0x0F
+                    val sr = adtsSampleRate(freqIdx)
+                    val chan = ((b2 and 0x01) shl 2) or ((frame[3].toInt() and 0xC0) shr 6)
+                    ovtAudioTicks = (1024L * 90000L) / sr.coerceAtLeast(8000)
+                    DiagLog.i(
+                        TAG,
+                        "[乔安] OVT 音频首帧：ADTS ${frame.size}B 采样率=${sr}Hz 声道=$chan 每帧tick=$ovtAudioTicks",
+                    )
+                }
+                val curNext = nextSeq
+                if (curNext != null && seqLess(seq, curNext)) continue
+                if (pend.containsKey(seq)) continue
+                pend[seq] = frame
+                if (nextSeq == null) nextSeq = seq
+                while (true) {
+                    val ns = nextSeq ?: break
+                    val f = pend.remove(ns) ?: break
+                    emitOvtAudio(f)
+                    nextSeq = (ns + 1) and 0xFFFF
+                    lastFlush = System.currentTimeMillis()
+                }
+                if (pend.size > 64 || (pend.isNotEmpty() && System.currentTimeMillis() - lastFlush > 300)) {
+                    val nxt = pend.keys.minOrNull()
+                    if (nxt != null) {
+                        nextSeq = nxt
+                        lastFlush = System.currentTimeMillis()
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            if (!stopped) DiagLog.e(TAG, "[乔安] OVT 音频线程异常：${e.message}", e)
+        } finally {
+            DiagLog.i(TAG, "[乔安] OVT 音频线程结束：RTP包=$ovtAudioPackets 输出帧=$ovtAudioFrames")
+        }
+    }
+
+    /** 把一帧 ADTS AAC 写入 TS 复用器（按实际采样率步长推进 PTS）。 */
+    private fun emitOvtAudio(frame: ByteArray) {
+        if (!muxer.isStarted) return
+        if (ovtAudioBase == null) ovtAudioBase = elapsedMs()
+        muxer.writeAudioAdts(ovtAudioBase!!, ovtAudioIdx, frame, ovtAudioTicks)
+        ovtAudioIdx++
+        ovtAudioFrames++
+        if (ovtAudioFrames == 1 || ovtAudioFrames % 200 == 0) {
+            DiagLog.i(TAG, "[乔安] OVT 音频输出中：frames=$ovtAudioFrames RTP包=$ovtAudioPackets 帧长=${frame.size}B")
+        }
     }
 
     /** 等待一帧 OVT I420 数据（返回帧长，超时返回 -1）。 */

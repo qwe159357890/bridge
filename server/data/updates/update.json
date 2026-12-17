@@ -1,9 +1,9 @@
 {
-  "version": "0.3.035",
-  "versionCode": 3035,
-  "url": "/api/updates/bridge-v0.3.035.apk",
-  "sha256": "2EB5E602A24C3E940CA6BBB8FCCF276465C657AA099B51F12D96AEAA8961D888",
-  "size": 93502523,
-  "notes": "聚合监控六平台直播全接入：新增小翼管家/爱国者/大华云联/乔安智联（TUTK+OVT）实时观看；卡片对齐参考布局（刷新按钮/时间角标/底部平台名+昵称+在线状态）；内置默认昵称映射；全链路诊断日志",
-  "released_at": "2026-12-18T07:24:28+08:00"
+  "version": "0.3.036",
+  "versionCode": 3036,
+  "url": "/api/updates/bridge-v0.3.036.apk",
+  "sha256": "2952C09BFA5C79529D543250C7408407FF12B5C81E07CF8B4C1B484C6F400AEB",
+  "size": 93502896,
+  "notes": "聚合监控兜底补齐：爱国者直连失败自动转 relay 兜底（对称 NAT 也能出流）；乔安 OVT 新款支持音频（抓 SRTP 解密出口 PT=100 AAC-ADTS，按序写 TS 音轨）",
+  "released_at": "2026-12-18T07:54:40+08:00"
 }

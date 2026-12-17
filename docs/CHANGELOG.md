@@ -22,6 +22,58 @@
 
 ---
 
+## 2026-12-18 · 🔧 聚合监控兜底补齐：爱国者 relay + 乔安 OVT 音频（v0.3.036）
+
+**节点意义**：补上 v0.3.035 首版两处已知限制——魔百盒等对称 NAT 下爱国者直连打洞失败时自动走 cs2pppp
+relay 兜底；乔安 OVT 新款从「仅视频」升级为视频 + AAC 音频。小翼管家 ehomeToken 经核对参考客户端
+同样没有账号密码自动续期（仅 tyToken 可切），按用户决定跳过。
+
+**爱国者 cs2pppp relay 兜底（`WoseeLive.kt`）**：
+- `WoseeUdpClient` 增加 `openAny(directMs=6000, relayMs=25000)`：先走原直连打洞（含对称 NAT 端口预测），
+  失败后自动转 relay 路径；记录 `via`（direct/relay）与 `loopback`。
+- 移植 `cs2pppp_src/session.py`：HELLO 取公网映射 → P2P_REQ 唤醒设备 → LIST_REQ1/LIST_REQ 获取 relay 列表
+  → 逐个 relay 发 RLY_HELLO/RLY_PORT 取 magic+aport → 向目录发 RLY_REQ（含 aport 变体）→ 等 RLY_REQ_ACK 与
+  RLY_RDY → client/loopback 两阶段 RLY_PKT 探测 → relay 对端握手收敛（RLY_RDY/P2P_RDY/PUNCH_PKT/加密
+  REPORT_SESSION_RDY/ALIVE 8 连发，6 秒收敛并识别自己 marker 的 loopback 回声）。
+- 新增资产 `app/src/main/assets/wosee_prop_table.bin`（256B，来自参考 `docs/爱国者/prop_table.bin`），
+  实现 `prop_select4key/prop_enc/prop_dec` 与 `REPORT_SESSION_RDY(0xF9)` 加密；relay 会话跳过直连 `hello()`。
+- 失败时明确报错：`爱国者 P2P 建链失败：全部 relay 建链失败…` 或 `relay 会话是回声（loopback），非真实设备会话`。
+
+**乔安 OVT 音频（`qiaoan_jni.cpp` + `QiaoanLive.kt` + `GstLive.kt`）**：
+- 反汇编 Android arm64 `librtcsdk.so` 定位 SRTP 音频的解密出口：`0xed15b4` 内 `0xed1720: bl 0xed4e1c`
+  （`SrtpSession::UnprotectRtp(this, data, len, &outlen)`，内部 `0xedb2fc → srtp_unprotect` 原地解密并
+  回写 `*outlen`）。native 在 `ovtInit` 时校验指令字 `0x94000DBF`，在目标 ±120MB 内 mmap 一页 RX 跳板，
+  把该 `bl` 改指 `hook_unprotect`；包装函数先调原函数，成功（返回非 0）后读 `*outlen`，筛 `data[1]&0x7F==100`
+  的 RTP 包拷入 256 槽环形队列（JNI 暴露 `ovtReadAudioRtp/ovtAudioHookReady/ovtAudioHookCounters`）。
+- `QiaoanLiveSession` OVT 分支：`ovtInit` 后即按 hook 就绪决定 `muxer.audioEnabled`（确保首帧写入前 PMT 就带
+  AAC 音轨）；新增 `ovtAudioLoop` 线程轮询 RTP 包，按 RTP seq（大端 16bit 回绕比较）排序去重、64 包/300ms
+  超时跳洞，从 offset≥12 找 ADTS 同步字 `FF F1/F9` 解析帧长提取完整 ADTS；按 ADTS 采样率索引计算
+  `frameTicks = 1024*90000/sr`（16kHz 为 5760），`GstTsMuxer.writeAudioAdts` 增加 `frameTicks` 参数
+  （默认仍 11520，兼容现有 8kHz 链路）。
+- 诊断日志：`QiaoanJNI` 记录 hook 安装/失败原因；`聚合监控[乔安]` 每 5 秒输出 RTP 包数、输出帧数与 hook
+  计数（unprotect/pt100/入队/丢弃）。
+
+**关键经验沉淀**：
+- **对称 NAT 场景下直连打洞必败是物理限制**：官方 App 靠 directory relay 兜底；relay 协议不仅需要
+  RLY_REQ/RLY_PKT 建立通道，还必须在成功后完成加密 REPORT_SESSION_RDY + ALIVE 收敛，否则设备不回媒体流。
+- **Android arm64 原生库 hook 可用「同签名 call 点替换 + 近地址跳板」**：目标 CE 库内函数参数签名与 Windows
+  32 位不同（本处 UnprotectRtp 为 4 参）；只需替换单个 `bl` 指令并保留原函数包装调用，即可规避 PAC 返回地址
+  覆盖问题，同时用 `mprotect` 临时 RWX + `__builtin___clear_cache` 完成自修改代码。
+- **OVT 音频在 SDK 内是半成品**：WebRTC 已解密但 AAC→NetEq 输出未接线，必须从 SRTP 出口抓 PT=100 明文并
+  自行按 seq 排序提取 ADTS；采样率步长必须按 ADTS 头实际值算，不能沿用 8kHz 固定 11520 tick。
+
+### 仓库同步锚点（v0.3.036 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道，含全部源码、arm64 原生库、prop_table 资产与文档） |
+| 更新通道产物（mbh） | `bridge-v0.3.036.apk`，sha256 `2952C09BFA5C79529D543250C7408407FF12B5C81E07CF8B4C1B484C6F400AEB`，93,502,896 字节 |
+| aapt 验证 | `versionCode=3036` / `versionName=0.3.036` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.4，SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.036 后验证爱国者 relay / 乔安 OVT 音频） |
+
+---
+
 ## 2026-12-18 · 📹 聚合监控六平台直播全接入（v0.3.035）
 
 **节点意义**：聚合监控完成参考 Python 客户端全平台对照——六平台实时观看全部接入（千里眼、和家亲老款+GST、

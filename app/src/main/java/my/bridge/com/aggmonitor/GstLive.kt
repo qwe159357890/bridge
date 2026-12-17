@@ -387,11 +387,11 @@ class GstTsMuxer(private val buffer: GstStreamBuffer, private val videoH264: Boo
         }
     }
 
-    /** 写入一帧 ADTS AAC 音频到 TS（index 为 AAC 帧序号，从 0 开始）。 */
-    fun writeAudioAdts(aBaseMs: Long, index: Int, adts: ByteArray) {
+    /** 写入一帧 ADTS AAC 音频到 TS（index 为 AAC 帧序号，从 0 开始；frameTicks 为每帧 90kHz 时长）。 */
+    fun writeAudioAdts(aBaseMs: Long, index: Int, adts: ByteArray, frameTicks: Long = 11520L) {
         synchronized(lock) {
             if (!started || !audioEnabled) return
-            var pts = ptsOfMs(aBaseMs) + (index - 1).toLong() * 11520L
+            var pts = ptsOfMs(aBaseMs) + (index - 1).toLong() * frameTicks
             if (pts <= lastAPts) pts = lastAPts + 1
             lastAPts = pts
             emitPsiLocked(false)

@@ -2,6 +2,8 @@
 // 参考实现：docs/乔安/01-音视频流.md、client/qiaoan/puller.py、client/qiaoan/ovt_puller.py。
 #include <jni.h>
 #include <android/log.h>
+#include <errno.h>
+#include <link.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -10,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/mman.h>
 
 #define TAG "QiaoanJNI"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -423,6 +426,204 @@ static int frame_cb(void*, void*, void* info, void*, void*, void*, void*, void*)
     return 0;
 }
 
+// ======================= 三、OVT 音频抓包（SRTP 解密出口 hook） =======================
+// 参考 client/qiaoan/ovt_puller.py：Android arm64 版 librtcsdk.so 中，
+// 0xed1720 处 `bl 0xed4e1c` 调用 SrtpSession::UnprotectRtp(this, data, len, &outlen)，
+// 该函数内部走 libsrtp 原地解密并回写 *outlen。把该 call 改成 `bl 跳板`，
+// 跳板绝对跳转到 hook_unprotect：先调原函数，成功后把 PT=100 的 RTP 明文包入队。
+#define RTC_UNPROTECT_CALL_OFF 0xed1720ULL
+#define RTC_UNPROTECT_CALL_ORIG 0x94000DBFu   // 原始指令：bl 0xed4e1c
+#define RTC_UNPROTECT_FUNC_OFF 0xed4e1cULL
+
+#define AR_SLOTS 256
+#define AR_PKT_MAX 1200
+
+static int (*g_orig_unprotect)(void*, uint8_t*, int, int*) = nullptr;
+static bool g_audio_hook_installed = false;
+static bool g_audio_hook_ready = false;
+
+static pthread_mutex_t g_ar_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t g_ar_data[AR_SLOTS][AR_PKT_MAX];
+static int g_ar_len[AR_SLOTS];
+static int g_ar_head = 0;
+static int g_ar_tail = 0;
+static int g_ar_count = 0;
+static uint64_t g_ar_calls = 0;
+static uint64_t g_ar_pt100 = 0;
+static uint64_t g_ar_enqueued = 0;
+static uint64_t g_ar_dropped = 0;
+
+// 清空 OVT 音频 RTP 队列与统计
+static void clear_audio_rtp() {
+    pthread_mutex_lock(&g_ar_lock);
+    g_ar_head = 0;
+    g_ar_tail = 0;
+    g_ar_count = 0;
+    g_ar_calls = 0;
+    g_ar_pt100 = 0;
+    g_ar_enqueued = 0;
+    g_ar_dropped = 0;
+    pthread_mutex_unlock(&g_ar_lock);
+}
+
+// 把一包解密后的音频 RTP 写入环形队列（满时丢弃最旧一包）
+static void enqueue_audio_rtp(const uint8_t* data, int len) {
+    pthread_mutex_lock(&g_ar_lock);
+    if (g_ar_count == AR_SLOTS) {
+        g_ar_head = (g_ar_head + 1) % AR_SLOTS;
+        g_ar_count--;
+        g_ar_dropped++;
+    }
+    memcpy(g_ar_data[g_ar_tail], data, (size_t)len);
+    g_ar_len[g_ar_tail] = len;
+    g_ar_tail = (g_ar_tail + 1) % AR_SLOTS;
+    g_ar_count++;
+    g_ar_enqueued++;
+    pthread_mutex_unlock(&g_ar_lock);
+}
+
+// UnprotectRtp 包装：先执行原函数，成功后按 RTP PT=100 抓取解密明文
+static int hook_unprotect(void* srtp_session, uint8_t* data, int len, int* outlen) {
+    int ret = g_orig_unprotect(srtp_session, data, len, outlen);
+    if (ret != 0 && data != nullptr && outlen != nullptr) {
+        __atomic_fetch_add(&g_ar_calls, 1, __ATOMIC_RELAXED);
+        int n = *outlen;
+        if (n >= 12 && n <= AR_PKT_MAX) {
+            int pt = data[1] & 0x7F;
+            if (pt == 100) {
+                __atomic_fetch_add(&g_ar_pt100, 1, __ATOMIC_RELAXED);
+                enqueue_audio_rtp(data, n);
+            }
+        }
+    }
+    return ret;
+}
+
+// 查找已加载模块基址（librtcsdk.so）
+struct ModInfo {
+    const char* name;
+    uintptr_t base;
+    size_t size;
+};
+
+// dl_iterate_phdr 回调：匹配模块名并记录基址/尺寸
+static int find_mod_cb(struct dl_phdr_info* info, size_t, void* data) {
+    ModInfo* mi = (ModInfo*)data;
+    if (info->dlpi_name && strstr(info->dlpi_name, mi->name)) {
+        mi->base = (uintptr_t)info->dlpi_addr;
+        uintptr_t end = 0;
+        for (int i = 0; i < info->dlpi_phnum; i++) {
+            if (info->dlpi_phdr[i].p_type == PT_LOAD) {
+                uintptr_t e = (uintptr_t)info->dlpi_phdr[i].p_vaddr + info->dlpi_phdr[i].p_memsz;
+                if (e > end) end = e;
+            }
+        }
+        mi->size = (size_t)end;
+        return 1;
+    }
+    return 0;
+}
+
+// 在目标地址 ±120MB 内分配一页可执行跳板（满足 BL 的 ±128MB 范围）
+static void* alloc_exec_near(uintptr_t target) {
+    const uintptr_t limit = 0x7800000ULL;
+    uintptr_t page = target & ~(uintptr_t)0xFFF;
+    for (int mode = 0; mode < 2; mode++) {
+        bool no_replace = (mode == 0);
+        bool supported = true;
+        for (uintptr_t delta = 0x10000; delta < limit && supported; delta += 0x10000) {
+            for (int dir = 0; dir < 2; dir++) {
+                uintptr_t addr = dir == 0 ? page + delta : page - delta;
+                if (addr < 0x10000) continue;
+                int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+                if (no_replace) flags |= 0x100000; // MAP_FIXED_NOREPLACE
+                void* p = mmap((void*)addr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0);
+                if (p == MAP_FAILED) {
+                    if (no_replace && errno == EINVAL) {
+                        supported = false;
+                        break;
+                    }
+                    continue;
+                }
+                uintptr_t a = (uintptr_t)p;
+                uintptr_t diff = a > target ? a - target : target - a;
+                if (diff < 0x7E00000ULL) return p;
+                munmap(p, 4096);
+            }
+        }
+    }
+    void* p = mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p != MAP_FAILED) {
+        uintptr_t a = (uintptr_t)p;
+        uintptr_t diff = a > target ? a - target : target - a;
+        if (diff < 0x7E00000ULL) return p;
+        munmap(p, 4096);
+    }
+    return nullptr;
+}
+
+// 安装 OVT 音频 hook（仅安装一次；失败时记录原因，视频不受影响）
+static bool install_audio_hook() {
+    if (g_audio_hook_installed) return g_audio_hook_ready;
+    ModInfo mi;
+    mi.name = "librtcsdk.so";
+    mi.base = 0;
+    mi.size = 0;
+    dl_iterate_phdr(find_mod_cb, &mi);
+    if (mi.base == 0) {
+        LOGE("OVT 音频 hook：未找到 librtcsdk.so 基址");
+        g_audio_hook_installed = true;
+        return false;
+    }
+    uintptr_t target = mi.base + RTC_UNPROTECT_CALL_OFF;
+    uintptr_t orig_fn = mi.base + RTC_UNPROTECT_FUNC_OFF;
+    uint32_t cur = 0;
+    memcpy(&cur, (void*)target, 4);
+    if (cur != RTC_UNPROTECT_CALL_ORIG) {
+        LOGE("OVT 音频 hook：调用点指令不匹配 base=%p cur=0x%08x expect=0x%08x",
+             (void*)mi.base, cur, RTC_UNPROTECT_CALL_ORIG);
+        g_audio_hook_installed = true;
+        return false;
+    }
+    void* island = alloc_exec_near(target);
+    if (!island) {
+        LOGE("OVT 音频 hook：±128MB 内分配跳板失败 base=%p", (void*)mi.base);
+        g_audio_hook_installed = true;
+        return false;
+    }
+    int64_t rel = (int64_t)((uintptr_t)island - target);
+    if (rel < -(1LL << 27) || rel >= (1LL << 27)) {
+        LOGE("OVT 音频 hook：跳板距离超限 rel=%lld", (long long)rel);
+        munmap(island, 4096);
+        g_audio_hook_installed = true;
+        return false;
+    }
+    g_orig_unprotect = (int (*)(void*, uint8_t*, int, int*))orig_fn;
+    uint32_t* code = (uint32_t*)island;
+    code[0] = 0x58000050u; // ldr x16, #8
+    code[1] = 0xD61F0200u; // br x16
+    uint64_t fn = (uint64_t)(uintptr_t)&hook_unprotect;
+    memcpy(&code[2], &fn, 8);
+    __builtin___clear_cache((char*)island, (char*)island + 16);
+
+    uintptr_t page = target & ~(uintptr_t)0xFFF;
+    if (mprotect((void*)page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        LOGE("OVT 音频 hook：mprotect 写权限失败 errno=%d", errno);
+        munmap(island, 4096);
+        g_audio_hook_installed = true;
+        return false;
+    }
+    uint32_t bl = 0x94000000u | (((uint32_t)(rel >> 2)) & 0x03FFFFFFu);
+    memcpy((void*)target, &bl, 4);
+    __builtin___clear_cache((char*)target, (char*)target + 4);
+    mprotect((void*)page, 4096, PROT_READ | PROT_EXEC);
+    g_audio_hook_installed = true;
+    g_audio_hook_ready = true;
+    LOGI("OVT 音频 hook 已安装 base=%p call=%p island=%p", (void*)mi.base, (void*)target, island);
+    return true;
+}
+
 static void* g_cbs[21];
 
 static void* find_ovt_sym(const char* name) {
@@ -477,6 +678,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInit(
         JNIEnv* env, jobject, jstring certDir, jstring logDir) {
     if (!load_ovt()) return -2001;
+    clear_audio_rtp();
+    install_audio_hook();
     char* cert = jstr_dup(env, certDir);
     char* logd = jstr_dup(env, logDir);
     size_t certLen = strlen(cert);
@@ -604,6 +807,47 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtRecvFrame(
 }
 
 extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtReadAudioRtp(
+        JNIEnv* env, jobject, jbyteArray out) {
+    if (!g_ovt_loaded) return 0;
+    pthread_mutex_lock(&g_ar_lock);
+    if (g_ar_count == 0 || out == nullptr) {
+        pthread_mutex_unlock(&g_ar_lock);
+        return 0;
+    }
+    int n = g_ar_len[g_ar_head];
+    jsize cap = env->GetArrayLength(out);
+    if (n <= 0 || n > cap) {
+        g_ar_head = (g_ar_head + 1) % AR_SLOTS;
+        g_ar_count--;
+        g_ar_dropped++;
+        pthread_mutex_unlock(&g_ar_lock);
+        return -1;
+    }
+    env->SetByteArrayRegion(out, 0, n, (const jbyte*)g_ar_data[g_ar_head]);
+    g_ar_head = (g_ar_head + 1) % AR_SLOTS;
+    g_ar_count--;
+    pthread_mutex_unlock(&g_ar_lock);
+    return n;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtAudioHookReady(JNIEnv*, jobject) {
+    return g_audio_hook_ready ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtAudioHookCounters(
+        JNIEnv* env, jobject, jlongArray out) {
+    jlong c[4];
+    c[0] = (jlong)__atomic_load_n(&g_ar_calls, __ATOMIC_RELAXED);
+    c[1] = (jlong)__atomic_load_n(&g_ar_pt100, __ATOMIC_RELAXED);
+    c[2] = (jlong)__atomic_load_n(&g_ar_enqueued, __ATOMIC_RELAXED);
+    c[3] = (jlong)__atomic_load_n(&g_ar_dropped, __ATOMIC_RELAXED);
+    env->SetLongArrayRegion(out, 0, 4, c);
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_my_bridge_com_aggmonitor_QiaoanNative_ovtStopP2P(JNIEnv*, jobject, jint handle) {
     if (!g_ovt_loaded || !p_ovt_stop_p2p) return -2010;
     return p_ovt_stop_p2p(handle);
@@ -620,5 +864,6 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtTerminate(JNIEnv*, jobject) {
     g_frame_w = 0;
     g_frame_h = 0;
     pthread_mutex_unlock(&g_frame_lock);
+    clear_audio_rtp();
     LOGI("OVT Terminate + Cleanup 完成");
 }
