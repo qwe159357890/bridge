@@ -102,8 +102,10 @@ class HejiaqinAdapter : AggAdapter {
         }
     }
 
-    /** 退出登录：丢弃会话与 JWT 缓存（保留账号密码供下次自动登录）。 */
+    /** 退出登录：丢弃会话、JWT 缓存与 GST nhe 缓存（保留账号密码供下次自动登录）。 */
     override fun logout(context: Context) {
+        GstLiveManager.stop()
+        AggPrefs.clearGstNheCache(context)
         synchronized(lock) {
             jsessionid = ""
             passId = ""
@@ -113,6 +115,26 @@ class HejiaqinAdapter : AggAdapter {
         }
         state = AggAccountState.NONE
         message = "未登录"
+    }
+
+    /**
+     * 供 GST 云端/relay 链路获取当前和家亲账号与 videoToken。
+     *
+     * @param forceRelogin true 时强制重走密码登录链（用于 videoToken 过期重试）
+     */
+    fun gstAuth(context: Context, forceRelogin: Boolean = false): Pair<String, String> {
+        if (forceRelogin) {
+            val cred = AggPrefs.loadCred(context, platform)
+            val user = cred["username"].orEmpty()
+            val pwd = cred["password"].orEmpty()
+            if (user.isBlank() || pwd.isBlank()) throw IllegalStateException("和家亲未配置账号密码")
+            doLoginChain(context, user, pwd)
+        } else {
+            ensureSession(context)
+        }
+        synchronized(lock) {
+            return username.ifBlank { savedUsername(context) } to videoToken
+        }
     }
 
     /** 内部：确保云链会话就绪（缺失时按凭据重登）。 */
@@ -127,6 +149,7 @@ class HejiaqinAdapter : AggAdapter {
 
     /** 内部：执行完整登录链（密码登录 → video token）。 */
     private fun doLoginChain(context: Context, user: String, pwd: String) {
+        DiagLog.i(TAG, "[和家亲] 登录链开始：${AggPrefs.maskedUser(user)}")
         synchronized(lock) {
             username = user
             jwtCache.clear()
@@ -136,8 +159,10 @@ class HejiaqinAdapter : AggAdapter {
             userId = ""
         }
         val sid = stepLogin(user, pwd)
+        DiagLog.i(TAG, "[和家亲] 步骤1 passwdLogin 成功（JSESSIONID=${sid.take(8)}…）")
         val pid = synchronized(lock) { passId }
         val token = stepVideoToken(user, sid, pid)
+        DiagLog.i(TAG, "[和家亲] 步骤2 loginByHJQToken 成功（videoToken 长度=${token.length}）")
         userId = user
         synchronized(lock) {
             jsessionid = sid
@@ -263,13 +288,19 @@ class HejiaqinAdapter : AggAdapter {
         val sid = synchronized(lock) { jsessionid }
         val out = mutableListOf<AggDevice>()
         try {
+            DiagLog.i(TAG, "[和家亲] andlink 换 key 开始")
             val key = andlinkLoginByKey(user, sid)
+            DiagLog.i(TAG, "[和家亲] andlink 换 key 成功（key 长度=${key.length}）")
             val devs = andlinkDevices(key)
+            DiagLog.i(TAG, "[和家亲] andlink 设备原始条目 ${devs.length()} 条")
             for (i in 0 until devs.length()) {
                 val d = devs.optJSONObject(i) ?: continue
                 val did = d.optString("id")
                 val sn = if (did.contains("-")) did.substringAfterLast("-") else ""
-                if (sn.isEmpty() || !sn.all { it.isDigit() }) continue
+                if (sn.isEmpty() || !sn.all { it.isDigit() }) {
+                    DiagLog.i(TAG, "[和家亲] 跳过非摄像头条目：id=$did desc=${d.optString("desc")}")
+                    continue
+                }
                 val name = d.optString("desc").ifBlank { "和家亲摄像头" }
                 val online = d.optBoolean("connected", false)
                 val typeSeg = did.split("-").getOrNull(1).orEmpty()
@@ -283,9 +314,10 @@ class HejiaqinAdapter : AggAdapter {
                         model = model,
                     )
                 )
+                DiagLog.i(TAG, "[和家亲] 设备：$name（SN=$sn，id=$did，type=$typeSeg，在线=$online，型号=$model）")
             }
         } catch (e: Exception) {
-            DiagLog.w(TAG, "[和家亲] andlink 设备查询失败：${e.message}")
+            DiagLog.e(TAG, "[和家亲] andlink 设备查询失败：${e.message}", e)
         }
         if (out.isEmpty()) {
             // 回退凭据里的默认单设备（如用户已配置 deviceSn）
@@ -344,9 +376,20 @@ class HejiaqinAdapter : AggAdapter {
     /** 和家亲支持 HTTP TS 实时观看。 */
     override val supportsLive: Boolean = true
 
-    /** 获取直播播放源：按设备签 JWT → accessxy 签直播券（MPEG-TS URL）。 */
+    /** 判断是否和家亲新款 GST-G360-CM（改用独立 relay 取流，komect 区域签发会报 BIND_RELATION_IS_NOT_EXIST）。 */
+    private fun isGstDevice(device: AggDevice): Boolean =
+        device.model == "GST-G360-CM" || device.deviceId == GST_SN
+
+    /** 获取直播播放源：GST 走独立 relay + 自研 MPEG-TS 本地转发；老款走 komect 直播券。 */
     override fun liveSource(context: Context, device: AggDevice): AggLiveSource? {
+        if (isGstDevice(device)) {
+            DiagLog.i(TAG, "[和家亲] GST 直播启动：${device.name}（SN=${device.deviceId}）")
+            val url = GstLiveManager.start(context, device)
+            DiagLog.i(TAG, "[和家亲] GST 直播本地播放地址已就绪：$url")
+            return AggLiveSource(AggLiveKind.MPEG_TS, url)
+        }
         ensureSession(context)
+        DiagLog.i(TAG, "[和家亲] 开始签直播券：${device.name}（SN=${device.deviceId}）")
         val (jwt, dcs) = jwtFor(context, device.deviceId)
         val mac = device.deviceId
         val ts = System.currentTimeMillis().toString()
@@ -369,9 +412,19 @@ class HejiaqinAdapter : AggAdapter {
         return AggLiveSource(AggLiveKind.MPEG_TS, flv)
     }
 
+    /** 停止直播会话：GST 本地 TS 转发会话需要显式关闭 relay 与编码器。 */
+    override fun stopLive(deviceId: String) {
+        DiagLog.i(TAG, "[和家亲] 请求停止直播会话：$deviceId")
+        GstLiveManager.stop()
+    }
+
     /** 按设备取区域 JWT 与 DCS 入口（24 小时缓存）。 */
     private fun jwtFor(context: Context, mac: String): Pair<String, String> {
-        synchronized(lock) { jwtCache[mac] }?.let { return it }
+        synchronized(lock) { jwtCache[mac] }?.let {
+            DiagLog.i(TAG, "[和家亲] 命中区域 JWT 缓存：SN=$mac")
+            return it
+        }
+        DiagLog.i(TAG, "[和家亲] 开始签发区域 JWT：SN=$mac")
         val token = synchronized(lock) { videoToken }
         val user = synchronized(lock) { username }.ifBlank { savedUsername(context) }
         val ts = System.currentTimeMillis().toString()
@@ -420,7 +473,9 @@ class HejiaqinAdapter : AggAdapter {
         )
         val d = JSONObject(text)
         if (d.optInt("code", -1) != 0) {
-            throw IllegalStateException("和家亲 getCameraRegionInfo 失败：${d.optString("msg").ifBlank { d.optString("code") }}")
+            val errText = "getCameraRegionInfo 失败：code=${d.optString("code")} msg=${d.optString("msg")} SN=$mac 响应=${text.take(200)}"
+            DiagLog.w(TAG, "[和家亲] $errText")
+            throw IllegalStateException(errText)
         }
         val data = d.optJSONObject("data") ?: throw IllegalStateException("和家亲区域信息为空")
         val jwt = data.optString("jwtToken")
@@ -428,6 +483,7 @@ class HejiaqinAdapter : AggAdapter {
         val dcs = data.optString("outerDcsUrl").ifBlank { DCS_BASE }
         val pair = jwt to dcs
         synchronized(lock) { jwtCache[mac] = pair }
+        DiagLog.i(TAG, "[和家亲] 区域 JWT 签发成功：SN=$mac dcs=$dcs 区域=${data.optString("regionName")}")
         return pair
     }
 
@@ -456,7 +512,20 @@ class HejiaqinAdapter : AggAdapter {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         for (dev in devices) {
+            if (isGstDevice(dev)) {
+                val anchor = sinceTs(dev.deviceId).let { if (it > 0) it else nowSec - 7 * 86400 }
+                DiagLog.i(TAG, "[和家亲] GST 设备告警走 nhe 事件接口：${dev.name}（SN=${dev.deviceId}）水位线=$anchor")
+                try {
+                    val gstMsgs = GstCloud.fetchGstAlarms(context, dev.deviceId, dev.name, anchor)
+                    out.addAll(gstMsgs)
+                    DiagLog.i(TAG, "[和家亲] GST 告警拉取完成：${dev.name} 新增 ${gstMsgs.size} 条")
+                } catch (e: Exception) {
+                    DiagLog.e(TAG, "[和家亲] GST 告警拉取失败（${dev.name}）：${e.message}", e)
+                }
+                continue
+            }
             val anchor = sinceTs(dev.deviceId).let { if (it > 0) it else nowSec - 7 * 86400 }
+            DiagLog.i(TAG, "[和家亲] 开始拉取告警：${dev.name}（SN=${dev.deviceId}）水位线=$anchor")
             var day = java.time.Instant.ofEpochSecond(anchor).atZone(zone).toLocalDate()
             while (!day.isAfter(today)) {
                 val from = day.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -522,6 +591,15 @@ class HejiaqinAdapter : AggAdapter {
         }
         DiagLog.i(TAG, "[和家亲] 告警拉取 ${out.size} 条")
         return out
+    }
+
+    /** GST 告警缩略图：云端缩略图接口持续 38054，改走 SD 卡远程回放截帧生成 JPEG。 */
+    override fun fetchMessageThumbnail(context: Context, message: AggMessage): ByteArray? {
+        if (message.platform != platform || !GstCloud.isGstSn(message.deviceId)) return null
+        DiagLog.i(TAG, "[和家亲] GST 告警缩略图生成：event=${message.msgId}（${message.startTime}）")
+        val bytes = GstSdThumbnail.fetch(context, message)
+        DiagLog.i(TAG, "[和家亲] GST 告警缩略图已生成：event=${message.msgId} 大小=${bytes.size}B")
+        return bytes
     }
 
     companion object {

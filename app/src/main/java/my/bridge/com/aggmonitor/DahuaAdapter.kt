@@ -104,6 +104,7 @@ class DahuaAdapter : AggAdapter {
 
     /** 内部：账号密码登录获取 access_token / salt / userId / companyId。 */
     private fun passwordLogin(context: Context, user: String, pwd: String) {
+        DiagLog.i(TAG, "[大华云联] 登录开始：${AggPrefs.maskedUser(user)}")
         val h = baseHeaders()
         val saltUrl = "$HOST/gateway/auth/user/getSalt?username=${AggCrypto.encRfc3986(user)}"
         val d = JSONObject(AggHttp.get(saltUrl, h, AggHttp.client))
@@ -111,6 +112,7 @@ class DahuaAdapter : AggAdapter {
         val saltVal = data.optString("salt")
         val random = data.optString("random")
         if (saltVal.isBlank() || random.isBlank()) throw IllegalStateException("大华 getSalt 缺少 salt/random")
+        DiagLog.i(TAG, "[大华云联] getSalt 成功（salt 长度=${saltVal.length}）")
         val a = AggCrypto.hmacMd5Hex(saltVal, pwd)
         val sign = AggCrypto.hmacMd5Hex(random, a)
         val tokenUrl = "$HOST/gateway/auth/oauth/token?username=${AggCrypto.encRfc3986(user)}" +
@@ -123,12 +125,14 @@ class DahuaAdapter : AggAdapter {
             )
         )
         if (res.optString("code") != "0") {
+            DiagLog.w(TAG, "[大华云联] oauth/token 失败：${res.toString().take(200)}")
             throw IllegalStateException("大华密码登录失败：${res.toString().take(160)}")
         }
         val rd = res.optJSONObject("data") ?: throw IllegalStateException("大华登录响应为空")
         val tok = rd.optString("access_token")
         val saltOut = rd.optString("salt")
         if (tok.isBlank()) throw IllegalStateException("大华登录未返回 access_token")
+        DiagLog.i(TAG, "[大华云联] oauth/token 成功：userId=${rd.opt("userId")} companyId=${rd.optString("companyId")}")
         synchronized(lock) {
             accessToken = tok
             salt = saltOut.ifBlank { saltVal }
@@ -227,19 +231,34 @@ class DahuaAdapter : AggAdapter {
             val sn = d.optString("deviceId")
             if (sn.isBlank()) continue
             val onlineStr = d.opt("status")?.toString() ?: d.opt("online")?.toString().orEmpty()
+            val online = onlineStr.lowercase() in setOf("1", "online", "true")
+            val statusTs = d.optString("lastStatusTimestamp").toLongOrNull() ?: 0L
+            val offlineStr = if (!online && statusTs > 0) {
+                runCatching {
+                    java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(statusTs))
+                }.getOrDefault("")
+            } else {
+                ""
+            }
             out.add(
                 AggDevice(
                     platform = platform,
                     deviceId = sn,
                     name = d.optString("deviceName").ifBlank { d.optString("name").ifBlank { "(未命名)" } },
-                    online = onlineStr.lowercase() in setOf("1", "online", "true"),
+                    online = online,
                     model = d.optString("deviceModel").ifBlank {
                         d.optString("model").ifBlank { d.optString("deviceType") }
                     },
+                    offlineTime = offlineStr,
                 )
             )
         }
-        DiagLog.i(TAG, "[大华云联] 设备列表 ${out.size} 台")
+        DiagLog.i(
+            TAG,
+            "[大华云联] 设备列表 ${out.size} 台（在线 ${out.count { it.online }}）：" +
+                out.joinToString("、") { "${it.name}(${it.deviceId})${if (it.online) "在线" else "离线"}" },
+        )
         return out
     }
 
@@ -254,7 +273,9 @@ class DahuaAdapter : AggAdapter {
             "&msgTypes=1&createStartTime=${enc(start.format(fmt))}&createEndTime=${enc(now.format(fmt))}" +
             "&alarmType=&userId=$uid&status="
         val r = callGateway("GET", urlPath)
-        return r.optJSONObject("data")?.optJSONArray("rows") ?: JSONArray()
+        val rows = r.optJSONObject("data")?.optJSONArray("rows") ?: JSONArray()
+        DiagLog.i(TAG, "[大华云联] messagePage 第 $page 页（days=$days）-> ${rows.length()} 条")
+        return rows
     }
 
     /** 拉取告警：messagePage 全局 feed 按设备归位并增量过滤。 */
@@ -272,6 +293,7 @@ class DahuaAdapter : AggAdapter {
         val minStart = starts.values.minOrNull() ?: (now - 7 * 86400)
         val days = (((now - minStart) / 86400).toInt() + 1).coerceIn(7, 90)
         val out = mutableListOf<AggMessage>()
+        DiagLog.i(TAG, "[大华云联] 开始拉取告警：目标设备 ${starts.size} 台（${starts.keys.joinToString("、")}）")
         val zone = ZoneId.systemDefault()
         val timeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         val done = mutableMapOf<String, Boolean>()
@@ -323,7 +345,7 @@ class DahuaAdapter : AggAdapter {
             if (rows.length() < limit) break
             page += 1
         }
-        DiagLog.i(TAG, "[大华云联] 告警拉取 ${out.size} 条")
+        DiagLog.i(TAG, "[大华云联] 告警拉取完成：${out.size} 条（翻页 $page 页）")
         return out
     }
 

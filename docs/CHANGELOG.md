@@ -22,6 +22,57 @@
 
 ---
 
+## 2026-12-17 · 📹 聚合监控落地与完善（v0.3.033~034）
+
+**节点意义**：主页顶部新增独立「聚合监控」页（与旧「监控」页**完全无关**，旧页代码/配置零改动），
+对照参考项目 `O:\pythonWork\NVR\client` 六平台聚合客户端完成账号、设备、告警与实时观看移植；
+v0.3.034 补齐和家亲新款 GST-G360-CM 直播/告警/缩略图、设备卡片交互与全链路诊断日志。
+
+**v0.3.033 · 聚合监控独立页首包（根治）**：
+- 新增 `app/.../aggmonitor/` 包与主页顶部 Tab（id=9，默认排在「监控」后，旧排序自动迁移）：
+  六平台账号登录/自动登录/设备列表（爱国者、大华云联、小翼管家、乔安智联、和家亲、千里眼）；
+- 五平台告警消息（SQLite 幂等落库 + 增量水位线 + 筛选 + 缩略图缓存；千里眼按免费原则不接告警）；
+- 实时观看：千里眼 relay RTSP（Media3 RTSP TCP）、和家亲老款 HTTP MPEG-TS；
+- 直播首帧抓取保存为设备封面并回填卡片。
+
+**v0.3.034 · 聚合监控完善 + GST 新款完整移植（根治）**：
+- **默认账号**：`AggDefaults` 内置六平台默认账号密码，首次启动预置并自动登录/登录框预填（含小翼管家 `Wzs951753+`）；
+  顶部平台筛选芯片登录成功后显示平台色浅底 + 描边 + ✓ 高亮。
+- **卡片交互**：长按设备卡片弹出对齐参考 `contextMenuEvent` 的菜单（刷新状态/查看封面/大华 Web 管理页说明/
+  千里眼获取 RTSP/设备信息与凭证/设置昵称/显示实际名称）；在线绿色描边、离线灰框+封面遮罩+最后离线时间差异化。
+- **日志**：全链路 `DiagLog`（`聚合监控` / `聚合监控[HTTP]` / `聚合监控[GST]`），HTTP 查询参数脱敏。
+- **和家亲 GST-G360-CM**：
+  - 新包 `GstProtocol/GstCloud/GstLive/GstSdThumbnail`：nhe oauth token 缓存/续期/third-auth、
+    relay TLS 登录 + StartLive + 15s Ping、MediaPackage 解析、自研 MPEG-TS 复用（PAT/PMT/PCR/PES）、
+    A-law→PCM→MediaCodec AAC→ADTS、本地 `127.0.0.1` HTTP TS → ExoPlayer；
+  - 告警改走 nhe `recently/list` + `timeline/event/list` 补齐真实时长；
+  - 缩略图走 relay SD 远程回放（ClientCmd type=1 → 收帧到目标时间 → type=2 停播排空）+
+    MediaCodec HEVC 解码 + ImageReader→JPEG（替代 PC 端 ffmpeg），全局串行 + 5 分钟失败负缓存；
+  - 修复点击「智能摄像头-2」误走 komect `getCameraRegionInfo` 报 `BIND_RELATION_IS_NOT_EXIST`（GST 不走该链）。
+
+**关键经验沉淀**：
+- **GST 新款与老款是两套链路，不能只看设备名**：GST-G360-CM 在 komect 区域接口会报 `9207 BIND_RELATION_IS_NOT_EXIST`，
+  必须按型号/SN 分流到 relay + nhe 栈；设备列表来自 andlink，真实在线/型号以 andlink 字段为准。
+- **自研 MPEG-TS 必须音视频统一 PTS 基准**：relay `f6` 毫秒时间戳为同一时钟；AAC 有 1024 样本编码前置延迟，
+  音频首帧 PTS 需补偿一帧，否则音画越播越不同步；PAT/PMT 每 0.5s 重发保证后接入播放器拿到节目表。
+- **Android 无 ffmpeg 的等价替代**：A-law 编码用 MediaCodec AAC-LC + 手拼 ADTS；HEVC 缩略图用 MediaCodec 解码 +
+  ImageReader YUV_420_888→NV21→JPEG；编码器/解码器失败要能自动降级并打日志。
+- **relay SD 回放并发会被拒**：同一设备必须串行（全局锁），停止后发送 type=2 并排空残留包，否则下次 `start_play:false`。
+- **对照参考客户端要逐字段移植签名与握手**：Accept-Sign 是 `hmac(key=raw, msg=sk)` 再 `hmac(key=inner, msg=sha256(body))`，
+  顺序与常规相反；relay 必须用独立 `ANDRC_` 标识防与手机 App 互斥。
+
+### 仓库同步锚点（v0.3.034 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道，含 v0.3.033~v0.3.034 全部聚合监控代码与文档） |
+| 更新通道产物（mbh） | `bridge-v0.3.034.apk`，sha256 `2BE4B5A57548E9E35E4514811C4F7E64020284A90BA5EA4F43EA5800730D9253`，65,468,646 字节 |
+| aapt 验证 | `versionCode=3034` / `versionName=0.3.034` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.034 后测试六平台与 GST） |
+
+---
+
 ## 2026-12-04 · 🔎 信息查询工具集落地（v0.3.030~032）
 
 **节点意义**：工具页新增 5 个信息查询工具——历史今天、今日金价、金价趋势、今日油价、天气预报，

@@ -4,9 +4,12 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +42,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import my.bridge.com.core.common.DiagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -109,6 +115,106 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
     var loginPlatform by remember { mutableStateOf<AggPlatform?>(null) }
     var playingDevice by remember { mutableStateOf<AggDevice?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    // 卡片长按菜单弹窗状态（设备信息/查看封面/设置昵称）
+    var nicknameDevice by remember { mutableStateOf<AggDevice?>(null) }
+    var coverDevice by remember { mutableStateOf<AggDevice?>(null) }
+    var infoDialog by remember { mutableStateOf<Pair<String, List<Pair<String, String>>>?>(null) }
+
+    // 卡片菜单动作处理（对齐参考项目 DeviceCard.contextMenuEvent 动作清单）
+    fun handleDeviceAction(action: DeviceMenuAction, dev: AggDevice) {
+        val displayName = AggPrefs.displayName(context, dev.platform, dev.deviceId, dev.name)
+        DiagLog.i(TAG, "卡片菜单操作：${action.label} -> ${dev.platform.label} $displayName（${dev.deviceId}）")
+        when (action) {
+            DeviceMenuAction.REFRESH_STATUS -> scope.launch {
+                val ad = AggMonitorStore.adapter(dev.platform)
+                if (ad.state != AggAccountState.ONLINE) {
+                    Toast.makeText(context, "「${dev.platform.label}」平台未登录，请先登录", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val before = dev.online
+                Toast.makeText(context, "正在刷新「$displayName」在线状态…", Toast.LENGTH_SHORT).show()
+                AggMonitorStore.refreshPlatform(context, dev.platform)
+                val updated = AggMonitorStore.devices[dev.platform]?.firstOrNull { it.deviceId == dev.deviceId }
+                if (updated == null) {
+                    DiagLog.w(TAG, "刷新状态：账号下已查不到 $displayName（${dev.deviceId}）")
+                    Toast.makeText(context, "账号下已查不到该设备（可能已被移除）", Toast.LENGTH_SHORT).show()
+                } else if (updated.online) {
+                    DiagLog.i(TAG, "刷新状态：$displayName 已上线（before=$before）")
+                    Toast.makeText(context, "「$displayName」已上线 ✓", Toast.LENGTH_SHORT).show()
+                } else {
+                    val ot = updated.offlineTime
+                    DiagLog.i(TAG, "刷新状态：$displayName 仍离线（最后离线=$ot）")
+                    Toast.makeText(
+                        context,
+                        "「$displayName」仍在离线" + if (ot.isNotBlank()) "（最后离线 $ot）" else "",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            DeviceMenuAction.VIEW_COVER -> coverDevice = dev
+            DeviceMenuAction.OPEN_WEB_UI -> infoDialog = "设备管理页" to listOf(
+                "设备" to displayName,
+                "说明" to "大华 Web 管理页需通过 Tou 隧道（P2PDll）映射本地端口实现，Android 端暂未接入；可先在参考 PC 客户端使用该功能。",
+            )
+            DeviceMenuAction.FETCH_RTSP -> scope.launch {
+                val ad = AggMonitorStore.adapter(dev.platform)
+                if (!ad.supportsLive) {
+                    Toast.makeText(context, "该平台暂不支持获取 RTSP 地址", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                Toast.makeText(context, "正在获取 RTSP 地址…", Toast.LENGTH_SHORT).show()
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { ad.liveSource(context, dev)?.url.orEmpty() }
+                }
+                result.onSuccess { url ->
+                    if (url.isBlank()) {
+                        Toast.makeText(context, "未获取到 RTSP 地址", Toast.LENGTH_SHORT).show()
+                    } else {
+                        DiagLog.i(TAG, "RTSP 地址已获取（长度=${url.length}）：$displayName")
+                        infoDialog = "千里眼 RTSP 地址" to listOf(
+                            "设备" to displayName,
+                            "RTSP 地址" to url,
+                            "说明" to "取流票据约 1 小时，超期后重新长按设备卡片获取即可",
+                        )
+                    }
+                }.onFailure { e ->
+                    DiagLog.e(TAG, "获取 RTSP 地址失败（$displayName）：${e.message}", e)
+                    Toast.makeText(context, "获取 RTSP 地址失败：${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            DeviceMenuAction.DEVICE_INFO -> {
+                val nick = AggPrefs.nickname(context, dev.platform, dev.deviceId)
+                val rows = mutableListOf(
+                    "平台" to dev.platform.label,
+                    "设备标识" to dev.deviceId,
+                    "实际名称" to dev.name,
+                    "自定义昵称" to nick.ifBlank { "（未设置）" },
+                    "设备型号" to dev.model.ifBlank { "（未知）" },
+                    "在线状态" to (
+                        if (dev.online) "在线" else "离线" +
+                            if (dev.offlineTime.isNotBlank()) "（最后离线 ${dev.offlineTime}）" else ""
+                        ),
+                )
+                if (dev.platform == AggPlatform.DAHUA) {
+                    rows += "凭证说明" to "playInfo 解密与 Tou 隧道凭据需大华原生库，Android 端暂未接入"
+                }
+                if (dev.platform == AggPlatform.QLY) {
+                    rows += "设备凭证" to if (dev.deviceToken.isNotBlank()) "deviceToken 已缓存（${dev.deviceToken.length} 位，不展开）" else "deviceToken 缺失，请刷新设备列表"
+                }
+                if (dev.platform == AggPlatform.HEJIAQIN) {
+                    rows += "型号分支" to if (dev.model == "GST-G360-CM") "新款 GST-G360-CM（独立 relay + 自研 MPEG-TS 直播；告警走 nhe 事件，缩略图走 SD 回放截帧）" else "老款 CM2P-S（komect 直播券 TS）"
+                }
+                infoDialog = "设备信息与凭证" to rows
+            }
+            DeviceMenuAction.SET_NICKNAME -> nicknameDevice = dev
+            DeviceMenuAction.SHOW_REAL_NAME -> infoDialog = "实际名称" to listOf(
+                "平台" to dev.platform.label,
+                "设备标识" to dev.deviceId,
+                "实际名称" to dev.name,
+                "自定义昵称" to AggPrefs.nickname(context, dev.platform, dev.deviceId).ifBlank { "（未设置）" },
+            )
+        }
+    }
 
     // 首次进入自动登录已保存凭据的平台（各平台并发、互不阻塞）
     LaunchedEffect(Unit) {
@@ -157,6 +263,7 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                 IconButton(onClick = {
                     if (!refreshing) {
                         refreshing = true
+                        DiagLog.i(TAG, "用户点击顶栏刷新：刷新全部平台设备列表")
                         scope.launch {
                             try {
                                 AggMonitorStore.refreshAll(context)
@@ -172,7 +279,10 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
-                IconButton(onClick = { showAccounts = true }) {
+                IconButton(onClick = {
+                    DiagLog.i(TAG, "用户打开账号管理面板")
+                    showAccounts = true
+                }) {
                     Icon(
                         Icons.Filled.AccountCircle,
                         contentDescription = "账号管理",
@@ -181,8 +291,9 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                 }
             }
 
-            // 平台筛选芯片（全部 + 六平台）
+            // 平台筛选芯片（全部 + 六平台；已登录平台显示彩色描边/底色/✓ 高亮）
             val order = AggPrefs.platformOrder(context)
+            val snapshots = AggMonitorStore.snapshots
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -191,11 +302,18 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChipItem("全部", selected = filter.isBlank(), color = BrandBlue) {
+                    if (filter.isNotBlank()) DiagLog.i(TAG, "筛选平台：全部")
                     filter = ""
                     AggPrefs.savePlatformFilter(context, "")
                 }
                 order.forEach { p ->
-                    FilterChipItem(p.label, selected = filter == p.id, color = p.color) {
+                    FilterChipItem(
+                        label = p.label,
+                        selected = filter == p.id,
+                        color = p.color,
+                        loggedIn = snapshots[p]?.state == AggAccountState.ONLINE,
+                    ) {
+                        if (filter != p.id) DiagLog.i(TAG, "筛选平台：${p.label}")
                         filter = p.id
                         AggPrefs.savePlatformFilter(context, p.id)
                     }
@@ -208,7 +326,12 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                     val selected = currentTab == index
                     Column(
                         modifier = Modifier
-                            .clickable { if (currentTab != index) currentTab = index }
+                            .clickable {
+                                if (currentTab != index) {
+                                    DiagLog.i(TAG, "切换二级 Tab → $title")
+                                    currentTab = index
+                                }
+                            }
                             .padding(horizontal = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -240,6 +363,8 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                         context = context,
                         filter = filter,
                         onPlay = { dev ->
+                            val displayName = AggPrefs.displayName(context, dev.platform, dev.deviceId, dev.name)
+                            DiagLog.i(TAG, "点击设备卡片：${dev.platform.label} $displayName（${dev.deviceId}，在线=${dev.online}，型号=${dev.model}）")
                             if (AggMonitorStore.adapter(dev.platform).supportsLive) {
                                 playingDevice = dev
                             } else {
@@ -250,6 +375,7 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                                 ).show()
                             }
                         },
+                        onAction = { action, dev -> handleDeviceAction(action, dev) },
                     )
                     1 -> MessagesContent(context = context, filter = filter, scope = scope)
                 }
@@ -265,7 +391,11 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                     .zIndex(2f)
                     .background(Color.Black),
             ) {
-                AggLivePlayer(device = pd, onClose = { playingDevice = null })
+                AggLivePlayer(
+                    device = pd,
+                    title = AggPrefs.displayName(context, pd.platform, pd.deviceId, pd.name),
+                    onClose = { playingDevice = null },
+                )
             }
         }
     }
@@ -291,17 +421,215 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
             onSuccess = { loginPlatform = null },
         )
     }
+
+    // 卡片菜单：设置昵称弹窗
+    nicknameDevice?.let { dev ->
+        NicknameDialog(context = context, dev = dev, onDismiss = { nicknameDevice = null })
+    }
+
+    // 卡片菜单：查看封面弹窗
+    coverDevice?.let { dev ->
+        CoverDialog(
+            context = context,
+            dev = dev,
+            coverVersion = AggMonitorStore.coverVersion,
+            onDismiss = { coverDevice = null },
+        )
+    }
+
+    // 卡片菜单：通用键值信息弹窗（设备信息与凭证 / 实际名称 / RTSP 地址 / 设备管理页说明）
+    infoDialog?.let { (title, rows) ->
+        AggInfoDialog(title = title, rows = rows, onDismiss = { infoDialog = null })
+    }
 }
 
-/** 平台筛选芯片（自定义轻量样式，避免依赖额外组件）。 */
+/** 设备卡片长按菜单动作（对齐参考项目 DeviceCard.contextMenuEvent）。 */
+private enum class DeviceMenuAction(val label: String) {
+    REFRESH_STATUS("刷新状态"),
+    VIEW_COVER("查看封面"),
+    OPEN_WEB_UI("浏览器打开设备管理页"),
+    FETCH_RTSP("获取 RTSP 地址"),
+    DEVICE_INFO("设备信息与凭证"),
+    SET_NICKNAME("设置昵称"),
+    SHOW_REAL_NAME("显示实际名称"),
+}
+
+/** 按参考项目规则生成某设备卡片的菜单动作列表。 */
+private fun menuActionsFor(device: AggDevice): List<DeviceMenuAction> {
+    val items = mutableListOf(DeviceMenuAction.REFRESH_STATUS, DeviceMenuAction.VIEW_COVER)
+    if (device.platform == AggPlatform.DAHUA) items.add(DeviceMenuAction.OPEN_WEB_UI)
+    if (device.platform == AggPlatform.QLY) items.add(DeviceMenuAction.FETCH_RTSP)
+    items += DeviceMenuAction.DEVICE_INFO
+    items += DeviceMenuAction.SET_NICKNAME
+    items += DeviceMenuAction.SHOW_REAL_NAME
+    return items
+}
+
+/** 卡片角标简称（对齐参考项目 _card_short：大华/乔安/小翼用简称，其余用平台名）。 */
+private fun cardShortLabel(platform: AggPlatform): String = when (platform) {
+    AggPlatform.DAHUA -> "大华"
+    AggPlatform.QIAOAN -> "乔安"
+    AggPlatform.XIAOYI -> "小翼"
+    else -> platform.label
+}
+
+/** 通用键值信息弹窗：逐行展示键值 + 一键复制全部。 */
 @Composable
-private fun FilterChipItem(label: String, selected: Boolean, color: Color, onClick: () -> Unit) {
+private fun AggInfoDialog(title: String, rows: List<Pair<String, String>>, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                rows.forEach { (k, v) ->
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        Text(k, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(v, fontSize = 13.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val text = rows.joinToString("\n") { "${it.first}：${it.second}" }
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(title, text))
+                Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
+                DiagLog.i(TAG, "弹窗内容已复制到剪贴板：$title（${text.length} 字符）")
+            }) { Text("复制全部") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/** 查看封面弹窗：读取本地封面缓存放大展示。 */
+@Composable
+private fun CoverDialog(context: Context, dev: AggDevice, coverVersion: Int, onDismiss: () -> Unit) {
+    val file = remember(dev.platform, dev.deviceId, coverVersion) {
+        AggPrefs.coverFile(context, dev.platform, dev.deviceId)
+    }
+    val lastMod = remember(coverVersion, file.path) {
+        if (file.exists()) file.lastModified() else 0L
+    }
+    val bmp by produceState<ImageBitmap?>(initialValue = null, file.path, lastMod) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+            }.getOrNull()
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                "查看封面 · ${AggPrefs.displayName(context, dev.platform, dev.deviceId, dev.name)}",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val b = bmp
+                if (b != null) {
+                    Image(
+                        bitmap = b,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                    )
+                } else {
+                    Text(
+                        "暂无封面\n进入实时观看后会自动保存首帧作为设备封面",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 18.sp,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/** 设置昵称弹窗：留空提交 = 清除昵称恢复实际名称。 */
+@Composable
+private fun NicknameDialog(context: Context, dev: AggDevice, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(AggPrefs.nickname(context, dev.platform, dev.deviceId)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("设置昵称", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column {
+                Text(
+                    "设备：${dev.name}\n标识：${dev.deviceId}（云端改名不影响昵称映射）\n留空提交 = 清除昵称恢复原名",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 16.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("自定义昵称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                AggPrefs.setNickname(context, dev.platform, dev.deviceId, text)
+                AggMonitorStore.onNicknameChanged()
+                DiagLog.i(TAG, "设置昵称：${dev.platform.label} ${dev.deviceId} -> '${text.trim()}'")
+                Toast.makeText(
+                    context,
+                    if (text.trim().isEmpty()) "已清除昵称" else "昵称已保存",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                onDismiss()
+            }) { Text("确定") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+/**
+ * 筛选芯片（自定义轻量样式）。
+ *
+ * 平台芯片支持三态：默认灰（未登录）、已登录（平台色浅底 + 描边 + 文字激活 + 末尾 ✓）、
+ * 选中（更强底色 + 平台色描边）。消息类型芯片只用默认/选中两态。
+ */
+@Composable
+private fun FilterChipItem(
+    label: String,
+    selected: Boolean,
+    color: Color,
+    loggedIn: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val active = selected || loggedIn
+    val bgColor = when {
+        selected -> color.copy(alpha = 0.20f)
+        loggedIn -> color.copy(alpha = 0.10f)
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val borderColor = when {
+        selected -> color
+        loggedIn -> color.copy(alpha = 0.55f)
+        else -> Color.Transparent
+    }
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (selected) color.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-            )
+            .clip(shape)
+            .background(bgColor, shape)
+            .border(1.dp, borderColor, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -310,7 +638,7 @@ private fun FilterChipItem(label: String, selected: Boolean, color: Color, onCli
             modifier = Modifier
                 .size(7.dp)
                 .background(
-                    if (selected) color else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    if (active) color else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                     CircleShape,
                 ),
         )
@@ -318,9 +646,18 @@ private fun FilterChipItem(label: String, selected: Boolean, color: Color, onCli
         Text(
             label,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            color = if (selected) color else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+            color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (loggedIn) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                "✓",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = color,
+            )
+        }
     }
 }
 
@@ -336,12 +673,14 @@ private fun DeviceListContent(
     context: Context,
     filter: String,
     onPlay: (AggDevice) -> Unit,
+    onAction: (DeviceMenuAction, AggDevice) -> Unit,
 ) {
     val order = AggPrefs.platformOrder(context)
     val devicesMap = AggMonitorStore.devices
     val snapshots = AggMonitorStore.snapshots
     val loading = AggMonitorStore.loadingPlatforms
     val coverVersion = AggMonitorStore.coverVersion
+    val nicknameVersion = AggMonitorStore.nicknameVersion
     val shown = if (filter.isBlank()) order else order.filter { it.id == filter }
     val allDevices = shown.flatMap { devicesMap[it].orEmpty() }
     val onlineCount = allDevices.count { it.online }
@@ -425,7 +764,9 @@ private fun DeviceListContent(
                             context = context,
                             device = dev,
                             coverVersion = coverVersion,
+                            nicknameVersion = nicknameVersion,
                             onClick = { onPlay(dev) },
+                            onAction = onAction,
                         )
                     }
                 }
@@ -471,17 +812,26 @@ private fun PlatformHeader(
 }
 
 /**
- * 设备卡片：封面图（本地首帧缓存）+ 平台角标 + 在线点 + 设备名/型号。
- *
- * 封面文件发生变化（coverVersion 自增）时重新解码，实现直播首帧回填。
+ * 设备卡片（对齐参考项目 DeviceCard）：
+ * - 在线：绿色描边 + 正常封面 + 绿色「● 在线」状态文字；
+ * - 离线：灰色描边 + 封面深色遮罩「设备离线 / 最后离线 xx」+ 灰色「● 离线」+ 标题变灰；
+ * - 单击进入实时观看，长按弹出右键菜单（刷新状态/查看封面/平台专属/设备信息/设置昵称/显示实际名称）；
+ * - 封面文件变化（coverVersion 自增）或昵称变化（nicknameVersion 自增）时自动刷新。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AggDeviceCard(
     context: Context,
     device: AggDevice,
     coverVersion: Int,
+    nicknameVersion: Int,
     onClick: () -> Unit,
+    onAction: (DeviceMenuAction, AggDevice) -> Unit,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val displayName = remember(device.platform, device.deviceId, device.name, nicknameVersion) {
+        AggPrefs.displayName(context, device.platform, device.deviceId, device.name)
+    }
     val coverFile = remember(device.platform, device.deviceId) {
         AggPrefs.coverFile(context, device.platform, device.deviceId)
     }
@@ -500,68 +850,138 @@ private fun AggDeviceCard(
             }.getOrNull()
         }
     }
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onClick),
-    ) {
-        Box(
+    val shape = RoundedCornerShape(12.dp)
+    val onlineColor = Color(0xFF34C77B)
+    val offlineColor = Color(0xFF9AA1AC)
+    Box {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .background(Color(0xFF10141A)),
-        ) {
-            val bmp = cover
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = device.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                .clip(shape)
+                .background(
+                    if (device.online) MaterialTheme.colorScheme.surfaceVariant
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    shape,
                 )
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂无封面", color = Color(0xFF8A919F), fontSize = 12.sp)
-                }
-            }
-            // 左上平台角标
-            Text(
-                device.platform.label,
-                color = Color.White,
-                fontSize = 10.sp,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .background(device.platform.color, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-            // 右上在线状态点
+                .border(
+                    if (device.online) 1.5.dp else 1.dp,
+                    if (device.online) onlineColor else Color(0xFFB8BFC9),
+                    shape,
+                )
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = {
+                        DiagLog.i(TAG, "长按设备卡片：${device.platform.label} $displayName（${device.deviceId}）")
+                        menuOpen = true
+                    },
+                ),
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .size(8.dp)
-                    .background(
-                        if (device.online) Color(0xFF34C77B) else Color(0xFF9AA1AC),
-                        CircleShape,
-                    ),
-            )
-        }
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-            Text(
-                device.name,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (device.model.isNotBlank()) {
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(Color(0xFF10141A)),
+            ) {
+                val bmp = cover
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("暂无封面", color = Color(0xFF8A919F), fontSize = 12.sp)
+                    }
+                }
+                // 离线遮罩：深色半透明覆盖封面 + 居中提示（一眼区分在线/离线）
+                if (!device.online) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(Color(0xB3000000)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                "设备离线",
+                                color = Color(0xFFE6EAF0),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            if (device.offlineTime.isNotBlank()) {
+                                Text(
+                                    "最后离线 ${device.offlineTime}",
+                                    color = Color(0xFFB7C0CC),
+                                    fontSize = 10.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+                // 左上平台角标（简称）
                 Text(
-                    device.model,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    cardShortLabel(device.platform),
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .background(device.platform.color, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        displayName,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (device.online) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (device.online) "● 在线" else "● 离线",
+                        fontSize = 11.sp,
+                        color = if (device.online) onlineColor else offlineColor,
+                    )
+                }
+                if (device.model.isNotBlank()) {
+                    Text(
+                        device.model,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        // 卡片长按菜单（每一项之间加分隔线，对齐参考项目右键菜单）
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            val actions = menuActionsFor(device)
+            actions.forEachIndexed { index, action ->
+                if (index > 0) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(action.label, fontSize = 13.sp) },
+                    onClick = {
+                        menuOpen = false
+                        onAction(action, device)
+                    },
                 )
             }
         }
@@ -737,18 +1157,9 @@ private fun AggMessageThumb(
     val bmp by produceState<ImageBitmap?>(initialValue = null, file.path, url) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                if (!file.exists() && url.isNotBlank()) {
-                    val bytes = AggHttp.getBytes(
-                        url,
-                        mapOf("User-Agent" to "okhttp/4.9.3"),
-                        AggHttp.trustAllClient,
-                    )
-                    if (bytes.isNotEmpty()) {
-                        file.parentFile?.mkdirs()
-                        file.writeBytes(bytes)
-                    }
-                }
-                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+                val f = AggMonitorStore.ensureThumbnail(context, msg)
+                    ?: file.takeIf { it.exists() }
+                if (f != null && f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
             }.getOrNull()
         }
     }
@@ -787,7 +1198,9 @@ private fun MessageDetailDialog(context: Context, msg: AggMessage, onDismiss: ()
     val bmp by produceState<ImageBitmap?>(initialValue = null, file.path) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+                val f = AggMonitorStore.ensureThumbnail(context, msg)
+                    ?: file.takeIf { it.exists() }
+                if (f != null && f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
             }.getOrNull()
         }
     }
@@ -814,11 +1227,16 @@ private fun MessageDetailDialog(context: Context, msg: AggMessage, onDismiss: ()
                             .clip(RoundedCornerShape(8.dp)),
                     )
                     Spacer(Modifier.height(8.dp))
-                } else if (msg.thumbnail.isNotBlank()) {
+                } else if (msg.thumbnail.isNotBlank() || msg.platform == AggPlatform.HEJIAQIN) {
                     Text(
-                        "缩略图加载失败或为加密图片",
+                        if (msg.platform == AggPlatform.HEJIAQIN && msg.deviceId == GstCloud.GST_SN) {
+                            "缩略图暂未生成（可能该时段无录像/未插卡，稍后重试）"
+                        } else {
+                            "缩略图加载失败或为加密图片"
+                        },
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(8.dp))
                 }
@@ -963,8 +1381,12 @@ private fun AggLoginDialog(
 ) {
     val scope = rememberCoroutineScope()
     val savedCred = remember(platform) { AggPrefs.loadCred(context, platform) }
-    var username by remember { mutableStateOf(savedCred["username"].orEmpty()) }
-    var password by remember { mutableStateOf("") }
+    var username by remember {
+        mutableStateOf(savedCred["username"].orEmpty().ifBlank { AggDefaults.USERNAME })
+    }
+    var password by remember {
+        mutableStateOf(savedCred["password"].orEmpty().ifBlank { AggDefaults.password(platform) })
+    }
     var remember by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

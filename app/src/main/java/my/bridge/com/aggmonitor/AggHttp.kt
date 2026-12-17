@@ -5,6 +5,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import my.bridge.com.core.common.DiagLog
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
@@ -56,18 +57,59 @@ object AggHttp {
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
+    private const val LOG_TAG = "聚合监控[HTTP]"
+
+    /** 脱敏 URL：对 token/sign/password/key 类查询参数值打码，避免日志泄露凭据。 */
+    private fun safeUrl(url: String): String {
+        val idx = url.indexOf('?')
+        if (idx < 0) return url
+        val base = url.substring(0, idx)
+        val query = url.substring(idx + 1)
+        val masked = query.split('&').joinToString("&") { part ->
+            val k = part.substringBefore('=')
+            val kl = k.lowercase()
+            if (kl.contains("token") || kl.contains("sign") || kl.contains("pass") ||
+                kl.contains("key") || kl.contains("extra")
+            ) {
+                "$k=***"
+            } else {
+                part
+            }
+        }
+        return "$base?$masked"
+    }
+
+    /** 统一记录请求失败日志（带异常与耗时）。 */
+    private fun logFailure(method: String, url: String, started: Long, e: Exception): Nothing {
+        val cost = System.currentTimeMillis() - started
+        DiagLog.e(LOG_TAG, "请求失败 $method ${safeUrl(url)} 耗时${cost}ms：${e.message}", e)
+        throw if (e is AggHttpException) e else AggHttpException("请求异常：${e.message}")
+    }
+
     /** 发送 GET 请求返回响应文本（非 2xx 抛异常）。 */
     fun get(
         url: String,
         headers: Map<String, String> = emptyMap(),
         httpClient: OkHttpClient = client,
     ): String {
+        val started = System.currentTimeMillis()
         val builder = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> builder.header(k, v) }
-        httpClient.newCall(builder.build()).execute().use { resp ->
-            val text = resp.body?.string() ?: ""
-            if (!resp.isSuccessful) throw AggHttpException("HTTP ${resp.code}：${text.take(160)}")
-            return text
+        try {
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                val text = resp.body?.string() ?: ""
+                val cost = System.currentTimeMillis() - started
+                if (!resp.isSuccessful) {
+                    DiagLog.w(LOG_TAG, "GET ${safeUrl(url)} HTTP ${resp.code} 耗时${cost}ms 响应=${text.take(200)}")
+                    throw AggHttpException("HTTP ${resp.code}：${text.take(160)}")
+                }
+                DiagLog.i(LOG_TAG, "GET ${safeUrl(url)} -> ${resp.code} 耗时${cost}ms 长度${text.length}")
+                return text
+            }
+        } catch (e: AggHttpException) {
+            throw e
+        } catch (e: Exception) {
+            logFailure("GET", url, started, e)
         }
     }
 
@@ -79,13 +121,25 @@ object AggHttp {
         httpClient: OkHttpClient = client,
         contentType: String = "application/json;charset=utf-8",
     ): String {
+        val started = System.currentTimeMillis()
         val builder = Request.Builder().url(url)
             .post(body.toRequestBody(contentType.toMediaType()))
         headers.forEach { (k, v) -> builder.header(k, v) }
-        httpClient.newCall(builder.build()).execute().use { resp ->
-            val text = resp.body?.string() ?: ""
-            if (!resp.isSuccessful) throw AggHttpException("HTTP ${resp.code}：${text.take(160)}")
-            return text
+        try {
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                val text = resp.body?.string() ?: ""
+                val cost = System.currentTimeMillis() - started
+                if (!resp.isSuccessful) {
+                    DiagLog.w(LOG_TAG, "POST ${safeUrl(url)} HTTP ${resp.code} 耗时${cost}ms 响应=${text.take(200)}")
+                    throw AggHttpException("HTTP ${resp.code}：${text.take(160)}")
+                }
+                DiagLog.i(LOG_TAG, "POST ${safeUrl(url)} -> ${resp.code} 耗时${cost}ms 长度${text.length}（请求体${body.length}字符）")
+                return text
+            }
+        } catch (e: AggHttpException) {
+            throw e
+        } catch (e: Exception) {
+            logFailure("POST", url, started, e)
         }
     }
 
@@ -95,12 +149,24 @@ object AggHttp {
         headers: Map<String, String> = emptyMap(),
         httpClient: OkHttpClient = client,
     ): ByteArray {
+        val started = System.currentTimeMillis()
         val builder = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> builder.header(k, v) }
-        httpClient.newCall(builder.build()).execute().use { resp ->
-            val bytes = resp.body?.bytes() ?: ByteArray(0)
-            if (!resp.isSuccessful) throw AggHttpException("HTTP ${resp.code}")
-            return bytes
+        try {
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                val cost = System.currentTimeMillis() - started
+                if (!resp.isSuccessful) {
+                    DiagLog.w(LOG_TAG, "GET(字节) ${safeUrl(url)} HTTP ${resp.code} 耗时${cost}ms")
+                    throw AggHttpException("HTTP ${resp.code}")
+                }
+                DiagLog.i(LOG_TAG, "GET(字节) ${safeUrl(url)} -> ${resp.code} 耗时${cost}ms 长度${bytes.size}B")
+                return bytes
+            }
+        } catch (e: AggHttpException) {
+            throw e
+        } catch (e: Exception) {
+            logFailure("GET(字节)", url, started, e)
         }
     }
 

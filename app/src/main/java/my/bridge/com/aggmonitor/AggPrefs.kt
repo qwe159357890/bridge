@@ -28,9 +28,23 @@ object AggPrefs {
     private fun sp(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
 
-    /** 读取指定平台的凭据字典（缺失或损坏返回空字典，按未配置处理）。 */
+    /**
+     * 首次启动预置六平台默认账号凭据（仅当该平台尚无凭据键时写入，不覆盖用户自定义账号）。
+     */
+    fun seedDefaultsIfMissing(context: Context) {
+        val prefs = sp(context)
+        AggPlatform.entries.forEach { p ->
+            val key = CRED_PREFIX + p.id
+            if (!prefs.contains(key)) {
+                saveCred(context, p, AggDefaults.cred(p))
+            }
+        }
+    }
+
+    /** 读取指定平台的凭据字典（缺失时回退内置默认凭据，损坏返回空字典按未配置处理）。 */
     fun loadCred(context: Context, platform: AggPlatform): Map<String, String> {
-        val raw = sp(context).getString(CRED_PREFIX + platform.id, null) ?: return emptyMap()
+        val raw = sp(context).getString(CRED_PREFIX + platform.id, null)
+            ?: return AggDefaults.cred(platform)
         return runCatching {
             val obj = JSONObject(raw)
             val out = linkedMapOf<String, String>()
@@ -113,4 +127,58 @@ object AggPrefs {
     /** 取指定告警消息缩略图缓存文件（不保证已存在）。 */
     fun thumbFile(context: Context, platform: AggPlatform, msgId: String): File =
         File(thumbDir(context), "${platform.id}_${safeId(msgId)}.jpg")
+
+    // ---- 自定义设备昵称（对齐参考项目 nicknames.py：键 = 平台 + 稳定设备标识） ----
+
+    private const val KEY_NICKNAMES = "device_nicknames"
+
+    /** 读取自定义昵称（未设置返回空串）。 */
+    fun nickname(context: Context, platform: AggPlatform, deviceId: String): String {
+        val raw = sp(context).getString(KEY_NICKNAMES, null) ?: return ""
+        return runCatching {
+            JSONObject(raw).optJSONObject(platform.id)?.optString(deviceId).orEmpty()
+        }.getOrDefault("")
+    }
+
+    /** 设置/清除自定义昵称（空串 = 清除，恢复实际名称）。 */
+    fun setNickname(context: Context, platform: AggPlatform, deviceId: String, nicknameIn: String) {
+        val raw = sp(context).getString(KEY_NICKNAMES, null)
+        val root = runCatching { if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw) }
+            .getOrDefault(JSONObject())
+        val plat = root.optJSONObject(platform.id) ?: JSONObject()
+        val nick = nicknameIn.trim()
+        if (nick.isNotEmpty()) {
+            plat.put(deviceId, nick)
+        } else {
+            plat.remove(deviceId)
+        }
+        root.put(platform.id, plat)
+        sp(context).edit().putString(KEY_NICKNAMES, root.toString()).apply()
+    }
+
+    /** 设备显示名：自定义昵称优先，其次原名，再兜底设备 ID（对齐参考项目 display_name）。 */
+    fun displayName(context: Context, platform: AggPlatform, deviceId: String, original: String): String {
+        val nick = nickname(context, platform, deviceId)
+        return nick.ifBlank { original.ifBlank { deviceId } }
+    }
+
+    // ---- GST nhe 会话缓存（对齐参考项目 session_cache.json：防频繁重登顶掉手机 App） ----
+
+    private const val KEY_GST_NHE = "gst_nhe_cache"
+
+    /** 读取 GST nhe 会话缓存（缺失/损坏返回 null）。 */
+    fun gstNheCache(context: Context): JSONObject? {
+        val raw = sp(context).getString(KEY_GST_NHE, null) ?: return null
+        return runCatching { JSONObject(raw) }.getOrNull()
+    }
+
+    /** 保存 GST nhe 会话缓存（token/refreshToken/expireAt/unifiedId）。 */
+    fun saveGstNheCache(context: Context, obj: JSONObject) {
+        sp(context).edit().putString(KEY_GST_NHE, obj.toString()).apply()
+    }
+
+    /** 清除 GST nhe 会话缓存（和家亲退出登录/换账号时调用）。 */
+    fun clearGstNheCache(context: Context) {
+        sp(context).edit().remove(KEY_GST_NHE).apply()
+    }
 }

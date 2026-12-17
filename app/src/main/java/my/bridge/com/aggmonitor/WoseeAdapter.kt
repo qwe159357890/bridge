@@ -101,14 +101,17 @@ class WoseeAdapter : AggAdapter {
 
     /** 内部：调用 /v2/user/login。 */
     private fun doLogin(context: Context, username: String, password: String) {
+        DiagLog.i(TAG, "[爱国者] 请求开放接口登录：${AggPrefs.maskedUser(username)}")
         val cred = AggPrefs.loadCred(context, platform)
         val appId = cred["app_id"].orEmpty().ifBlank { APP_ID }
         val body = JSONObject().put("username", username).put("pwd", password).toString()
         val obj = openApiCall("/v2/user/login", appId, "", body)
         val d = obj.optJSONObject("data") ?: JSONObject()
         if (obj.optInt("code", -1) != 200 || d.optString("access_token").isBlank()) {
+            DiagLog.w(TAG, "[爱国者] 开放接口登录失败：code=${obj.optInt("code", -1)} msg=${obj.optString("msg")}")
             throw IllegalStateException("登录失败：code=${obj.optInt("code", -1)} ${obj.optString("msg")}")
         }
+        DiagLog.i(TAG, "[爱国者] 开放接口登录成功，access_token 长度=${d.optString("access_token").length}")
         val expiresIn = d.optLong("expires_in", 3600)
         val updated = cred.toMutableMap()
         updated["access_token"] = d.optString("access_token")
@@ -217,7 +220,7 @@ class WoseeAdapter : AggAdapter {
             rawItems.add(x)
             ids.add(id)
         }
-        val onlineMap = mutableMapOf<String, Boolean>()
+        val onlineMap = mutableMapOf<String, Pair<Boolean, String>>()
         if (ids.isNotEmpty()) {
             try {
                 val o = postWithAuth(
@@ -226,7 +229,11 @@ class WoseeAdapter : AggAdapter {
                 )
                 val od = o.optJSONObject("data") ?: JSONObject()
                 ids.forEach { id ->
-                    onlineMap[id] = od.optJSONObject(id)?.optBoolean("is_online", false) ?: false
+                    val item = od.optJSONObject(id)
+                    val isOn = item?.optBoolean("is_online", false) ?: false
+                    val downAt = item?.optLong("down_at", 0) ?: 0L
+                    val offlineStr = if (!isOn && downAt > 0) fmtOffline(downAt * 1000) else ""
+                    onlineMap[id] = isOn to offlineStr
                 }
             } catch (e: Exception) {
                 DiagLog.w(TAG, "[爱国者] 在线状态查询失败：${e.message}")
@@ -234,15 +241,21 @@ class WoseeAdapter : AggAdapter {
         }
         val out = rawItems.map { x ->
             val id = x.optString("device_id")
+            val pair = onlineMap[id]
             AggDevice(
                 platform = platform,
                 deviceId = id,
                 name = x.optString("device_name").ifBlank { "(未命名)" },
-                online = onlineMap[id] ?: x.optBoolean("is_online", false),
+                online = pair?.first ?: x.optBoolean("is_online", false),
                 model = x.optString("model"),
+                offlineTime = pair?.second.orEmpty(),
             )
         }
-        DiagLog.i(TAG, "[爱国者] 设备列表 ${out.size} 台")
+        DiagLog.i(
+            TAG,
+            "[爱国者] 设备列表 ${out.size} 台（在线 ${out.count { it.online }}）：" +
+                out.joinToString("、") { "${it.name}(${it.deviceId})${if (it.online) "在线" else "离线"}" },
+        )
         return out
     }
 
@@ -259,6 +272,7 @@ class WoseeAdapter : AggAdapter {
         )
         val obj = JSONObject(text)
         if (obj.optInt("code", -1) != 200) {
+            DiagLog.w(TAG, "[爱国者] 消息云 $path 失败：code=${obj.optInt("code", -1)} msg=${obj.optString("msg")}")
             throw IllegalStateException("$path 失败 code=${obj.optInt("code", -1)} ${obj.optString("msg")}")
         }
         return obj.optJSONObject("data") ?: JSONObject()
@@ -290,6 +304,7 @@ class WoseeAdapter : AggAdapter {
             put("version", "3.53.4")
             put("version_no", "29539")
         }
+        DiagLog.i(TAG, "[爱国者] 消息云 JWT 过期/缺失，自动续期")
         val d = msgCall(context, "/app/user/login", body)
         val newTok = d.optString("token")
         if (newTok.isBlank()) throw IllegalStateException("爱国者消息登录未返回 token")
@@ -404,12 +419,15 @@ class WoseeAdapter : AggAdapter {
         if (alarms.isEmpty()) return emptyList()
         val now = System.currentTimeMillis() / 1000
         val out = mutableListOf<AggMessage>()
+        DiagLog.i(TAG, "[爱国者] 消息云设备 ${alarms.size} 台：${alarms.joinToString("、") { it.second.ifBlank { it.first } }}")
         for ((did, name, _) in alarms) {
             val anchor = sinceTs(did).let { if (it > 0) it else now - 7 * 86400 }
+            DiagLog.i(TAG, "[爱国者] 拉取告警：$name（id=$did）水位线=$anchor")
             var page = 1
             while (page <= 50) {
                 val data = alarmPage(context, did, page, 30, anchor, now)
                 val items = data.optJSONArray("items") ?: JSONArray()
+                DiagLog.i(TAG, "[爱国者] 告警 $name 第 $page 页：${items.length()} 条")
                 if (items.length() == 0) break
                 for (i in 0 until items.length()) {
                     val m = items.optJSONObject(i) ?: continue
@@ -438,6 +456,11 @@ class WoseeAdapter : AggAdapter {
         DiagLog.i(TAG, "[爱国者] 告警拉取 ${out.size} 条")
         return out
     }
+
+    /** 毫秒时间戳 → "MM-dd HH:mm" 本地时间。 */
+    private fun fmtOffline(ms: Long): String =
+        runCatching { java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ms)) }
+            .getOrDefault("")
 
     companion object {
         private const val API = "https://openapi-cn01.tange365.com"

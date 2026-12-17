@@ -72,7 +72,7 @@ private const val TAG = "聚合监控"
  * 5. 离开组合时释放播放器（保证设备单路观看会话释放）。
  */
 @Composable
-fun AggLivePlayer(device: AggDevice, onClose: () -> Unit) {
+fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("正在获取云端播放地址…") }
@@ -89,11 +89,13 @@ fun AggLivePlayer(device: AggDevice, onClose: () -> Unit) {
     // 返回键优先关闭播放器
     BackHandler { onClose() }
 
-    // 释放播放器
+    // 释放播放器与适配器直播会话（GST 本地 TS 转发需显式停止 relay/编码器）
     DisposableEffect(Unit) {
+        DiagLog.i(TAG, "聚合直播页面打开：${device.platform.label} $title（${device.deviceId}，型号=${device.model}）")
         onDispose {
+            runCatching { AggMonitorStore.adapter(device.platform).stopLive(device.deviceId) }
             runCatching { exoPlayer.release() }
-            DiagLog.i(TAG, "聚合直播已释放：${device.platform.label} ${device.name}")
+            DiagLog.i(TAG, "聚合直播已释放：${device.platform.label} $title")
         }
     }
 
@@ -101,6 +103,14 @@ fun AggLivePlayer(device: AggDevice, onClose: () -> Unit) {
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                val stateName = when (playbackState) {
+                    Player.STATE_IDLE -> "IDLE"
+                    Player.STATE_BUFFERING -> "BUFFERING"
+                    Player.STATE_READY -> "READY"
+                    Player.STATE_ENDED -> "ENDED"
+                    else -> "UNKNOWN($playbackState)"
+                }
+                DiagLog.i(TAG, "聚合直播状态 $stateName：${device.platform.label} $title")
                 when (playbackState) {
                     Player.STATE_BUFFERING -> if (error == null) status = "正在缓冲…"
                     Player.STATE_READY -> {
@@ -119,7 +129,7 @@ fun AggLivePlayer(device: AggDevice, onClose: () -> Unit) {
             override fun onRenderedFirstFrame() {
                 connected = true
                 status = "已连接"
-                DiagLog.i(TAG, "聚合直播首帧已渲染：${device.platform.label} ${device.name}")
+                DiagLog.i(TAG, "聚合直播首帧已渲染：${device.platform.label} $title")
                 // 首帧后稍作延迟再抓取纹理画面（等画面真正上屏），保存为设备封面
                 scope.launch {
                     delay(180)
@@ -136,7 +146,7 @@ fun AggLivePlayer(device: AggDevice, onClose: () -> Unit) {
                     }
                     if (saved) {
                         AggMonitorStore.onCoverSaved()
-                        DiagLog.i(TAG, "聚合直播首帧已保存为封面：${device.platform.label} ${device.name}")
+                        DiagLog.i(TAG, "聚合直播首帧已保存为封面：${device.platform.label} $title")
                     }
                 }
             }
@@ -145,7 +155,7 @@ fun AggLivePlayer(device: AggDevice, onClose: () -> Unit) {
                 connected = false
                 error = err.message ?: "播放失败"
                 status = "播放失败"
-                DiagLog.w(TAG, "聚合直播错误（${device.name}）：${err.message}")
+                DiagLog.e(TAG, "聚合直播错误（${device.platform.label} $title）：${err.errorCodeName} ${err.message}", err)
             }
         }
         exoPlayer.addListener(listener)
@@ -159,11 +169,15 @@ fun AggLivePlayer(device: AggDevice, onClose: () -> Unit) {
         status = "正在获取云端播放地址…"
         val adapter = AggMonitorStore.adapter(device.platform)
         try {
+            DiagLog.i(TAG, "聚合直播开始取址：${device.platform.label} $title（${device.deviceId}）")
+            // 重试前先停掉可能残留的旧直播会话
+            withContext(Dispatchers.IO) { runCatching { adapter.stopLive(device.deviceId) } }
             val src = withContext(Dispatchers.IO) { adapter.liveSource(context, device) }
                 ?: throw IllegalStateException("${device.platform.label} 实时观看将在后续阶段接入")
             if (src.url.isBlank()) throw IllegalStateException("播放地址为空")
             status = "正在连接设备…"
-            DiagLog.i(TAG, "聚合直播取址成功：${device.platform.label} ${device.name}（${src.kind}）")
+            val host = runCatching { java.net.URI(src.url).host ?: "" }.getOrDefault("")
+            DiagLog.i(TAG, "聚合直播取址成功：${device.platform.label} $title（类型=${src.kind} 主机=$host 地址长度=${src.url.length}）")
             val source = when (src.kind) {
                 AggLiveKind.RTSP -> RtspMediaSource.Factory()
                     .setForceUseRtpTcp(true)
@@ -184,7 +198,7 @@ fun AggLivePlayer(device: AggDevice, onClose: () -> Unit) {
         } catch (e: Exception) {
             error = e.message ?: "获取播放地址失败"
             status = "连接失败"
-            DiagLog.w(TAG, "聚合直播取址失败（${device.name}）：${e.message}")
+            DiagLog.e(TAG, "聚合直播取址失败（${device.platform.label} $title）：${e.message}", e)
         }
     }
 
@@ -222,7 +236,7 @@ fun AggLivePlayer(device: AggDevice, onClose: () -> Unit) {
                 )
             }
             Text(
-                device.name,
+                title,
                 color = Color.White,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,

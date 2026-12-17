@@ -143,12 +143,16 @@ class QlyAdapter : AggAdapter {
 
     /** 取设备直播地址：优先用设备对象携带的 token，缺失时回退凭据里的 device_tokens 映射。 */
     override fun liveUrl(context: Context, device: AggDevice): String? {
+        DiagLog.i(TAG, "[千里眼] 取直播地址：${device.name}（SN=${device.deviceId}）")
         var token = device.deviceToken
         if (token.isBlank()) {
             val raw = AggPrefs.loadCred(context, platform)["device_tokens"].orEmpty()
             token = runCatching { JSONObject(raw).optString(device.deviceId) }.getOrDefault("")
         }
-        if (token.isBlank()) throw QlyClient.QlyException("设备 token 缺失，请刷新设备列表")
+        if (token.isBlank()) {
+            DiagLog.w(TAG, "[千里眼] 设备 token 缺失，请刷新设备列表（SN=${device.deviceId}）")
+            throw QlyClient.QlyException("设备 token 缺失，请刷新设备列表")
+        }
         val c = ensureClient(context)
         return c.getRelayUrl(device.deviceId, token)
     }

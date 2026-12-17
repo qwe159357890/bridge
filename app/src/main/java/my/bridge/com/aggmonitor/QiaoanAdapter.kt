@@ -154,12 +154,14 @@ class QiaoanAdapter : AggAdapter {
             pwd = password
         }
         if (p.isBlank() || pwd.isBlank()) throw IllegalStateException("乔安智联未配置账号密码")
+        DiagLog.i(TAG, "[乔安智联] 开始加密通道登录：${AggPrefs.maskedUser(p)}")
         val body = buildLoginBody(p, pwd)
         val resp = secRequest("/v5/am/login", body)
         val b = resp.optJSONObject("body") ?: JSONObject()
         val uid = b.optString("user_id")
         val tok = b.optString("token")
         if (uid.isBlank() || tok.isBlank()) {
+            DiagLog.w(TAG, "[乔安智联] 登录响应缺凭据：${resp.toString().take(200)}")
             throw IllegalStateException("乔安云登录失败：${resp.toString().take(150)}")
         }
         synchronized(lock) {
@@ -167,6 +169,7 @@ class QiaoanAdapter : AggAdapter {
             token = tok
             loginTs = System.currentTimeMillis() / 1000
         }
+        DiagLog.i(TAG, "[乔安智联] 加密通道登录成功：user_id=$uid token 长度=${tok.length}")
     }
 
     /** 内部：构造登录请求体（AES-128-CFB 加密密码）。 */
@@ -244,9 +247,16 @@ class QiaoanAdapter : AggAdapter {
             .build()
         AggHttp.trustAllClient.newCall(req).execute().use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
-            if (!resp.isSuccessful) throw IllegalStateException("乔安云 HTTP ${resp.code}")
+            if (!resp.isSuccessful) {
+                DiagLog.w(TAG, "[乔安智联] $path HTTP ${resp.code}")
+                throw IllegalStateException("乔安云 HTTP ${resp.code}")
+            }
             val pt = AggCrypto.aesGcmDecrypt(ss, nonce, bytes)
-            return JSONObject(String(pt, Charsets.UTF_8))
+            val text = String(pt, Charsets.UTF_8)
+            val json = JSONObject(text)
+            val err = json.optString("error_code", "0")
+            DiagLog.i(TAG, "[乔安智联] $path -> HTTP ${resp.code} 密文${bytes.size}B 明文${text.length}字符 error_code=$err")
+            return json
         }
     }
 
@@ -323,14 +333,27 @@ class QiaoanAdapter : AggAdapter {
             val model = jdi.optString("deviceModel")
             val p2pType = jdi.optInt("p2pType", 0)
             val binocular = row.optInt("binocularLensType", 0)
-            if (p2pType == 0 && binocular != 0) {
-                out.add(AggDevice(platform, "$uid#0", "$name 球机", online, model))
-                out.add(AggDevice(platform, "$uid#1", "$name 枪机", online, model))
+            val offlineMs = row.optLong("mqttOfflineTime", 0)
+            val offlineStr = if (!online && offlineMs > 0) {
+                runCatching {
+                    java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(offlineMs))
+                }.getOrDefault("")
             } else {
-                out.add(AggDevice(platform, uid, name.ifBlank { uid }, online, model))
+                ""
+            }
+            if (p2pType == 0 && binocular != 0) {
+                out.add(AggDevice(platform, "$uid#0", "$name 球机", online, model, offlineTime = offlineStr))
+                out.add(AggDevice(platform, "$uid#1", "$name 枪机", online, model, offlineTime = offlineStr))
+            } else {
+                out.add(AggDevice(platform, uid, name.ifBlank { uid }, online, model, offlineTime = offlineStr))
             }
         }
-        DiagLog.i(TAG, "[乔安智联] 设备列表 ${out.size} 台")
+        DiagLog.i(
+            TAG,
+            "[乔安智联] 设备列表 ${out.size} 台（在线 ${out.count { it.online }}）：" +
+                out.joinToString("、") { "${it.name}(${it.deviceId})${if (it.online) "在线" else "离线"}" },
+        )
         return out
     }
 

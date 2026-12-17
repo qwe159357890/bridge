@@ -49,6 +49,16 @@ interface AggAdapter {
     /** 取直播播放源（类型 + 地址；未支持返回 null；阻塞调用，需在 IO 线程执行）。 */
     fun liveSource(context: Context, device: AggDevice): AggLiveSource? = null
 
+    /** 停止某设备的直播会话（GST 本地 TS 转发等有状态会话需释放资源；默认无操作）。 */
+    fun stopLive(deviceId: String) {}
+
+    /**
+     * 拉取/生成某条告警的缩略图字节（平台特殊逻辑，如 GST 需走 SD 回放截帧）。
+     *
+     * 返回 null 表示该平台无特殊逻辑，UI 沿用消息里的 thumbnail URL 下载。
+     */
+    fun fetchMessageThumbnail(context: Context, message: AggMessage): ByteArray? = null
+
     /**
      * 拉取告警消息（阻塞调用，需在 IO 线程执行）。
      *

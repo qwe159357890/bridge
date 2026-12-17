@@ -44,8 +44,11 @@ class XiaoyiAdapter : AggAdapter {
     override fun savedUsername(context: Context): String =
         AggPrefs.loadCred(context, platform)["username"].orEmpty()
 
-    /** 账号密码登录：保存凭据并用手机号换 accessToken（当前破解链不需要密码校验）。 */
+    /** 账号密码登录：保存凭据并用手机号换 accessToken（密码保存用于预填与凭据完整）。 */
     override fun login(context: Context, usernameIn: String, password: String, remember: Boolean) {
+        if (usernameIn.isBlank() || password.isBlank()) {
+            throw IllegalStateException("请输入小翼管家账号和密码")
+        }
         val cred = linkedMapOf("username" to usernameIn)
         if (remember && password.isNotEmpty()) cred["password"] = password
         AggPrefs.saveCred(context, platform, cred)
@@ -69,10 +72,12 @@ class XiaoyiAdapter : AggAdapter {
         }
     }
 
-    /** 静默自动登录：有手机号即可重新 phoneToToken。 */
+    /** 静默自动登录：账号密码齐全时重新 phoneToToken（小翼管家同样按账号密码登录）。 */
     override fun autoLogin(context: Context): Boolean {
-        val user = savedUsername(context)
-        if (user.isBlank()) {
+        val cred = AggPrefs.loadCred(context, platform)
+        val user = cred["username"].orEmpty()
+        val pwd = cred["password"].orEmpty()
+        if (user.isBlank() || pwd.isBlank()) {
             state = AggAccountState.NONE
             message = "未配置账号"
             return false
@@ -124,6 +129,7 @@ class XiaoyiAdapter : AggAdapter {
 
     /** 通道 B 明文 phoneToToken：手机号直换 accessToken。 */
     private fun phoneToToken(user: String): String {
+        DiagLog.i(TAG, "[小翼管家] phoneToToken 开始：${AggPrefs.maskedUser(user)}")
         val headers = linkedMapOf(
             "X-SL-AppKey" to APP_KEY_B,
             "X-Secrect-Code" to SECRET_CODE_B,
@@ -144,8 +150,10 @@ class XiaoyiAdapter : AggAdapter {
         val result = JSONObject(text)
         val token = result.optJSONObject("data")?.optString("accessToken").orEmpty()
         if (result.optInt("code", -1) != CODE_OK || token.isBlank()) {
+            DiagLog.w(TAG, "[小翼管家] phoneToToken 失败：code=${result.optInt("code", -1)} msg=${result.optString("msg")}")
             throw IllegalStateException("小翼 phoneToToken 失败：${result.optString("msg").ifBlank { result.optString("code") }}")
         }
+        DiagLog.i(TAG, "[小翼管家] phoneToToken 成功（token 长度=${token.length}）")
         return token
     }
 
@@ -186,7 +194,9 @@ class XiaoyiAdapter : AggAdapter {
             "User-Agent" to UA_B,
         )
         val text = AggHttp.postBody("$BASE_URL$path", body, headers, AggHttp.client)
-        return JSONObject(text)
+        val json = JSONObject(text)
+        DiagLog.i(TAG, "[小翼管家] 通道B $path -> code=${json.optInt("code", -1)} msg=${json.optString("msg")}")
+        return json
     }
 
     /** 极简紧凑 JSON（保证字段顺序与分隔符与 Python json.dumps(separators=(',', ':')) 一致）。 */
@@ -229,7 +239,11 @@ class XiaoyiAdapter : AggAdapter {
                 )
             )
         }
-        DiagLog.i(TAG, "[小翼管家] 设备列表 ${out.size} 台")
+        DiagLog.i(
+            TAG,
+            "[小翼管家] 设备列表 ${out.size} 台（在线 ${out.count { it.online }}）：" +
+                out.joinToString("、") { "${it.name}(${it.deviceId})${if (it.online) "在线" else "离线"}" },
+        )
         return out
     }
 

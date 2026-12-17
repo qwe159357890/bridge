@@ -171,8 +171,10 @@ class QlyClient {
         )
         val body = buildJson(loginFields)
         val dmk = maskString("account,password")
-        repeat(2) {
+        DiagLog.i(TAG, "[千里眼] 登录开始：${AggPrefs.maskedUser(username)}")
+        repeat(2) { i ->
             val d = post("/api/user/login", body, dmk = dmk)
+            DiagLog.i(TAG, "[千里眼] 第 ${i + 1} 次账密信封返回：resultCode=${d.optString("resultCode")} msg=${d.optString("resultMsg")}")
             if (d.optString("resultCode") != "000000") {
                 throw QlyException("登录失败：${d.optString("resultMsg").ifBlank { d.optString("resultCode") }}")
             }
@@ -184,17 +186,19 @@ class QlyClient {
         // region：新会话可能返回 300003 未查询到上次登录企业，此时回退组织列表里的 region
         val d2 = runCatching {
             businessPost("/hoa-api-proxy/v3/qly/fums/get/user/login/region/and/expire/status", emptyMap())
-        }.getOrNull()
+        }.onFailure { DiagLog.w(TAG, "[千里眼] 查询登录区域异常：${it.message}") }.getOrNull()
         region = d2?.optJSONObject("data")?.optString("region") ?: ""
+        DiagLog.i(TAG, "[千里眼] 登录区域接口 resultCode=${d2?.optString("resultCode")} region=${region.take(10)}…")
         val d3 = runCatching {
             businessPost("/hoa-api-proxy/v3/qly/foms/user/orgs", emptyMap())
-        }.getOrNull()
+        }.onFailure { DiagLog.w(TAG, "[千里眼] 查询组织异常：${it.message}") }.getOrNull()
         val orgs = d3?.optJSONArray("data")
         if (orgs != null && orgs.length() > 0) {
             val first = orgs.optJSONObject(0)
             rootStoreId = first?.optString("rootStoreId") ?: ""
             if (region.isBlank()) region = first?.optString("region") ?: ""
         }
+        DiagLog.i(TAG, "[千里眼] 组织接口 orgs=${orgs?.length() ?: 0} rootStoreId=$rootStoreId region=${region.take(10)}…")
         if (region.isBlank()) throw QlyException("未获取到企业 region（登录态或组织接口异常）")
         DiagLog.i(TAG, "[千里眼] 登录成功（region=${region.take(6)}…）")
         return this
@@ -215,7 +219,9 @@ class QlyClient {
         )
         val d = businessPost("/api/device/device-list", fields)
         if (d.optString("resultCode") != "000000") {
-            throw QlyException("设备列表失败：${d.optString("resultMsg").ifBlank { d.optString("resultCode") }}")
+            val err = "设备列表失败：${d.optString("resultMsg").ifBlank { d.optString("resultCode") }}"
+            DiagLog.w(TAG, "[千里眼] $err")
+            throw QlyException(err)
         }
         val arr = d.optJSONArray("data") ?: JSONArray()
         val out = mutableListOf<QlyDeviceRow>()
@@ -223,16 +229,17 @@ class QlyClient {
             val it = arr.optJSONObject(i) ?: continue
             val sn = it.optString("deviceId")
             if (sn.isBlank()) continue
-            out.add(
-                QlyDeviceRow(
-                    deviceId = sn,
-                    model = it.optString("deviceType"),
-                    online = it.optInt("onlineStatus", 0) == 1,
-                    deviceToken = it.optString("deviceToken"),
-                    rawName = it.optString("deviceName"),
-                )
+            val row = QlyDeviceRow(
+                deviceId = sn,
+                model = it.optString("deviceType"),
+                online = it.optInt("onlineStatus", 0) == 1,
+                deviceToken = it.optString("deviceToken"),
+                rawName = it.optString("deviceName"),
             )
+            out.add(row)
+            DiagLog.i(TAG, "[千里眼] 设备：${row.model}·${sn.takeLast(4)}（SN=$sn，在线=${row.online}，原始名=${row.rawName}）")
         }
+        DiagLog.i(TAG, "[千里眼] 设备列表接口返回 ${out.size} 台（total=${d.optInt("total", -1)}）")
         return out
     }
 
@@ -257,6 +264,7 @@ class QlyClient {
             .put("type", "0")
             .put("appid", VNPLAYER_APPID)
             .toString()
+        DiagLog.i(TAG, "[千里眼] 请求 vnplayer 直播地址：SN=$sn urlType=3")
         val req = Request.Builder()
             .url(VNPLAYER_BFF)
             .post(body.toRequestBody("application/json".toMediaType()))
@@ -271,15 +279,21 @@ class QlyClient {
             val d = try {
                 JSONObject(text)
             } catch (e: Exception) {
+                DiagLog.e(TAG, "[千里眼] 直播地址响应非 JSON：${text.take(200)}", e)
                 throw QlyException("取播放地址响应解析失败")
             }
             if (d.optString("resultCode") != "000000") {
-                throw QlyException("取播放地址失败：${d.optString("resultMsg").ifBlank { d.optString("resultCode") }}")
+                val err = "取播放地址失败：${d.optString("resultMsg").ifBlank { d.optString("resultCode") }}"
+                DiagLog.w(TAG, "[千里眼] $err 响应=${text.take(200)}")
+                throw QlyException(err)
             }
             val data = d.optJSONObject("data")
             val url = data?.optString("url").takeUnless { it.isNullOrBlank() }
                 ?: data?.optString("liveUrl").orEmpty()
-            if (url.isBlank()) throw QlyException("播放地址为空")
+            if (url.isBlank()) {
+                DiagLog.w(TAG, "[千里眼] 直播地址响应缺字段：${text.take(200)}")
+                throw QlyException("播放地址为空")
+            }
             DiagLog.i(TAG, "[千里眼] relay 地址已获取（有效期至 ${data?.optString("expireTime").orEmpty()}）")
             return url
         }

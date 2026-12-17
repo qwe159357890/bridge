@@ -60,6 +60,8 @@ data class AggDevice(
     val online: Boolean,
     val model: String = "",
     val deviceToken: String = "",
+    /** 最后离线时间（"MM-dd HH:mm"，无该字段的平台为空串）。 */
+    val offlineTime: String = "",
 )
 
 /** 统一告警消息模型（六平台共用同一结构，字段对齐参考项目消息页）。 */
