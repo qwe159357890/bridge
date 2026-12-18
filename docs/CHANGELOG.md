@@ -22,6 +22,31 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 TUTK 恢复双通道同开 + OVT 钩子 W^X/原生诊断（v0.3.041）
+
+**节点意义**：v0.3.040 日志确认 OVT 崩溃仍在 `ovtInitiate`（RtcForappInitiate）内，怀疑 Android SELinux
+拒绝 RWX 匿名映射导致工厂钩子未安装；老款 TUTK 持续 `-20012` 无帧，对照参考 puller 发现双镜头机必须
+同会话打开 ch0+ch1（上次改成单开导致设备不推流）。
+
+**修复（v0.3.041）**：
+- OVT 钩子 `qiaoan_jni.cpp`：跳板改 `mmap(RW)` 写完代码再 `mprotect(RX)`；代码页优先 RWX、失败回退 RW 再恢复 RX；
+  新增 `<filesDir>/qiaoan_ovt/ovt_native_diag.txt` 原生诊断（记录 prepare、工厂钩子安装结果/是否被调用、
+  RtcForappInitiate 返回、音频 hook 结果），由 `CrashReporter.install` 下次启动读取写入 DiagLog 并上传云端。
+- TUTK `QiaoanLive.kt`：恢复双镜头（deviceId 含 `#`）同时打开 ch0+ch1（ch0 先），选定通道写 TS、
+  另一路仅排空收帧；单镜头仅 ch0；ch0 首帧到达后再启动音频接收线程，避免干扰视频收帧。
+
+### 仓库同步锚点（v0.3.041 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.041.apk`，sha256 `F274C22CE888948375997425B4FCCA608229597FE96DFB9F9BC4AB1864A83776`，93,535,668 字节 |
+| aapt 验证 | `versionCode=3041` / `versionName=0.3.041` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.9，SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.041 后重试乔安新款/老款） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 OVT 原生工厂钩子绕过 WebRTC Java 层 + TUTK 线程时序（v0.3.040）
 
 **节点意义**：v0.3.039 真机日志显示 OVT 已通过 `libja-rtc.so` 加载（WebRtcClassLoader 生效），崩溃点推进到

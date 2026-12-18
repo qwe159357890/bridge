@@ -48,6 +48,16 @@ class CrashReporter(
         if (installed || !enabled) return
         // 启动即补传上次崩溃（断网/被杀导致的未送达堆栈，下次开机必达）
         uploadPendingCrash()
+        // 读取乔安 OVT 原生诊断文件（上次 OVT 崩溃前最后执行的步骤），随日志上传云端
+        runCatching {
+            val tf = File(context.applicationContext.filesDir, "qiaoan_ovt/ovt_native_diag.txt")
+            if (tf.exists()) {
+                val text = tf.readText()
+                DiagLog.i("聚合监控[乔安]", "[乔安] 上次 OVT 原生诊断：\n$text")
+                DiagLog.flushToFile()
+                tf.delete()
+            }
+        }.onFailure { Timber.w(it, "读取 OVT 原生诊断失败") }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             report(thread, throwable)

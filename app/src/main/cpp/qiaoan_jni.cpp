@@ -6,6 +6,7 @@
 #include <link.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,23 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
+
+// OVT 原生诊断文件（供 CrashReporter 在下次启动时读取并上传云端，定位原生崩溃最后步骤）
+static char g_ovt_diag_path[512] = {0};
+
+// 追加一行原生诊断到诊断文件（每次同步 flush，原生崩溃也不丢）
+static void diag_append(const char* fmt, ...) {
+    if (!g_ovt_diag_path[0]) return;
+    FILE* f = fopen(g_ovt_diag_path, "a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fflush(f);
+    fclose(f);
+}
 
 static char* jstr_dup(JNIEnv* env, jstring s) {
     if (s == nullptr) return strdup("");
@@ -539,7 +557,7 @@ static void* alloc_exec_near(uintptr_t target) {
                 if (addr < 0x10000) continue;
                 int flags = MAP_PRIVATE | MAP_ANONYMOUS;
                 if (no_replace) flags |= 0x100000; // MAP_FIXED_NOREPLACE
-                void* p = mmap((void*)addr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0);
+                void* p = mmap((void*)addr, 4096, PROT_READ | PROT_WRITE, flags, -1, 0);
                 if (p == MAP_FAILED) {
                     if (no_replace && errno == EINVAL) {
                         supported = false;
@@ -554,7 +572,7 @@ static void* alloc_exec_near(uintptr_t target) {
             }
         }
     }
-    void* p = mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
+    void* p = mmap(nullptr, 4096, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p != MAP_FAILED) {
         uintptr_t a = (uintptr_t)p;
@@ -575,6 +593,7 @@ static bool install_audio_hook() {
     dl_iterate_phdr(find_mod_cb, &mi);
     if (mi.base == 0) {
         LOGE("OVT 音频 hook：未找到 librtcsdk.so 基址");
+        diag_append("audiohook base=0 FAIL");
         g_audio_hook_installed = true;
         return false;
     }
@@ -585,18 +604,21 @@ static bool install_audio_hook() {
     if (cur != RTC_UNPROTECT_CALL_ORIG) {
         LOGE("OVT 音频 hook：调用点指令不匹配 base=%p cur=0x%08x expect=0x%08x",
              (void*)mi.base, cur, RTC_UNPROTECT_CALL_ORIG);
+        diag_append("audiohook base=%p cur=0x%08x FAIL_MISMATCH", (void*)mi.base, cur);
         g_audio_hook_installed = true;
         return false;
     }
     void* island = alloc_exec_near(target);
     if (!island) {
-        LOGE("OVT 音频 hook：±128MB 内分配跳板失败 base=%p", (void*)mi.base);
+        LOGE("OVT 音频 hook：±128MB 内分配跳板失败 base=%p errno=%d", (void*)mi.base, errno);
+        diag_append("audiohook base=%p FAIL_MMAP errno=%d", (void*)mi.base, errno);
         g_audio_hook_installed = true;
         return false;
     }
     int64_t rel = (int64_t)((uintptr_t)island - target);
     if (rel < -(1LL << 27) || rel >= (1LL << 27)) {
         LOGE("OVT 音频 hook：跳板距离超限 rel=%lld", (long long)rel);
+        diag_append("audiohook FAIL_REL rel=%lld", (long long)rel);
         munmap(island, 4096);
         g_audio_hook_installed = true;
         return false;
@@ -608,10 +630,22 @@ static bool install_audio_hook() {
     uint64_t fn = (uint64_t)(uintptr_t)&hook_unprotect;
     memcpy(&code[2], &fn, 8);
     __builtin___clear_cache((char*)island, (char*)island + 16);
+    if (mprotect(island, 4096, PROT_READ | PROT_EXEC) != 0) {
+        LOGE("OVT 音频 hook：跳板 mprotect RX 失败 errno=%d", errno);
+        diag_append("audiohook FAIL_ISLAND_PROT errno=%d", errno);
+        munmap(island, 4096);
+        g_audio_hook_installed = true;
+        return false;
+    }
 
     uintptr_t page = target & ~(uintptr_t)0xFFF;
-    if (mprotect((void*)page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+    int prot_ret = mprotect((void*)page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC);
+    if (prot_ret != 0) {
+        prot_ret = mprotect((void*)page, 4096, PROT_READ | PROT_WRITE);
+    }
+    if (prot_ret != 0) {
         LOGE("OVT 音频 hook：mprotect 写权限失败 errno=%d", errno);
+        diag_append("audiohook base=%p FAIL_MPROTECT errno=%d", (void*)mi.base, errno);
         munmap(island, 4096);
         g_audio_hook_installed = true;
         return false;
@@ -623,6 +657,7 @@ static bool install_audio_hook() {
     g_audio_hook_installed = true;
     g_audio_hook_ready = true;
     LOGI("OVT 音频 hook 已安装 base=%p call=%p island=%p", (void*)mi.base, (void*)target, island);
+    diag_append("audiohook OK base=%p call=%p island=%p", (void*)mi.base, (void*)target, island);
     return true;
 }
 
@@ -675,15 +710,19 @@ static bool g_factory_hooks_ready = false;
 
 // 编码工厂替换：写回原生 BuiltinVideoEncoderFactory（实现 webrtc::VideoEncoderFactory）
 static void ovt_hook_create_encoder(uintptr_t sret) {
+    diag_append("hook_enc enter sret=%p", (void*)sret);
     void* f = g_make_soft_enc ? g_make_soft_enc(nullptr, nullptr) : nullptr;
     if (sret) *(void**)sret = f;
+    diag_append("hook_enc made=%p", f);
     LOGI("OVT 工厂钩子：WrapperCreateEncoderFactory -> 原生编码工厂=%p", f);
 }
 
 // 解码工厂替换：写回原生 InternalDecoderFactory（实现 webrtc::VideoDecoderFactory）
 static void ovt_hook_create_decoder(uintptr_t sret) {
+    diag_append("hook_dec enter sret=%p", (void*)sret);
     void* f = g_make_soft_dec ? g_make_soft_dec(nullptr, nullptr) : nullptr;
     if (sret) *(void**)sret = f;
+    diag_append("hook_dec made=%p", f);
     LOGI("OVT 工厂钩子：WrapperCreateDecoderFactory -> 原生解码工厂=%p", f);
 }
 
@@ -693,12 +732,14 @@ static bool patch_factory_entry(uintptr_t fn_addr, uint32_t expect0, uintptr_t i
     memcpy(&cur, (void*)fn_addr, 4);
     if (cur != expect0) {
         LOGE("OVT 工厂钩子：%s 入口指令不匹配 cur=0x%08x expect=0x%08x", label, cur, expect0);
+        diag_append("factoryhook %s FAIL_MISMATCH cur=0x%08x", label, cur);
         return false;
     }
-    void* island = mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
+    void* island = mmap(nullptr, 4096, PROT_READ | PROT_WRITE,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (island == MAP_FAILED) {
         LOGE("OVT 工厂钩子：%s 分配跳板失败 errno=%d", label, errno);
+        diag_append("factoryhook %s FAIL_MMAP errno=%d", label, errno);
         return false;
     }
     uint32_t* code = (uint32_t*)island;
@@ -709,10 +750,21 @@ static bool patch_factory_entry(uintptr_t fn_addr, uint32_t expect0, uintptr_t i
     uint64_t addr = (uint64_t)impl_fn;
     memcpy(&code[4], &addr, 8);
     __builtin___clear_cache((char*)island, (char*)island + 24);
+    if (mprotect(island, 4096, PROT_READ | PROT_EXEC) != 0) {
+        LOGE("OVT 工厂钩子：%s 跳板 mprotect RX 失败 errno=%d", label, errno);
+        diag_append("factoryhook %s FAIL_ISLAND_PROT errno=%d", label, errno);
+        munmap(island, 4096);
+        return false;
+    }
 
     uintptr_t page = fn_addr & ~(uintptr_t)0xFFF;
-    if (mprotect((void*)page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+    int prot_ret = mprotect((void*)page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC);
+    if (prot_ret != 0) {
+        prot_ret = mprotect((void*)page, 4096, PROT_READ | PROT_WRITE);
+    }
+    if (prot_ret != 0) {
         LOGE("OVT 工厂钩子：%s mprotect 失败 errno=%d", label, errno);
+        diag_append("factoryhook %s FAIL_PAGE_PROT errno=%d", label, errno);
         munmap(island, 4096);
         return false;
     }
@@ -723,6 +775,7 @@ static bool patch_factory_entry(uintptr_t fn_addr, uint32_t expect0, uintptr_t i
     __builtin___clear_cache((char*)fn_addr, (char*)fn_addr + 16);
     mprotect((void*)page, 4096, PROT_READ | PROT_EXEC);
     LOGI("OVT 工厂钩子安装 %s entry=%p island=%p impl=%p", label, (void*)fn_addr, island, (void*)impl_fn);
+    diag_append("factoryhook %s OK entry=%p island=%p", label, (void*)fn_addr, island);
     return true;
 }
 
@@ -737,6 +790,7 @@ static bool install_factory_hooks() {
     dl_iterate_phdr(find_mod_cb, &mi);
     if (mi.base == 0) {
         LOGE("OVT 工厂钩子：未找到 librtcsdk.so 基址");
+        diag_append("factoryhook FAIL_NOBASE");
         return false;
     }
     g_make_soft_enc = (fn_make_soft_factory)find_ovt_sym(
@@ -746,6 +800,7 @@ static bool install_factory_hooks() {
     if (!g_make_soft_enc || !g_make_soft_dec) {
         LOGE("OVT 工厂钩子：软件工厂创建函数缺失 enc=%p dec=%p",
              (void*)g_make_soft_enc, (void*)g_make_soft_dec);
+        diag_append("factoryhook FAIL_NOSYM enc=%p dec=%p", (void*)g_make_soft_enc, (void*)g_make_soft_dec);
         return false;
     }
     bool a = patch_factory_entry(mi.base + 0x6408d0ULL, 0xd10143ffu,
@@ -753,6 +808,8 @@ static bool install_factory_hooks() {
     bool b = patch_factory_entry(mi.base + 0x640a20ULL, 0xd10143ffu,
                                  (uintptr_t)&ovt_hook_create_decoder, "WrapperCreateDecoderFactory");
     g_factory_hooks_ready = a && b;
+    diag_append("factoryhook summary base=%p enc=%p dec=%p a=%d b=%d",
+                (void*)mi.base, (void*)g_make_soft_enc, (void*)g_make_soft_dec, (int)a, (int)b);
     return g_factory_hooks_ready;
 }
 
@@ -786,6 +843,20 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtPrepare(
     char* logSlash = (char*)malloc(logLen + 2);
     snprintf(certSlash, certLen + 2, "%s%s", cert, (certLen > 0 && cert[certLen - 1] == '/') ? "" : "/");
     snprintf(logSlash, logLen + 2, "%s%s", logd, (logLen > 0 && logd[logLen - 1] == '/') ? "" : "/");
+    // 推导原生诊断文件路径：<qiaoan_ovt>/ovt_native_diag.txt（与 CrashReporter 约定）
+    {
+        snprintf(g_ovt_diag_path, sizeof(g_ovt_diag_path), "%s", logSlash);
+        size_t n = strlen(g_ovt_diag_path);
+        while (n > 0 && g_ovt_diag_path[n - 1] == '/') g_ovt_diag_path[--n] = 0;
+        char* slash = strrchr(g_ovt_diag_path, '/');
+        if (slash) {
+            *slash = 0;
+        }
+        size_t used = strlen(g_ovt_diag_path);
+        snprintf(g_ovt_diag_path + used, sizeof(g_ovt_diag_path) - used, "/ovt_native_diag.txt");
+        remove(g_ovt_diag_path);
+        diag_append("prepare begin cert=%s log=%s", certSlash, logSlash);
+    }
     uint8_t* cfg = g_ovt_cfg_buf;
     memset(cfg, 0, 0x534);
     set_str_buf(cfg, 0x534, 0x000, certSlash);
@@ -811,6 +882,7 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtPrepare(
     g_ovt_closed = 0;
     g_ovt_cfg_ready = true;
     LOGI("OVT 配置准备完成 cert=%s log=%s", certSlash, logSlash);
+    diag_append("prepare ok diag=%s", g_ovt_diag_path);
     free(cert); free(logd); free(certSlash); free(logSlash);
     return 0;
 }
@@ -830,21 +902,27 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInitiate(
     }
     bool hooked = install_factory_hooks();
     LOGI("OVT 工厂钩子安装=%d，开始调用 RtcForappInitiate", (int)hooked);
+    diag_append("initiate begin vm=%p ctx=%p hooked=%d", (void*)vm, (void*)context, (int)hooked);
     int r1 = p_ovt_initiate(vm, context, g_ovt_cfg_buf, (void*)g_cbs, nullptr);
     LOGI("OVT RtcForappInitiate 返回=%d", r1);
+    diag_append("initiate ret=%d", r1);
     return r1;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_my_bridge_com_aggmonitor_QiaoanNative_ovtSetLogLevel(JNIEnv*, jobject, jint level) {
     if (!g_ovt_loaded || !p_ovt_log_level) return 0;
-    return p_ovt_log_level(level);
+    int r = p_ovt_log_level(level);
+    diag_append("setloglevel %d ret=%d", (int)level, r);
+    return r;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInstallAudioHook(JNIEnv*, jobject) {
     if (!g_ovt_loaded) return JNI_FALSE;
-    return install_audio_hook() ? JNI_TRUE : JNI_FALSE;
+    bool ok = install_audio_hook();
+    diag_append("audiohook ret=%d", (int)ok);
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL

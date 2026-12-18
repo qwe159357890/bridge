@@ -90,8 +90,11 @@ android {
         //   拆分 ovtPrepare/ovtInitiate/ovtSetLogLevel/ovtInstallAudioHook 四级同步日志；去掉重复显式
         //   QaWakeupGlobalInit（由 ClientApp::Initiate 内部调用）。TUTK 改为视频线程先启动、首个视频帧
         //   到达后再启动音频线程，并补无帧轮询日志。
-        versionCode = 3040
-        versionName = "0.3.040"
+        // v0.3.041：OVT 钩子改用 W^X 合规映射（跳板先 RW 写完再 mprotect RX；代码页优先 RWX 失败回退 RW）
+        //   并新增 ovt_native_diag.txt 逐步原生诊断（CrashReporter 下次启动读取上传云端）；TUTK 按参考
+        //   puller 恢复双镜头 ch0+ch1 同会话都打开（v0.3.039 单开通道导致设备不推流、-20012 持续无帧）。
+        versionCode = 3041
+        versionName = "0.3.041"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

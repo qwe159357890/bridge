@@ -344,9 +344,10 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         if (connSid < 0) throw IllegalStateException("TUTK 连接设备失败 ret=$connSid（设备离线/休眠）")
         sid = connSid
         DiagLog.i(TAG, "[乔安] TUTK 已连接设备 sid=$sid，开始打开通道")
-        // 双镜头设备只打开当前选定通道（参考实测：同时开两路会被设备拒绝/影响音频）
-        val selectedCh = if (device.deviceId.contains("#")) p.selectedChannel else 0
-        val channels = listOf(selectedCh)
+        // 双镜头设备必须同一会话先后打开 ch0+ch1（参考 puller：单开通道设备不推流；单镜头仅 ch0）
+        val isDual = device.deviceId.contains("#")
+        val selectedCh = if (isDual) p.selectedChannel else 0
+        val channels = if (isDual) listOf(0, 1) else listOf(0)
         for (ch in channels) {
             val ai = QiaoanNative.tutkOpenChannel(sid, ch, "admin", p.pwd)
             if (ai < 0) {
