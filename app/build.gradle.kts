@@ -137,8 +137,12 @@ android {
         //   （NativeCapturerObserver 创建成功后，音频播放轨 JNI 查找缺失方法）；给
         //   WebRtcAudioTrack 补齐 getBufferSizeInFrames/getInitialBufferSizeInFrames/
         //   getStreamMaxVolume/getStreamVolume/setStreamVolume 五个缺失方法。
-        versionCode = 3051
-        versionName = "0.3.051"
+        // v0.3.052：OVT 不再崩溃并成功收到 I420 640x360/1920x1080、媒体编码器已启动，但一直
+        //   BUFFERING——根因=MediaCodec getInputImage 路径 queueInputBuffer size 传 0 被当空帧，
+        //   编码器累计输出 0 帧；改为传入 w*h*3/2 有效长度。另 EnableSpeaker 改 true 开启 SDK
+        //   音频 RTP 接收/解密（本地放音仍由 TS+ExoPlayer 负责），并记录 RTP PT 分布诊断。
+        versionCode = 3052
+        versionName = "0.3.052"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

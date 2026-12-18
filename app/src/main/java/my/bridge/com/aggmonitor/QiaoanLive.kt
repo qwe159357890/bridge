@@ -197,6 +197,7 @@ private class I420H264Encoder(
     fun encode(i420: ByteArray, w: Int, h: Int, elapsedMs: Long) {
         val c = codec ?: return
         if (w != width || h != height) return
+        val yuvSize = w * h * 3 / 2
         val inIdx = c.dequeueInputBuffer(20_000)
         if (inIdx >= 0) {
             val img = runCatching { c.getInputImage(inIdx) }.getOrNull()
@@ -213,7 +214,8 @@ private class I420H264Encoder(
                     i420, w * h + (w * h) / 4, w / 2, h / 2, w / 2,
                     img.planes[2].buffer, img.planes[2].rowStride, img.planes[2].pixelStride,
                 )
-                c.queueInputBuffer(inIdx, 0, 0, elapsedMs * 1000, 0)
+                // 使用 Image 输入时必须传入有效 YUV 数据长度；传 0 会被编码器当作空帧导致零输出
+                c.queueInputBuffer(inIdx, 0, yuvSize, elapsedMs * 1000, 0)
             } else {
                 val ib = c.getInputBuffer(inIdx)
                 if (ib != null) {
@@ -222,7 +224,7 @@ private class I420H264Encoder(
                     ib.put(i420, 0, n)
                     c.queueInputBuffer(inIdx, 0, n, elapsedMs * 1000, 0)
                 } else {
-                    c.queueInputBuffer(inIdx, 0, 0, elapsedMs * 1000, 0)
+                    c.queueInputBuffer(inIdx, 0, yuvSize, elapsedMs * 1000, 0)
                 }
             }
         }
@@ -660,8 +662,11 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
             Thread.sleep(1000)
         }
         if (!ready) throw IllegalStateException("OVT 接收就绪超时（45 秒，SetShouldReceive 一直失败）")
-        QiaoanNative.ovtEnableSpeaker(handle, false)
+        // 开启 SDK 扬声器/音频接收链路（否则不下发音频 RTP 解密）；本地播放由 TS+ExoPlayer 负责，
+        // WebRtcAudioTrack 桩类不会真实放音
+        QiaoanNative.ovtEnableSpeaker(handle, true)
         QiaoanNative.ovtEnableMic(handle, false)
+        DiagLog.i(TAG, "[乔安] OVT 已开启 SDK 音频接收（本地出理由 TS+ExoPlayer 负责）")
 
         val frameBuf = ByteArray(8 * 1024 * 1024)
         val meta = IntArray(2)

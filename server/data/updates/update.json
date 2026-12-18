@@ -1,9 +1,9 @@
 {
-  "version": "0.3.051",
-  "versionCode": 3051,
-  "url": "/api/updates/bridge-v0.3.051.apk",
-  "sha256": "9CF03BE9D138673D1E665F2C30D67419C09E86678AD9AC041E0F072C6E470522",
+  "version": "0.3.052",
+  "versionCode": 3052,
+  "url": "/api/updates/bridge-v0.3.052.apk",
+  "sha256": "7835FAE2E7FA2D6223683ACAAEF0F91F54F3CB739B2F74AB56C81497F7002F32",
   "size": 93536637,
-  "notes": "OVT 诊断命中 WebRtcAudioTrack 缺失 getBufferSizeInFrames 等方法，已补齐 5 个方法",
-  "released_at": "2026-12-18T17:15:00+08:00"
+  "notes": "OVT 不再崩溃且收到 I420 帧；修复 MediaCodec 输入长度传 0 致编码零输出，并开启 SDK 音频接收",
+  "released_at": "2026-12-18T17:40:00+08:00"
 }

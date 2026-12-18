@@ -22,6 +22,32 @@
 
 ---
 
+## 2026-12-18 · 🎉 乔安新款 OVT 不再崩溃并收到 I420 帧 + 修复编码器零输出（v0.3.052）
+
+**节点意义**：v0.3.051 真机点击新款 OVT **不再崩溃**，StartP2P 约 2 秒成功、`SetShouldReceive` 就绪，
+收到 I420 首帧/主码流帧（640x360→1920x1080）并启动 `I420H264Encoder`；但编码器累计输出 0 帧，
+播放器一直「正在缓冲中」。
+
+**改动（v0.3.052）**：
+- 视频：`I420H264Encoder.encode` 的 `getInputImage` 分支调用 `queueInputBuffer(inIdx, 0, 0, ...)`
+  size 传 0 被编码器当作空帧，改为传 `w*h*3/2`（`getInputBuffer` 分支同样兜底传有效长度）。
+- 音频：`ovtEnableSpeaker(handle, true)` 开启 SDK 音频 RTP 接收/解密（原先 false 导致 hook 只看到
+  视频包 `pt100=0`）；本地放音仍由 TS+ExoPlayer 负责（WebRtcAudioTrack 为无声桩）。
+- 诊断：`hook_unprotect` 首次遇到每种 RTP PT 时记录 `OVT RTP 新 PT=<n> len=<n> head=<20B hex>` 到
+  `ovt_native_diag.txt`，便于确认 Android 侧音频 PT 是否为 100。
+
+### 仓库同步锚点（v0.3.052 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.052.apk`，sha256 `7835FAE2E7FA2D6223683ACAAEF0F91F54F3CB739B2F74AB56C81497F7002F32`，93,536,637 字节 |
+| aapt 验证 | `versionCode=3052` / `versionName=0.3.052` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.20，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.052：新款 OVT 是否出画面+音频） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 OVT 补 WebRtcAudioTrack 缺失方法 getBufferSizeInFrames 等（v0.3.051）
 
 **节点意义**：v0.3.050 致命断言钩子 + 桩类追踪精准定位 OVT 启动失败点——`NativeCapturerObserver`

@@ -544,6 +544,7 @@ static uint64_t g_ar_calls = 0;
 static uint64_t g_ar_pt100 = 0;
 static uint64_t g_ar_enqueued = 0;
 static uint64_t g_ar_dropped = 0;
+static uint8_t g_ar_pt_seen[128];
 
 // 清空 OVT 音频 RTP 队列与统计
 static void clear_audio_rtp() {
@@ -555,6 +556,7 @@ static void clear_audio_rtp() {
     g_ar_pt100 = 0;
     g_ar_enqueued = 0;
     g_ar_dropped = 0;
+    memset(g_ar_pt_seen, 0, sizeof(g_ar_pt_seen));
     pthread_mutex_unlock(&g_ar_lock);
 }
 
@@ -582,6 +584,20 @@ static int hook_unprotect(void* srtp_session, uint8_t* data, int len, int* outle
         int n = *outlen;
         if (n >= 12 && n <= AR_PKT_MAX) {
             int pt = data[1] & 0x7F;
+            // 每种首次出现的 RTP PT 记录一条诊断，便于确认音频 PT 是否仍为 100
+            if (!g_ar_pt_seen[pt]) {
+                g_ar_pt_seen[pt] = 1;
+                char hex[3 * 20 + 1];
+                int hl = n < 20 ? n : 20;
+                static const char* kHex = "0123456789abcdef";
+                for (int i = 0; i < hl; i++) {
+                    hex[i * 3] = kHex[(data[i] >> 4) & 0xF];
+                    hex[i * 3 + 1] = kHex[data[i] & 0xF];
+                    hex[i * 3 + 2] = ' ';
+                }
+                hex[hl * 3] = 0;
+                diag_append("OVT RTP 新 PT=%d len=%d head=%s", pt, n, hex);
+            }
             if (pt == 100) {
                 __atomic_fetch_add(&g_ar_pt100, 1, __ATOMIC_RELAXED);
                 enqueue_audio_rtp(data, n);
