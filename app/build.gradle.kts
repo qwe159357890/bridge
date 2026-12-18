@@ -84,8 +84,14 @@ android {
         //   新增官方同款 org.webrtc.WebRtcClassLoader 桥接类（proguard keep）；老款 TUTK 改为只开选定通道
         //   （避免第二路 AV 会话冲突）、-20012 静默重试、音频轨首帧 ADTS 到达后才启用（避免无音频包导致
         //   ExoPlayer 永久缓冲），并补 66336/511/768 返回值与音频首包诊断日志。
-        versionCode = 3039
-        versionName = "0.3.039"
+        // v0.3.040：乔安 OVT 已过 libja-rtc 加载，崩溃点推进到 RtcForappInitiate 内 WrapperCreateEncoder/
+        //   DecoderFactory 加载 org/webrtc/DefaultVideo*Factory（App 无 WebRTC Java 层）——在 librtcsdk 两个
+        //   工厂函数入口写 16B 绝对跳转钩子，改返回原生 BuiltinVideoEncoderFactory / InternalDecoderFactory；
+        //   拆分 ovtPrepare/ovtInitiate/ovtSetLogLevel/ovtInstallAudioHook 四级同步日志；去掉重复显式
+        //   QaWakeupGlobalInit（由 ClientApp::Initiate 内部调用）。TUTK 改为视频线程先启动、首个视频帧
+        //   到达后再启动音频线程，并补无帧轮询日志。
+        versionCode = 3040
+        versionName = "0.3.040"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

@@ -662,6 +662,100 @@ static bool load_ovt() {
     return true;
 }
 
+// ======= OVT 视频编/解码工厂替换：绕过缺失的 org/webrtc/DefaultVideo*Factory Java 类 =======
+// PeerClientFactory::Initiate 里调用 WrapperCreateEncoderFactory/DecoderFactory（0x6408d0/0x640a20），
+// 它们会通过已缓存 ClassLoader 加载 org/webrtc/DefaultVideoEncoderFactory 等 Java 类；本 App 未打包
+// WebRTC Java 层会失败。改为在函数入口写 16 字节绝对跳转桩 -> 跳板(mov x0,x8; br) -> C 实现，
+// 直接调用 librtcsdk 自带软件原生工厂构造器并写回隐藏返回指针 x8。
+typedef void* (*fn_make_soft_factory)(void*, void*);
+static fn_make_soft_factory g_make_soft_enc = nullptr;
+static fn_make_soft_factory g_make_soft_dec = nullptr;
+static bool g_factory_hooks_installed = false;
+static bool g_factory_hooks_ready = false;
+
+// 编码工厂替换：写回原生 BuiltinVideoEncoderFactory（实现 webrtc::VideoEncoderFactory）
+static void ovt_hook_create_encoder(uintptr_t sret) {
+    void* f = g_make_soft_enc ? g_make_soft_enc(nullptr, nullptr) : nullptr;
+    if (sret) *(void**)sret = f;
+    LOGI("OVT 工厂钩子：WrapperCreateEncoderFactory -> 原生编码工厂=%p", f);
+}
+
+// 解码工厂替换：写回原生 InternalDecoderFactory（实现 webrtc::VideoDecoderFactory）
+static void ovt_hook_create_decoder(uintptr_t sret) {
+    void* f = g_make_soft_dec ? g_make_soft_dec(nullptr, nullptr) : nullptr;
+    if (sret) *(void**)sret = f;
+    LOGI("OVT 工厂钩子：WrapperCreateDecoderFactory -> 原生解码工厂=%p", f);
+}
+
+// 在目标函数入口写入 16 字节绝对跳转（ldr x16,#8; br x16; .quad island），island 负责 mov x0,x8 后跳 C 实现
+static bool patch_factory_entry(uintptr_t fn_addr, uint32_t expect0, uintptr_t impl_fn, const char* label) {
+    uint32_t cur = 0;
+    memcpy(&cur, (void*)fn_addr, 4);
+    if (cur != expect0) {
+        LOGE("OVT 工厂钩子：%s 入口指令不匹配 cur=0x%08x expect=0x%08x", label, cur, expect0);
+        return false;
+    }
+    void* island = mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (island == MAP_FAILED) {
+        LOGE("OVT 工厂钩子：%s 分配跳板失败 errno=%d", label, errno);
+        return false;
+    }
+    uint32_t* code = (uint32_t*)island;
+    code[0] = 0xAA0803E0u; // mov x0, x8（隐藏返回结构指针）
+    code[1] = 0x58000070u; // ldr x16, [pc, #12] -> island+16
+    code[2] = 0xD61F0200u; // br x16
+    code[3] = 0xD503201Fu; // nop
+    uint64_t addr = (uint64_t)impl_fn;
+    memcpy(&code[4], &addr, 8);
+    __builtin___clear_cache((char*)island, (char*)island + 24);
+
+    uintptr_t page = fn_addr & ~(uintptr_t)0xFFF;
+    if (mprotect((void*)page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        LOGE("OVT 工厂钩子：%s mprotect 失败 errno=%d", label, errno);
+        munmap(island, 4096);
+        return false;
+    }
+    uint32_t stub[2] = {0x58000050u, 0xD61F0200u}; // ldr x16,#8; br x16
+    memcpy((void*)fn_addr, stub, 8);
+    uint64_t isl = (uint64_t)(uintptr_t)island;
+    memcpy((void*)(fn_addr + 8), &isl, 8);
+    __builtin___clear_cache((char*)fn_addr, (char*)fn_addr + 16);
+    mprotect((void*)page, 4096, PROT_READ | PROT_EXEC);
+    LOGI("OVT 工厂钩子安装 %s entry=%p island=%p impl=%p", label, (void*)fn_addr, island, (void*)impl_fn);
+    return true;
+}
+
+// 安装视频编码/解码工厂替换钩子（仅一次）
+static bool install_factory_hooks() {
+    if (g_factory_hooks_installed) return g_factory_hooks_ready;
+    g_factory_hooks_installed = true;
+    ModInfo mi;
+    mi.name = "librtcsdk.so";
+    mi.base = 0;
+    mi.size = 0;
+    dl_iterate_phdr(find_mod_cb, &mi);
+    if (mi.base == 0) {
+        LOGE("OVT 工厂钩子：未找到 librtcsdk.so 基址");
+        return false;
+    }
+    g_make_soft_enc = (fn_make_soft_factory)find_ovt_sym(
+        "Java_org_webrtc_SoftwareVideoEncoderFactory_nativeCreateFactory");
+    g_make_soft_dec = (fn_make_soft_factory)find_ovt_sym(
+        "Java_org_webrtc_SoftwareVideoDecoderFactory_nativeCreateFactory");
+    if (!g_make_soft_enc || !g_make_soft_dec) {
+        LOGE("OVT 工厂钩子：软件工厂创建函数缺失 enc=%p dec=%p",
+             (void*)g_make_soft_enc, (void*)g_make_soft_dec);
+        return false;
+    }
+    bool a = patch_factory_entry(mi.base + 0x6408d0ULL, 0xd10143ffu,
+                                 (uintptr_t)&ovt_hook_create_encoder, "WrapperCreateEncoderFactory");
+    bool b = patch_factory_entry(mi.base + 0x640a20ULL, 0xd10143ffu,
+                                 (uintptr_t)&ovt_hook_create_decoder, "WrapperCreateDecoderFactory");
+    g_factory_hooks_ready = a && b;
+    return g_factory_hooks_ready;
+}
+
 static void set_str_buf(uint8_t* buf, int cap, int off, const char* text) {
     if (off < 0 || off >= cap) return;
     int maxLen = cap - off - 1;
@@ -676,21 +770,14 @@ static void set_dword(uint8_t* buf, int off, uint32_t v) {
     memcpy(buf + off, &v, 4);
 }
 
+static uint8_t g_ovt_cfg_buf[0x534];
+static bool g_ovt_cfg_ready = false;
+
 extern "C" JNIEXPORT jint JNICALL
-Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInit(
-        JNIEnv* env, jobject, jobject context, jstring certDir, jstring logDir) {
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtPrepare(
+        JNIEnv* env, jobject, jstring certDir, jstring logDir) {
     if (!load_ovt()) return -2001;
     clear_audio_rtp();
-    install_audio_hook();
-    if (context == nullptr) {
-        LOGE("OVT 初始化失败：缺少 Android Context");
-        return -2011;
-    }
-    JavaVM* vm = nullptr;
-    if (env->GetJavaVM(&vm) != JNI_OK || vm == nullptr) {
-        LOGE("OVT 初始化失败：获取 JavaVM 失败");
-        return -2012;
-    }
     char* cert = jstr_dup(env, certDir);
     char* logd = jstr_dup(env, logDir);
     size_t certLen = strlen(cert);
@@ -699,8 +786,8 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInit(
     char* logSlash = (char*)malloc(logLen + 2);
     snprintf(certSlash, certLen + 2, "%s%s", cert, (certLen > 0 && cert[certLen - 1] == '/') ? "" : "/");
     snprintf(logSlash, logLen + 2, "%s%s", logd, (logLen > 0 && logd[logLen - 1] == '/') ? "" : "/");
-    uint8_t* cfg = (uint8_t*)calloc(0x534, 1);
-    if (!cfg) { free(cert); free(logd); free(certSlash); free(logSlash); return -2002; }
+    uint8_t* cfg = g_ovt_cfg_buf;
+    memset(cfg, 0, 0x534);
     set_str_buf(cfg, 0x534, 0x000, certSlash);
     set_str_buf(cfg, 0x534, 0x101, logSlash);
     set_dword(cfg, 0x204, 0);
@@ -716,20 +803,48 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInit(
     set_dword(cfg, 0x20c, 80);     // fec_rate=80
     set_dword(cfg, 0x210, 4);      // max_fec_frames=4
     cfg[0x214] = 0;                // enable_video_recv_dump=false
-    cfg[0x52c] = 0;                // disable_lan_detect=false
+    cfg[0x52c] = 0;                // disable_lan_detect=false（对齐官方 Java RtcInitArgs 默认）
     set_dword(cfg, 0x530, 0);      // stat_report_interval_secs=0
     for (int i = 0; i < 21; i++) g_cbs[i] = (void*)noop_cb;
     g_cbs[8] = (void*)frame_cb;
     g_cbs[14] = (void*)closed_cb;
-    g_cbs[20] = nullptr;
     g_ovt_closed = 0;
-    int r0 = p_wakeup_init(cfg);
-    int r1 = p_ovt_initiate(vm, context, cfg, (void*)g_cbs, nullptr);
-    if (p_ovt_log_level) p_ovt_log_level(1);
-    LOGI("OVT 初始化 wake=%d initiate=%d cert=%s log=%s", r0, r1, certSlash, logSlash);
-    free(cfg);
+    g_ovt_cfg_ready = true;
+    LOGI("OVT 配置准备完成 cert=%s log=%s", certSlash, logSlash);
     free(cert); free(logd); free(certSlash); free(logSlash);
-    return (r1 == 0) ? 0 : r1;
+    return 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInitiate(
+        JNIEnv* env, jobject, jobject context) {
+    if (!g_ovt_loaded || !g_ovt_cfg_ready) return -2013;
+    if (context == nullptr) {
+        LOGE("OVT 初始化失败：缺少 Android Context");
+        return -2011;
+    }
+    JavaVM* vm = nullptr;
+    if (env->GetJavaVM(&vm) != JNI_OK || vm == nullptr) {
+        LOGE("OVT 初始化失败：获取 JavaVM 失败");
+        return -2012;
+    }
+    bool hooked = install_factory_hooks();
+    LOGI("OVT 工厂钩子安装=%d，开始调用 RtcForappInitiate", (int)hooked);
+    int r1 = p_ovt_initiate(vm, context, g_ovt_cfg_buf, (void*)g_cbs, nullptr);
+    LOGI("OVT RtcForappInitiate 返回=%d", r1);
+    return r1;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtSetLogLevel(JNIEnv*, jobject, jint level) {
+    if (!g_ovt_loaded || !p_ovt_log_level) return 0;
+    return p_ovt_log_level(level);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInstallAudioHook(JNIEnv*, jobject) {
+    if (!g_ovt_loaded) return JNI_FALSE;
+    return install_audio_hook() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL

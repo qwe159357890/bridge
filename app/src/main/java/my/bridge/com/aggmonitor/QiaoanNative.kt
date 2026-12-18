@@ -109,10 +109,22 @@ object QiaoanNative {
     // ---------- JaRTC / OVT（新款 I420 视频回调） ----------
 
     /**
-     * 初始化 JaRTC/OVT（配置证书与日志目录、注册回调），成功返回 0。
-     * Android 版 RtcForappInitiate 需要 JavaVM + Context（对齐官方 rtcInitiate 签名）。
+     * OVT 第一步：构造 RtcInitArgs 配置与回调表（证书/日志目录、信令地址），成功返回 0。
+     * 拆成独立 JNI 步骤便于逐级落盘定位原生崩溃点。
      */
-    external fun ovtInit(context: Context, certDir: String, logDir: String): Int
+    external fun ovtPrepare(certDir: String, logDir: String): Int
+
+    /**
+     * OVT 第二步：安装视频编/解码工厂替换钩子并调用 RtcForappInitiate(JavaVM, Context, cfg, cbs, null)。
+     * 成功返回 0。
+     */
+    external fun ovtInitiate(context: Context): Int
+
+    /** OVT 第三步：设置 SDK 日志级别（返回 SDK 返回值，失败不阻断）。 */
+    external fun ovtSetLogLevel(level: Int): Int
+
+    /** OVT 第四步：安装 SRTP 解密出口音频 hook，返回是否安装成功。 */
+    external fun ovtInstallAudioHook(): Boolean
 
     /** 发起 P2P 连接，成功返回会话句柄（<0 失败）。 */
     external fun ovtStartP2P(uid: String, pwd: String): Int

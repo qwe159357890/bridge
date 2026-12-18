@@ -22,6 +22,40 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 OVT 原生工厂钩子绕过 WebRTC Java 层 + TUTK 线程时序（v0.3.040）
+
+**节点意义**：v0.3.039 真机日志显示 OVT 已通过 `libja-rtc.so` 加载（WebRtcClassLoader 生效），崩溃点推进到
+`ovtInit` 内部；反汇编定位为 `RtcForappInitiate` 内 `WrapperCreateEncoderFactory/DecoderFactory` 要加载
+`org/webrtc/DefaultVideoEncoderFactory` 等 Java 类（App 无 WebRTC Java 层）。本次用原生工厂钩子绕过。
+
+**OVT 修复（`qiaoan_jni.cpp` + `QiaoanNative.kt` + `QiaoanLive.kt`）**：
+- 反汇编确认：`WrapperCreateEncoderFactory`(0x6408d0) / `WrapperCreateDecoderFactory`(0x640a20) 的返回值通过
+  隐藏 x8 指针回写 8 字节工厂指针；librtcsdk 自带原生 `Java_org_webrtc_SoftwareVideoEncoderFactory_nativeCreateFactory`
+  返回 `webrtc::BuiltinVideoEncoderFactory`（实现 webrtc::VideoEncoderFactory，含 OpenH264/VP8/VP9/FFmpegH265），
+  `Java_org_webrtc_SoftwareVideoDecoderFactory_nativeCreateFactory` 返回 `webrtc::InternalDecoderFactory`。
+- 在两个工厂函数入口写 16 字节绝对跳转桩（`ldr x16,#8; br x16; .quad island`），跳板 `mov x0,x8` 后跳 C 钩子，
+  直接把原生软件工厂指针写回隐藏返回位置，彻底绕过 `org/webrtc/DefaultVideo*Factory` Java 类。
+- OVT 初始化拆成 4 个 JNI 步骤并逐级 `DiagLog + flushToFile`：`ovtPrepare(certDir,logDir)`（配置+回调表）→
+  `ovtInitiate(context)`（装工厂钩子 + 调 `RtcForappInitiate`）→ `ovtSetLogLevel(1)` → `ovtInstallAudioHook()`；
+  去掉显式 `QaWakeupGlobalInit`（由 `ClientApp::Initiate` 内部用正确 0x208 配置调用）。
+
+**TUTK 修复（`QiaoanLive.kt`）**：
+- v0.3.039 日志显示单通道启动后 13 秒零帧（无错误日志）；改为视频线程先启动（对齐参考 puller），
+  首个视频帧到达后再启动音频接收线程（避免 `avRecvAudioData` 先于视频收帧干扰 AVAPI），补 5 秒无帧轮询日志
+  （输出最近一次返回码），视频轨依然优先播放。
+
+### 仓库同步锚点（v0.3.040 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.040.apk`，sha256 `2129E198EF4BCAFC196CF78BDCFC86C49A23FDCC03660B954007BBC093B4C55A`，93,535,668 字节 |
+| aapt 验证 | `versionCode=3040` / `versionName=0.3.040` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.8，SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.040 后重试乔安新款/老款） |
+
+---
+
 ## 2026-12-18 · 🐞 修复乔安 OVT 加载崩溃（WebRtcClassLoader）+ TUTK 缓冲/音频轨（v0.3.039）
 
 **节点意义**：v0.3.038 真机验证：老款 TUTK 已成功连接出 800 帧视频（但音频=0、ExoPlayer 停在 BUFFERING），

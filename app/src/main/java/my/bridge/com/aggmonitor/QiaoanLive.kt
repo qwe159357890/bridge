@@ -285,6 +285,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     private var tutkAudioIdx = 0
     private var tutkVideoFrames = 0
     private var tutkAudioFrames = 0
+    @Volatile private var tutkAudioStarted = false
     private var ovtAudioBase: Long? = null
     private var ovtAudioIdx = 0
     private var ovtAudioTicks = 5760L
@@ -373,8 +374,8 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
             TAG,
             "[乔安] TUTK 启流完成：通道=${ais.keys.toList()} 选定=ch$selectedCh 本地地址=$url（音频轨待首帧到达启用）",
         )
-        // 先启动音频线程，确保音频首帧早于视频首帧写入时能及时打开 PMT 音频轨
-        if (ais.containsKey(0)) startThread("qiaoan-tutk-a0") { tutkAudioLoop(ais.getValue(0)) }
+        // 先只启动视频线程（对齐参考 puller：video 先于 audio），待首个视频帧到达后再启动音频线程，
+        // 避免 avRecvAudioData 在流就绪前先行调用干扰视频收帧
         for ((ch, ai) in ais) {
             startThread("qiaoan-tutk-v$ch") { tutkVideoLoop(ai, ch, ch == selectedCh) }
         }
@@ -395,8 +396,11 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         val buf = ByteArray(4 * 1024 * 1024)
         var firstLogged = false
         var lastErrLog = 0L
+        var lastPollLog = 0L
+        var lastRet = 0
         while (!stopped) {
             val n = QiaoanNative.tutkRecvFrame(ai, buf)
+            lastRet = n
             if (n > 0) {
                 if (selected) {
                     val data = buf.copyOf(n)
@@ -404,6 +408,13 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                     if (!firstLogged) {
                         firstLogged = true
                         DiagLog.i(TAG, "[乔安] TUTK 首个视频帧 ch$ch 大小=${n}B key=$key")
+                        if (ch == 0) {
+                            if (ais.containsKey(0) && !tutkAudioStarted) {
+                                tutkAudioStarted = true
+                                startThread("qiaoan-tutk-a0") { tutkAudioLoop(ais.getValue(0)) }
+                                DiagLog.i(TAG, "[乔安] TUTK 视频首帧已到达，启动音频接收线程")
+                            }
+                        }
                     }
                     tutkVideoFrames++
                     muxer.writeVideo(data, elapsedMs(), key)
@@ -432,6 +443,11 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                 } catch (e: InterruptedException) {
                     break
                 }
+            }
+            val now = System.currentTimeMillis()
+            if (selected && tutkVideoFrames == 0 && now - lastPollLog > 5000) {
+                lastPollLog = now
+                DiagLog.i(TAG, "[乔安] TUTK 等待视频帧中：ch$ch 最近返回=$lastRet")
             }
         }
     }
@@ -505,13 +521,26 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         val logDir = File(base, "XQSdkLog")
         certDir.mkdirs()
         logDir.mkdirs()
-        DiagLog.i(TAG, "[乔安] OVT 初始化调用 ovtInit ...")
+        DiagLog.i(TAG, "[乔安] OVT 步骤1：ovtPrepare 准备配置 ...")
         DiagLog.flushToFile()
-        val initRet = QiaoanNative.ovtInit(context, certDir.absolutePath, logDir.absolutePath)
-        DiagLog.i(TAG, "[乔安] OVT ovtInit 返回 ret=$initRet")
+        val prepRet = QiaoanNative.ovtPrepare(certDir.absolutePath, logDir.absolutePath)
+        DiagLog.i(TAG, "[乔安] OVT ovtPrepare 返回 ret=$prepRet")
+        DiagLog.flushToFile()
+        if (prepRet != 0) throw IllegalStateException("OVT 配置准备失败 ret=$prepRet")
+        DiagLog.i(TAG, "[乔安] OVT 步骤2：ovtInitiate 调用 RtcForappInitiate ...")
+        DiagLog.flushToFile()
+        val initRet = QiaoanNative.ovtInitiate(context)
+        DiagLog.i(TAG, "[乔安] OVT ovtInitiate 返回 ret=$initRet")
         DiagLog.flushToFile()
         if (initRet != 0) throw IllegalStateException("OVT 初始化失败 ret=$initRet")
-        val audioHookReady = QiaoanNative.ovtAudioHookReady()
+        DiagLog.i(TAG, "[乔安] OVT 步骤3：ovtSetLogLevel ...")
+        DiagLog.flushToFile()
+        val lvlRet = QiaoanNative.ovtSetLogLevel(1)
+        DiagLog.i(TAG, "[乔安] OVT ovtSetLogLevel 返回 ret=$lvlRet")
+        DiagLog.flushToFile()
+        DiagLog.i(TAG, "[乔安] OVT 步骤4：ovtInstallAudioHook 安装音频 hook ...")
+        DiagLog.flushToFile()
+        val audioHookReady = QiaoanNative.ovtInstallAudioHook()
         // 必须在首帧写入（PMT 首次生成）前确定音频轨开关
         muxer.audioEnabled = audioHookReady
         DiagLog.i(TAG, "[乔安] OVT 音频 hook 状态：${if (audioHookReady) "就绪" else "不可用"}")

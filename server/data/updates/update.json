@@ -1,9 +1,9 @@
 {
-  "version": "0.3.039",
-  "versionCode": 3039,
-  "url": "/api/updates/bridge-v0.3.039.apk",
-  "sha256": "60A2DC2ECAF2857D5BE9B75CA38020FDE78EEBADC345F70EFED2D9FF56FC83D2",
-  "size": 93519280,
-  "notes": "修复乔安新款 OVT 直播崩溃（补 org.webrtc.WebRtcClassLoader 供 libja-rtc JNI 初始化）；老款 TUTK 单通道打开+音频轨按首帧启用避免永久缓冲",
-  "released_at": "2026-12-18T09:04:14+08:00"
+  "version": "0.3.040",
+  "versionCode": 3040,
+  "url": "/api/updates/bridge-v0.3.040.apk",
+  "sha256": "2129E198EF4BCAFC196CF78BDCFC86C49A23FDCC03660B954007BBC093B4C55A",
+  "size": 93535668,
+  "notes": "修复乔安 OVT 初始化崩溃：钩子替换视频编/解码工厂为原生软件工厂（绕过缺失 org.webrtc Java 类）；老款 TUTK 视频线程先启动、首帧后再启音频线程",
+  "released_at": "2026-12-18T09:26:00+08:00"
 }
