@@ -22,6 +22,30 @@
 
 ---
 
+## 2026-12-18 · 🐞 小翼管家直播取址 HTTP 500 修复：e_appRegister AES 密钥截断（v0.3.054）
+
+**节点意义**：乔安智联音视频定档后处理下一项——日志发现小翼管家直播取址
+`HTTP 500 {"http_code":"error code"}`；本机参考脚本用同一 ehomeToken 实测 6211 成功，
+说明不是 token 过期而是安卓端请求构造错误。
+
+**根因**：`XiaoyiLive.kt` 的 `XiaoyiCloud.postSigned` 写成 `val key = secret.copyOfRange(0,16)`，
+把 32 字节 `SECRET` 截成了 16 字节；参考 `self_register.py` 为 `AES(SECRET)`（完整 32 字节 AES-256）
+且 IV=`SECRET[16:32]`。密钥错误导致网关无法解密 `params`，返回 HTTP 500。
+
+**改动（v0.3.054）**：`key = secret`（完整 32 字节）；重打包上传。
+
+### 仓库同步锚点（v0.3.054 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.054.apk`，sha256 `4790E8F2ED3F6F6506B9B3D2B1E95D19D3DA23649199A0B857A262DD3AA5DAF3`，93,536,637 字节 |
+| aapt 验证 | `versionCode=3054` / `versionName=0.3.054` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.23，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.054：点小翼管家客厅，确认直播取址成功并出画面） |
+
+---
+
 ## 2026-12-18 · 🏁 乔安智联平台音视频定档锚点（v0.3.053 真机验收）
 
 **定档结论**：乔安智联（老款 TUTK + 新款 OVT/JaRTC）音视频功能经真机验证通过，正式定档。

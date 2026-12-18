@@ -1,9 +1,9 @@
 {
-  "version": "0.3.053",
-  "versionCode": 3053,
-  "url": "/api/updates/bridge-v0.3.053.apk",
-  "sha256": "D04EAEFAF2873C15BDE00860B284126020C209DDF2BA8679F47A166E4D53127D",
+  "version": "0.3.054",
+  "versionCode": 3054,
+  "url": "/api/updates/bridge-v0.3.054.apk",
+  "sha256": "4790E8F2ED3F6F6506B9B3D2B1E95D19D3DA23649199A0B857A262DD3AA5DAF3",
   "size": 93536637,
-  "notes": "OVT 修复无音频却声明 PMT 音轨致永久 BUFFERING；音频轨改为收到首个 ADTS 帧才启用 + 非100 PT ADTS 兜底",
-  "released_at": "2026-12-18T18:05:00+08:00"
+  "notes": "小翼管家直播取址 HTTP 500 修复：e_appRegister 的 AES 密钥误截 16 字节，改为完整 32 字节 AES-256 密钥",
+  "released_at": "2026-12-18T18:35:00+08:00"
 }

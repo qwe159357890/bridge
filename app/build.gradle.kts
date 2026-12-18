@@ -145,8 +145,11 @@ android {
         //   就 audioEnabled=true 写入 PMT，声明 AAC 轨却永远无音频 PES（pt100=0），ExoPlayer 一直
         //   等音频；改为音频轨默认关闭、仅收到首个真实 ADTS 帧才 enableAudio(true)。同时 hook 对
         //   非 PT=100 但载荷含合法 ADTS 的 RTP 也兜底入队，并暴露首非100PT/自动ADTS 计数。
-        versionCode = 3053
-        versionName = "0.3.053"
+        // v0.3.054：乔安智联音视频定档；开始下一项小翼管家直播取址 HTTP 500 修复——根因是
+        //   XiaoyiCloud.postSigned 误把 32 字节 SECRET 截成前 16 字节作 AES 密钥，而参考协议
+        //   要求 AES-256 全 32 字节密钥 + SECRET[16:32] 作 IV；已改为完整密钥。
+        versionCode = 3054
+        versionName = "0.3.054"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

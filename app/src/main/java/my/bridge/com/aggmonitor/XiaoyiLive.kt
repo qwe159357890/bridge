@@ -333,7 +333,9 @@ private object XiaoyiCloud {
     /** 构造加密表单请求并 POST，返回响应 JSON。 */
     private fun postSigned(path: String, method: String, dataJson: String, accessToken: String): JSONObject {
         val secret = XiaoyiCfg.SECRET.toByteArray(Charsets.US_ASCII)
-        val key = secret.copyOfRange(0, 16)
+        // 与参考实现 self_register.py 一致：algorithms.AES(SECRET) 用完整 32 字节作 AES-256 密钥，
+        // IV 取 SECRET[16:32]；此前误截成前 16 字节导致网关无法解密 params，返回 HTTP 500
+        val key = secret
         val iv = secret.copyOfRange(16, 32)
         val plain = "accessToken=$accessToken&data=$dataJson"
         val params = AggCrypto.hex(XiaoyiCrypto.aesEncryptPkcs7(key, iv, plain.toByteArray(Charsets.UTF_8)))
