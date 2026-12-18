@@ -22,6 +22,7 @@ object AggPrefs {
     private const val KEY_FILTER = "platform_filter"
     private const val KEY_ORDER = "platform_order"
     private const val KEY_AUTO_COVER = "auto_cover"
+    private const val KEY_AUDIO_ENHANCE = "audio_enhance_level"
     private const val CRED_PREFIX = "cred_"
     private const val KEY_XIAOYI_AUTH_RESET = "xiaoyi_auth_reset_v1"
 
@@ -139,6 +140,17 @@ object AggPrefs {
     /** 保存自动封面开关。 */
     fun saveAutoCover(context: Context, enabled: Boolean) {
         sp(context).edit().putBoolean(KEY_AUTO_COVER, enabled).apply()
+    }
+
+    /** 读取音频增强降噪档位（0=关闭 1=低 2=中 3=高，默认中）。 */
+    fun audioEnhanceLevel(context: Context): Int =
+        sp(context).getInt(KEY_AUDIO_ENHANCE, AudioEnhanceLevels.MEDIUM)
+            .coerceIn(AudioEnhanceLevels.OFF, AudioEnhanceLevels.HIGH)
+
+    /** 保存音频增强降噪档位。 */
+    fun saveAudioEnhanceLevel(context: Context, level: Int) {
+        val safe = level.coerceIn(AudioEnhanceLevels.OFF, AudioEnhanceLevels.HIGH)
+        sp(context).edit().putInt(KEY_AUDIO_ENHANCE, safe).apply()
     }
 
     /** 封面根目录（filesDir/aggmonitor/covers，不存在则创建）。 */

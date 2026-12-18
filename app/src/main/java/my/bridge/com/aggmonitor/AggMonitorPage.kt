@@ -39,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -112,6 +113,7 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
     var filter by rememberSaveable { mutableStateOf(AggPrefs.platformFilter(context)) }
     var showAccounts by remember { mutableStateOf(false) }
+    var showAudioSettings by remember { mutableStateOf(false) }
     var loginPlatform by remember { mutableStateOf<AggPlatform?>(null) }
     var playingDevice by remember { mutableStateOf<AggDevice?>(null) }
     var refreshing by remember { mutableStateOf(false) }
@@ -302,6 +304,16 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                     )
                 }
                 IconButton(onClick = {
+                    DiagLog.i(TAG, "用户打开音频增强设置")
+                    showAudioSettings = true
+                }) {
+                    Icon(
+                        Icons.Filled.Settings,
+                        contentDescription = "音频增强设置",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+                IconButton(onClick = {
                     DiagLog.i(TAG, "用户打开账号管理面板")
                     showAccounts = true
                 }) {
@@ -430,6 +442,11 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                 onDone = { coverRefreshDevice = null },
             )
         }
+    }
+
+    // 音频增强设置弹窗（六平台统一降噪强度）
+    if (showAudioSettings) {
+        AudioEnhanceSettingsDialog(context) { showAudioSettings = false }
     }
 
     // 账号面板弹窗

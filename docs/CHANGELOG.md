@@ -22,6 +22,45 @@
 
 ---
 
+## 2026-12-18 · 🎧 音频增强改为成熟开源 WebRTC APM + 设置档位（v0.3.058）
+
+**背景**：v0.3.057 手写的高通/噪声门/AGC 链只是轻量 DSP，不是真正降噪器，用户要求
+改用经得起考验的开源成熟方案，并明确：① 后续云对讲需要麦克风采集，AEC 能力必须保留/预留；
+② 降噪强度在设置里可调，默认统一。
+
+**方案与实现**：
+- 选型 **WebRTC APM**（`webrtc-audio-processing 0.3.1`，BSD-3，Google WebRTC 音频处理模块）。
+- 用 NDK r27c + `ndk-build` 将 APM + JNI 封装编译为 `libapm_jni.so`（arm64-v8a，1.64MB），
+  新增 `docs/licenses/webrtc-audio-processing-COPYING.txt` 保存 BSD-3 许可原文。
+- 新增 `AudioEnhance.kt`：
+  - `WebRtcApm`：JNI 桥接（`nativeCreate/Destroy/SetProfile/Reset/Process/AnalyzeReverse`），
+    支持任意长度 PCM16 缓冲（原生侧处理不足 10ms 的尾部拼接），内置互斥锁保证播放/设置线程安全；
+  - `AudioEnhanceProcessor`：Media3 `BaseAudioProcessor`，六平台统一在 AudioSink 前处理；
+    支持 8k/16k/32k/48k（APM 原生帧率），其他采样率安全旁路；原生库加载/创建失败自动旁路；
+  - 播放模式（mode=0）：`HighPassFilter + NoiseSuppressor + AGC(kAdaptiveDigital + limiter)`；
+  - 采集模式（mode=1，供后续云对讲）：额外启用 `EchoCancellation`，并已提供
+    `nativeAnalyzeReverse` 接口，届时把回放 PCM 作为参考信号送入 AEC；
+  - `AudioEnhanceRenderersFactory` 替换旧手写 `AudioEnhanceProcessor`/`AudioEnhanceRenderersFactory`。
+- 设置档位（六平台统一）：`关闭 / 低 / 中（默认）/ 高`，对应 APM NS `kLow/kModerate/kHigh`
+  与不同 AGC target/compression 参数；`AggPrefs` 新增 `audio_enhance_level` 持久化（默认 2=中）。
+- UI：聚合监控页顶栏新增设置按钮；全屏直播页顶栏新增设置按钮，播放中切换档位立即生效，
+  无需重进页面/重建播放器；日志前缀 `[音频增强]`。
+- 修复/说明：APM 0.3.1 支持 8k/16k/32k/48k；若将来出现 44.1k 音源，在 Kotlin 侧旁路或后续
+  加 ResamplingAudioProcessor 重采样到 48k；对讲编码在六平台各异，但 AEC/NS/AGC 位于编码前，
+  仍可统一复用本模块。
+
+### 仓库同步锚点（v0.3.058 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.058.apk`，sha256 `27F77D72255A2F718902B21F963F1815157E563B5A1700A80F6200A5A67A8681`，95,224,262 字节 |
+| aapt 验证 | `versionCode=3058` / `versionName=0.3.058`，已包含 `lib/arm64-v8a/libapm_jni.so` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.28，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（六平台音质/降噪档位切换、设置是否持久化、弱网返回不崩溃、小翼强登验证） |
+
+---
+
 ## 2026-12-18 · 🛠 小翼强登验证 + 弱网返回崩溃修复 + 六平台统一音频增强（v0.3.057）
 
 **背景**：三项反馈——① 小翼账号面板退出再登录时因仍有缓存 token 不会走

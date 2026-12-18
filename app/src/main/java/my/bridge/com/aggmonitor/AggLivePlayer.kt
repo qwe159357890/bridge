@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -50,19 +51,12 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.audio.AudioProcessor
-import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.PlayerView
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,8 +64,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
-import kotlin.math.exp
 import my.bridge.com.R
 import my.bridge.com.core.common.DiagLog
 import java.io.FileOutputStream
@@ -80,164 +72,6 @@ private const val TAG = "聚合监控"
 
 /** 后台清理作用域：离开播放页时的 stopLive 放到 IO 线程，避免主线程被管理器锁/网络阻塞。 */
 private val liveCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-/**
- * 六平台统一 PCM16 音频增强处理器（播放侧，对所有音源生效）。
- *
- * 虽然六平台音频来源不同（AAC-ADTS 8k/16k、A-law→AAC 8k、RTSP 直出等），
- * 但经 ExoPlayer 解码后统一是 PCM16，因此在 AudioSink 前做一次统一处理即可：
- * - 90Hz 一阶高通：去直流/低频风噪与桌面震动；
- * - 300~2800Hz 人声频段轻微增强（presence mix）；
- * - 慢速自适应噪声底估计 + 噪声门（低于噪声底约 8dB 衰减，保留少量底噪避免抽吸感）；
- * - AGC 自动增益（目标 RMS 0.08，最大 +26dB，最小 -6dB），适配乔安老款极低电平，同时对
- *   正常音量平台不进行大幅放大；
- * - 末尾限幅到 int16，防破音。
- */
-private class AudioEnhanceProcessor : BaseAudioProcessor() {
-
-    private var sampleRate = 16000
-    private var channels = 1
-    private var hpAlpha = 0f
-    private var lpLowA = 0f
-    private var lpHighA = 0f
-    private var envAttack = 0f
-    private var envRelease = 0f
-    private var noiseDown = 0f
-    private var noiseUp = 0f
-    private var gateAttack = 0f
-    private var gateRelease = 0f
-    private var gainAttack = 0f
-    private var gainRelease = 0f
-
-    private var hpX = FloatArray(0)
-    private var hpY = FloatArray(0)
-    private var lpLow = FloatArray(0)
-    private var lpHigh = FloatArray(0)
-    private var env = FloatArray(0)
-    private var noise = FloatArray(0)
-    private var gate = FloatArray(0)
-    private var gain = FloatArray(0)
-
-    // AGC 与频段参数（可后续按平台微调）
-    private val targetRms = 0.08f
-    private val maxGain = 20f       // ≈ +26dB（覆盖乔安 TUTK 约 -50dBFS 极低电平）
-    private val minGain = 0.5f      // ≈ -6dB
-    private val presenceMix = 0.30f
-
-    /** 根据采样率/声道数初始化滤波器与平滑系数。 */
-    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
-            return AudioProcessor.AudioFormat.NOT_SET
-        }
-        sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
-        channels = inputAudioFormat.channelCount.coerceIn(1, 2)
-        val fs = sampleRate.toFloat()
-        hpAlpha = 1f / (1f + (2f * Math.PI.toFloat() * 90f / fs))
-        lpLowA = smoothCoef(fs, 300f)
-        lpHighA = smoothCoef(fs, minOf(2800f, fs * 0.42f))
-        envAttack = coefByMs(10f)
-        envRelease = coefByMs(200f)
-        noiseDown = coefByMs(300f)
-        noiseUp = coefByMs(5000f)
-        gateAttack = coefByMs(8f)
-        gateRelease = coefByMs(120f)
-        gainAttack = coefByMs(20f)
-        gainRelease = coefByMs(400f)
-        resetState()
-        return inputAudioFormat
-    }
-
-    /** 计算一阶低通平滑系数（截止频率越低系数越小）。 */
-    private fun smoothCoef(fs: Float, cutoff: Float): Float =
-        1f - exp(-2f * Math.PI.toFloat() * cutoff / fs)
-
-    /** 计算时间常数（毫秒）对应的一阶平滑系数。 */
-    private fun coefByMs(tauMs: Float): Float =
-        1f - exp(-1f / (sampleRate * (tauMs / 1000f)))
-
-    /** 重置全部滤波器与包络状态。 */
-    private fun resetState() {
-        hpX = FloatArray(channels)
-        hpY = FloatArray(channels)
-        lpLow = FloatArray(channels)
-        lpHigh = FloatArray(channels)
-        env = FloatArray(channels)
-        noise = FloatArray(channels) { 0.0008f }
-        gate = FloatArray(channels) { 1f }
-        gain = FloatArray(channels) { 1f }
-    }
-
-    /** 音频流 flush 时重置状态，避免跨段残留包络造成突变。 */
-    override fun onFlush() {
-        resetState()
-    }
-
-    /** 音频处理器重置时清空状态。 */
-    override fun onReset() {
-        resetState()
-    }
-
-    /** 逐样本处理 PCM16：高通→人声增强→噪声门→AGC→限幅。 */
-    override fun queueInput(inputBuffer: ByteBuffer) {
-        if (!inputBuffer.hasRemaining()) return
-        inputBuffer.order(ByteOrder.nativeOrder())
-        val out = replaceOutputBuffer(inputBuffer.remaining())
-        out.order(ByteOrder.nativeOrder())
-        var ch = 0
-        while (inputBuffer.remaining() >= 2) {
-            val x = inputBuffer.short.toFloat() / 32768f
-            // 90Hz 高通
-            val hp = hpAlpha * (hpY[ch] + x - hpX[ch])
-            hpX[ch] = x
-            hpY[ch] = hp
-            // 300~2800Hz 人声频段估计
-            lpLow[ch] += (hp - lpLow[ch]) * lpLowA
-            lpHigh[ch] += (hp - lpHigh[ch]) * lpHighA
-            val s = hp + (lpLow[ch] - lpHigh[ch]) * presenceMix
-            // 快速峰值包络
-            val ae = abs(s)
-            env[ch] += (ae - env[ch]) * (if (ae > env[ch]) envAttack else envRelease)
-            // 慢速噪声底跟踪
-            noise[ch] += (env[ch] - noise[ch]) * (if (env[ch] < noise[ch]) noiseDown else noiseUp)
-            // 噪声门：低于噪声底约 2.6 倍时衰减到 0.2，平滑开关
-            val gateThresh = maxOf(noise[ch] * 2.6f, 0.0006f)
-            val targetGate = if (env[ch] < gateThresh) 0.2f else 1f
-            gate[ch] += (targetGate - gate[ch]) *
-                (if (targetGate > gate[ch]) gateAttack else gateRelease)
-            // AGC 自动增益
-            val desired = (targetRms / maxOf(env[ch] * gate[ch], 0.0006f)).coerceIn(minGain, maxGain)
-            gain[ch] += (desired - gain[ch]) *
-                (if (desired < gain[ch]) gainAttack else gainRelease)
-            var y = s * gain[ch] * gate[ch]
-            if (y > 1f) y = 1f else if (y < -1f) y = -1f
-            out.putShort((y * 32767f).toInt().coerceIn(-32768, 32767).toShort())
-            ch++
-            if (ch >= channels) ch = 0
-        }
-        if (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
-        out.flip()
-    }
-}
-
-/**
- * 统一音频增强渲染器工厂：六个平台全部启用 AudioEnhanceProcessor（ExoPlayer PCM 阶段统一处理）。
- */
-private class AudioEnhanceRenderersFactory(context: android.content.Context) :
-    DefaultRenderersFactory(context) {
-
-    /** 构建带统一音频增强处理器的 AudioSink（固定 PCM16 输出以便处理器生效）。 */
-    override fun buildAudioSink(
-        context: android.content.Context,
-        enableFloatOutput: Boolean,
-        enableAudioTrackPlaybackParams: Boolean,
-    ): AudioSink {
-        val builder = DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(false)
-            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .setAudioProcessors(arrayOf(AudioEnhanceProcessor()))
-        return builder.build()
-    }
-}
 
 /**
  * 聚合监控全屏直播播放器（P1：千里眼 relay RTSP）。
@@ -258,10 +92,11 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     var error by remember { mutableStateOf<String?>(null) }
     var retryKey by remember { mutableIntStateOf(0) }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    var showAudioSettings by remember { mutableStateOf(false) }
 
     // 播放器随组合创建，离开组合立即释放（设备单路观看流约束）
     val exoPlayer = remember {
-        // 六平台统一在 ExoPlayer PCM 阶段做高通+人声增强+噪声门+AGC
+        // 六平台统一在 ExoPlayer PCM 阶段走 WebRTC APM（高通+降噪+AGC）
         ExoPlayer.Builder(context, AudioEnhanceRenderersFactory(context))
             .build()
             .apply { playWhenReady = true }
@@ -434,6 +269,13 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            IconButton(onClick = { showAudioSettings = true }) {
+                Icon(
+                    Icons.Filled.Settings,
+                    contentDescription = "音频增强设置",
+                    tint = Color.White,
+                )
+            }
             Text(
                 device.platform.label,
                 color = Color.White,
@@ -474,6 +316,11 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
             )
         }
+    }
+
+    // 音频增强设置弹窗（播放中调整立即生效）
+    if (showAudioSettings) {
+        AudioEnhanceSettingsDialog(context) { showAudioSettings = false }
     }
 }
 
