@@ -235,7 +235,12 @@ struct VideoBuf {
     uint8_t* buf;
     int cap;
 };
-static VideoBuf g_vbufs[8] = {{-1, nullptr, 0}};
+// 注意：必须把 8 个槽位全部初始化为 -1；只写首元素时其余元素会被零初始化为 ai=0，
+// 导致 ai!=0（如乔安双镜头枪机 ch1 的 ai=1）永远找不到空槽、收帧直接返回 -1006。
+static VideoBuf g_vbufs[8] = {
+    {-1, nullptr, 0}, {-1, nullptr, 0}, {-1, nullptr, 0}, {-1, nullptr, 0},
+    {-1, nullptr, 0}, {-1, nullptr, 0}, {-1, nullptr, 0}, {-1, nullptr, 0},
+};
 static pthread_mutex_t g_vbuf_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static uint8_t* get_vbuf(int ai) {
