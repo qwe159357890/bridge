@@ -1,9 +1,9 @@
 {
-  "version": "0.3.036",
-  "versionCode": 3036,
-  "url": "/api/updates/bridge-v0.3.036.apk",
-  "sha256": "2952C09BFA5C79529D543250C7408407FF12B5C81E07CF8B4C1B484C6F400AEB",
-  "size": 93502896,
-  "notes": "聚合监控兜底补齐：爱国者直连失败自动转 relay 兜底（对称 NAT 也能出流）；乔安 OVT 新款支持音频（抓 SRTP 解密出口 PT=100 AAC-ADTS，按序写 TS 音轨）",
-  "released_at": "2026-12-18T07:54:40+08:00"
+  "version": "0.3.037",
+  "versionCode": 3037,
+  "url": "/api/updates/bridge-v0.3.037.apk",
+  "sha256": "91D177332CD491D69468985015811A5AB6A9646AAB3EE35B11EEF5AB52D76FA6",
+  "size": 93502900,
+  "notes": "修复乔安 OVT 实时观看点击崩溃：Android 版 RtcForappInitiate 改为 5 参（JavaVM/Context/配置/回调/上下文）并补齐 RtcInitArgs 默认字段",
+  "released_at": "2026-12-18T08:27:44+08:00"
 }

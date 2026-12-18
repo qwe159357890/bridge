@@ -322,7 +322,9 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_tutkDeinit(JNIEnv*, jobject) {
 }
 
 // ======================= 二、JaRTC / OVT（新款单镜头） =======================
-typedef int (*fn_ovt_initiate)(void*, void*, void*);
+// Android arm64 的 RtcForappInitiate 为 5 参：官方 JaRTC.rtcInitiate 反汇编确认
+// RtcForappInitiate(JavaVM* vm, jobject context, RtcInitArgs* args, RtcEventCb* cbs, void* ctx)
+typedef int (*fn_ovt_initiate)(void*, jobject, void*, void*, void*);
 typedef int (*fn_ovt_void)(void);
 typedef int (*fn_ovt_ptr)(void*);
 typedef int (*fn_ovt_handle)(int);
@@ -676,10 +678,19 @@ static void set_dword(uint8_t* buf, int off, uint32_t v) {
 
 extern "C" JNIEXPORT jint JNICALL
 Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInit(
-        JNIEnv* env, jobject, jstring certDir, jstring logDir) {
+        JNIEnv* env, jobject, jobject context, jstring certDir, jstring logDir) {
     if (!load_ovt()) return -2001;
     clear_audio_rtp();
     install_audio_hook();
+    if (context == nullptr) {
+        LOGE("OVT 初始化失败：缺少 Android Context");
+        return -2011;
+    }
+    JavaVM* vm = nullptr;
+    if (env->GetJavaVM(&vm) != JNI_OK || vm == nullptr) {
+        LOGE("OVT 初始化失败：获取 JavaVM 失败");
+        return -2012;
+    }
     char* cert = jstr_dup(env, certDir);
     char* logd = jstr_dup(env, logDir);
     size_t certLen = strlen(cert);
@@ -692,20 +703,28 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInit(
     if (!cfg) { free(cert); free(logd); free(certSlash); free(logSlash); return -2002; }
     set_str_buf(cfg, 0x534, 0x000, certSlash);
     set_str_buf(cfg, 0x534, 0x101, logSlash);
-    set_dword(cfg, 0x204, 4);
+    set_dword(cfg, 0x204, 0);
     set_str_buf(cfg, 0x534, 0x215, "stqa.jooaniot.com");
     set_dword(cfg, 0x318, 443);
     set_str_buf(cfg, 0x534, 0x31C, "stqa.jooancloud.com");
     set_dword(cfg, 0x420, 443);
     set_str_buf(cfg, 0x534, 0x424, "stqa.qalink.cn");
     set_dword(cfg, 0x528, 443);
+    // Android 版 RtcInitArgs 附加字段默认值（对齐官方 Java RtcInitArgs 默认）
+    cfg[0x208] = 1;                // log_enable_console=true
+    cfg[0x209] = 1;                // enable_ulpfec=true
+    set_dword(cfg, 0x20c, 80);     // fec_rate=80
+    set_dword(cfg, 0x210, 4);      // max_fec_frames=4
+    cfg[0x214] = 0;                // enable_video_recv_dump=false
+    cfg[0x52c] = 0;                // disable_lan_detect=false
+    set_dword(cfg, 0x530, 0);      // stat_report_interval_secs=0
     for (int i = 0; i < 21; i++) g_cbs[i] = (void*)noop_cb;
     g_cbs[8] = (void*)frame_cb;
     g_cbs[14] = (void*)closed_cb;
     g_cbs[20] = nullptr;
     g_ovt_closed = 0;
     int r0 = p_wakeup_init(cfg);
-    int r1 = p_ovt_initiate(cfg, (void*)g_cbs, (void*)(uintptr_t)0x0BADF00D);
+    int r1 = p_ovt_initiate(vm, context, cfg, (void*)g_cbs, nullptr);
     if (p_ovt_log_level) p_ovt_log_level(1);
     LOGI("OVT 初始化 wake=%d initiate=%d cert=%s log=%s", r0, r1, certSlash, logSlash);
     free(cfg);

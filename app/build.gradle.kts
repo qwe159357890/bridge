@@ -72,8 +72,12 @@ android {
         //   RLY_HELLO/RLY_PORT/RLY_REQ/RLY_PKT/RLY_RDY/REPORT_SESSION_RDY/ALIVE 握手与 loopback 检测）；
         //   乔安 OVT 音频——native hook librtcsdk SRTP 解密出口抓取 PT=100 RTP（AAC-ADTS），
         //   Kotlin 按 RTP seq 排序去重提取 ADTS 并按实际采样率写入 TS 音轨（16kHz→5760 tick/帧）。
-        versionCode = 3036
-        versionName = "0.3.036"
+        // v0.3.037：修复乔安 OVT 点击直播崩溃——Android arm64 官方 librtcsdk 的 RtcForappInitiate 为
+        //   5 参 (JavaVM*, Context jobject, RtcInitArgs*, RtcEventCb*, void*)，此前沿用 Windows 3 参签名
+        //   导致 SDK 解引用非法配置指针 SIGSEGV；现补齐 JavaVM/Context 入参并按 Android RtcInitArgs 默认值
+        //   填充 log_enable_console/enable_ulpfec/fec_rate/max_fec_frames 等附加字段。
+        versionCode = 3037
+        versionName = "0.3.037"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

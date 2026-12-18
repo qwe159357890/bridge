@@ -464,7 +464,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         val logDir = File(base, "XQSdkLog")
         certDir.mkdirs()
         logDir.mkdirs()
-        val initRet = QiaoanNative.ovtInit(certDir.absolutePath, logDir.absolutePath)
+        val initRet = QiaoanNative.ovtInit(context, certDir.absolutePath, logDir.absolutePath)
         if (initRet != 0) throw IllegalStateException("OVT 初始化失败 ret=$initRet")
         val audioHookReady = QiaoanNative.ovtAudioHookReady()
         // 必须在首帧写入（PMT 首次生成）前确定音频轨开关

@@ -22,6 +22,39 @@
 
 ---
 
+## 2026-12-18 · 🐞 修复乔安 OVT 点击崩溃 + 爱国者日志复核（v0.3.037）
+
+**节点意义**：v0.3.036 真机验证暴露乔安 OVT 新款点击卡片即原生崩溃；经云端日志 + 官方 Android arm64 库
+反汇编定位为 `RtcForappInitiate` 参数签名与 Windows 版不同（Android 为 5 参），本次修复并复核爱国者播放链路。
+
+**问题排查（云端日志实证）**：
+- 08:08:38 点击乔安 OVT 卡片（`0VTDTO0STH0NGN4RY11B`，型号 `JA-J12`）→ 08:08:42 设备离线/进程重启（`version=0.3.036`），无 Java `Crash` 上报，判定为原生 SIGSEGV。
+- 反汇编 Android `librtcsdk.so` 的 `RtcForappInitiate`（0x590fe0）与官方 `libja-rtc.so` 的 `rtcInitiate`（0x80f8）：
+  Android arm64 签名为 **5 参** `(JavaVM* vm, jobject Context, RtcInitArgs*, RtcEventCb*, void* ctx)`；
+  旧封装沿用 Windows 3 参 `(cfg, cbs, 0x0BADF00D)`，SDK 把 `0x0BADF00D` 当配置指针解引用直接崩溃。
+- 同步复核 Android `_RtcInitArgs`（0x534）与 `_RtcConnectArgs`（0x4A0）字段偏移、21 槽回调表：
+  slot[8]=onReceiveFrame 与 `RtcVideoFrame` 布局（width/height/Y/U/V 指针与 stride）均与现实现一致。
+
+**修复内容（v0.3.037）**：
+- `qiaoan_jni.cpp`：`fn_ovt_initiate` 改 5 参；`ovtInit` 新增 `Context` 入参，`env->GetJavaVM` 取 JavaVM，
+  调用 `RtcForappInitiate(vm, context, cfg, g_cbs, nullptr)`；按 Android 默认补齐配置字段
+  `log_enable_console=1 / enable_ulpfec=1 / fec_rate=80 / max_fec_frames=4 / disable_lan_detect=0` 等。
+- `QiaoanNative.kt` / `QiaoanLive.kt`：`ovtInit(context, certDir, logDir)` 透传应用 Context。
+- 爱国者日志复核：07:29 与 08:08 两次播放均为**直连成功**（`对称NAT=false`，`通道=direct`，
+  首帧渲染 READY，视频包 547/163、音频包 829/282），`relay 兜底`未触发（当前网络为锥型 NAT，直连即可）。
+
+### 仓库同步锚点（v0.3.037 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道，含修复源码、JNI 库与文档） |
+| 更新通道产物（mbh） | `bridge-v0.3.037.apk`，sha256 `91D177332CD491D69468985015811A5AB6A9646AAB3EE35B11EEF5AB52D76FA6`，93,502,900 字节 |
+| aapt 验证 | `versionCode=3037` / `versionName=0.3.037` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.5，SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.037 后重试乔安 OVT 卡片） |
+
+---
+
 ## 2026-12-18 · 🔧 聚合监控兜底补齐：爱国者 relay + 乔安 OVT 音频（v0.3.036）
 
 **节点意义**：补上 v0.3.035 首版两处已知限制——魔百盒等对称 NAT 下爱国者直连打洞失败时自动走 cs2pppp

@@ -1,5 +1,7 @@
 package my.bridge.com.aggmonitor
 
+import android.content.Context
+
 /**
  * 乔安智联原生 SDK JNI 桥接（arm64-v8a）。
  *
@@ -58,8 +60,11 @@ object QiaoanNative {
 
     // ---------- JaRTC / OVT（新款 I420 视频回调） ----------
 
-    /** 初始化 JaRTC/OVT（配置证书与日志目录、注册回调），成功返回 0。 */
-    external fun ovtInit(certDir: String, logDir: String): Int
+    /**
+     * 初始化 JaRTC/OVT（配置证书与日志目录、注册回调），成功返回 0。
+     * Android 版 RtcForappInitiate 需要 JavaVM + Context（对齐官方 rtcInitiate 签名）。
+     */
+    external fun ovtInit(context: Context, certDir: String, logDir: String): Int
 
     /** 发起 P2P 连接，成功返回会话句柄（<0 失败）。 */
     external fun ovtStartP2P(uid: String, pwd: String): Int
