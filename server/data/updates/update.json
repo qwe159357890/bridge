@@ -1,9 +1,9 @@
 {
-  "version": "0.3.045",
-  "versionCode": 3045,
-  "url": "/api/updates/bridge-v0.3.045.apk",
-  "sha256": "41EA0A40862465A29E3AAD21F0361323D15A3769AAB628F04C71405D74274986",
-  "size": 93536578,
-  "notes": "乔安 OVT 补 org.webrtc.ApplicationContextProvider；TUTK 音频前 3 包完整 hex 诊断；新增聚合监控六平台功能进度表",
-  "released_at": "2026-12-18T14:45:20+08:00"
+  "version": "0.3.046",
+  "versionCode": 3046,
+  "url": "/api/updates/bridge-v0.3.046.apk",
+  "sha256": "E387B390D845289C72F7B31DA9F5609470B2D95ADBC0EC8457A21885BDD459F3",
+  "size": 93536633,
+  "notes": "乔安 OVT 补 org.webrtc.audio.WebRtcAudioManager；TUTK 音频改为采集 >16B 大包完整 hex 供分析封装",
+  "released_at": "2026-12-18T15:01:00+08:00"
 }

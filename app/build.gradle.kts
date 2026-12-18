@@ -109,8 +109,11 @@ android {
         // v0.3.045：类名追踪定位缺失 org/webrtc/ApplicationContextProvider（SDK 取应用 Context），
         //   补官方同款类并 keep；TUTK 音频前 3 个原始包输出完整 hex（最多 640B）供本机 ffmpeg 验证
         //   8B 头后是否原始 AAC（自封 ADTS）；同步建立 docs/聚合监控功能进度表.md 六平台四功能台账。
-        versionCode = 3045
-        versionName = "0.3.045"
+        // v0.3.046：类名追踪定位下一个缺失类 org/webrtc/audio/WebRtcAudioManager（SDK 取 AudioManager
+        //   与采样率/缓冲参数），补完整官方同签名类；TUTK 音频前 3 包均为 13B（12B 头+1B 载荷），改为
+        //   记录前 5 个 >16B 的大音频包完整 hex 供本机 ffmpeg 验证真实编码。
+        versionCode = 3046
+        versionName = "0.3.046"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

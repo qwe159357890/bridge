@@ -482,18 +482,20 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     private fun tutkAudioLoop(ai: Int) {
         val buf = ByteArray(4096)
         var rawPackets = 0
+        var largeLogged = 0
         var lastErrLog = 0L
         while (!stopped) {
             val n = QiaoanNative.tutkRecvAudio(ai, buf)
             if (n > 0) {
-                if (rawPackets < 3) {
+                if (n > 16 && largeLogged < 5) {
+                    largeLogged++
                     val dumpLen = minOf(n, 640)
                     val dump = (0 until dumpLen).joinToString("") {
                         "%02x".format(buf[it].toInt() and 0xFF)
                     }
                     var sync = findOvtAdtsSync(buf, n, 0, 0xF1)
                     if (sync < 0) sync = findOvtAdtsSync(buf, n, 0, 0xF9)
-                    DiagLog.i(TAG, "[乔安] TUTK 音频原始包#$rawPackets len=$n adtsSync=$sync hex=$dump")
+                    DiagLog.i(TAG, "[乔安] TUTK 音频大包#$largeLogged len=$n adtsSync=$sync hex=$dump")
                 }
                 rawPackets++
                 tutkAudioRawPackets = rawPackets

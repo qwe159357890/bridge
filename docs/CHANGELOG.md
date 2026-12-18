@@ -22,6 +22,31 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 OVT 补 WebRtcAudioManager + TUTK 大音频包采集（v0.3.046）
+
+**节点意义**：v0.3.045 类名追踪确认 `ApplicationContextProvider` 已通过，下一缺失类为
+`org/webrtc/audio/WebRtcAudioManager`（SDK 取 AudioManager/采样率/缓冲参数）；TUTK 音频前 3 包均为
+13B（12B 头 + 1B 载荷），需采集大包判断真实音频编码。
+
+**改动（v0.3.046）**：
+- OVT：新增官方同签名 `org/webrtc/audio/WebRtcAudioManager`（`getAudioManager` / `getInputBufferSize` /
+  `getOutputBufferSize` / `getSampleRate` / `isLowLatencyInputSupported` / `isLowLatencyOutputSupported`），
+  proguard keep。
+- TUTK 音频：改为记录前 5 个 `len > 16` 的大音频包完整 hex（≤640B），跳过 13B 小包；结合本机 ffmpeg
+  验证载荷是否原始 AAC（自封 ADTS）。
+
+### 仓库同步锚点（v0.3.046 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.046.apk`，sha256 `E387B390D845289C72F7B31DA9F5609470B2D95ADBC0EC8457A21885BDD459F3`，93,536,633 字节 |
+| aapt 验证 | `versionCode=3046` / `versionName=0.3.046` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.14，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.046 后点 OVT 触发类名诊断；TUTK 打开球机 10s 采集大音频包） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 OVT 补 ApplicationContextProvider + TUTK 音频三包 hex + 功能进度表（v0.3.045）
 
 **节点意义**：v0.3.044 类加载追踪钩子命中 OVT 缺失类 `org/webrtc/ApplicationContextProvider`；
