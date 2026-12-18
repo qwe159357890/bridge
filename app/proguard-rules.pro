@@ -17,6 +17,8 @@
 # librtcsdk 音频设备初始化通过类加载器取 org/webrtc/audio/WebRtcAudioRecord 与 WebRtcAudioTrack
 -keep class org.webrtc.audio.WebRtcAudioRecord { *; }
 -keep class org.webrtc.audio.WebRtcAudioTrack { *; }
+# librtcsdk 视频源控制器会按类名加载 org/webrtc/JEglBase、EglBase、SurfaceTextureHelper、Camera2Capturer 等
+-keep class org.webrtc.** { *; }
 
 # SSH 服务器（v0.2.34）：MINA SSHD / Apache MINA / BouncyCastle 内部大量反射与
 # 安全 provider 注册，整包 keep 换取 release 构建确定性（R8 只影响 release，debug 不混淆）。

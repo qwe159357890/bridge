@@ -301,6 +301,10 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     private var tutkAudioFrames = 0
     @Volatile private var tutkAudioRawPackets = 0
     @Volatile private var tutkAudioStarted = false
+    @Volatile private var tutkAudioReady = false
+    private val tutkAudioLock = Any()
+    private val tutkPendingAudio = java.util.concurrent.ConcurrentLinkedQueue<ByteArray>()
+    private var tutkAudioFlushed = false
     private var ovtAudioBase: Long? = null
     private var ovtAudioIdx = 0
     private var ovtAudioTicks = 5760L
@@ -390,10 +394,15 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
             TAG,
             "[乔安] TUTK 启流完成：通道=${ais.keys.toList()} 选定=ch$selectedCh 本地地址=$url（音频轨待首帧到达启用）",
         )
-        // 先只启动视频线程（对齐参考 puller：video 先于 audio），待首个视频帧到达后再启动音频线程，
-        // 避免 avRecvAudioData 在流就绪前先行调用干扰视频收帧
+        // 视频与音频线程并行启动：视频首关键帧起播前会等待音频首帧就绪，
+        // 保证首个 PMT 就包含音频轨（避免 ExoPlayer 先按纯视频准备后忽略后补音频轨）
         for ((ch, ai) in ais) {
             startThread("qiaoan-tutk-v$ch") { tutkVideoLoop(ai, ch, ch == selectedCh) }
+        }
+        if (ais.containsKey(0) && !tutkAudioStarted) {
+            tutkAudioStarted = true
+            startThread("qiaoan-tutk-a0") { tutkAudioLoop(ais.getValue(0)) }
+            DiagLog.i(TAG, "[乔安] TUTK 音频接收线程已启动（与视频线程并行收流）")
         }
         return url
     }
@@ -431,16 +440,46 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                             TAG,
                             "[乔安] TUTK 首个视频帧 ch$ch 大小=${n}B 裁剪后=${data.size}B key=$key head=$head",
                         )
-                        if (ch == 0) {
-                            if (ais.containsKey(0) && !tutkAudioStarted) {
-                                tutkAudioStarted = true
-                                startThread("qiaoan-tutk-a0") { tutkAudioLoop(ais.getValue(0)) }
-                                DiagLog.i(TAG, "[乔安] TUTK 视频首帧已到达，启动音频接收线程")
+                    }
+                    // 首个关键帧真正起播前，最多等 800ms 让音频首帧先把 PMT 音频轨置位
+                    if (key && !muxer.isStarted && !tutkAudioReady) {
+                        val waitStart = System.currentTimeMillis()
+                        while (!stopped && !tutkAudioReady &&
+                            System.currentTimeMillis() - waitStart < 800
+                        ) {
+                            try {
+                                Thread.sleep(5)
+                            } catch (e: InterruptedException) {
+                                break
                             }
+                        }
+                        if (tutkAudioReady) {
+                            DiagLog.i(
+                                TAG,
+                                "[乔安] TUTK 首视频帧等待音频首帧 ${System.currentTimeMillis() - waitStart}ms 后起播（PMT 含音频轨）",
+                            )
+                        } else {
+                            DiagLog.w(TAG, "[乔安] TUTK 等待音频首帧超时 800ms，先按纯视频起播")
                         }
                     }
                     tutkVideoFrames++
                     muxer.writeVideo(data, elapsedMs(), key)
+                    if (muxer.isStarted) {
+                        synchronized(tutkAudioLock) {
+                            if (!tutkAudioFlushed) {
+                                tutkAudioFlushed = true
+                                var flushCount = 0
+                                while (true) {
+                                    val f = tutkPendingAudio.poll() ?: break
+                                    writeTutkAudioLocked(f)
+                                    flushCount++
+                                }
+                                if (flushCount > 0) {
+                                    DiagLog.i(TAG, "[乔安] TUTK 起播后补写缓存的音频帧 $flushCount 帧")
+                                }
+                            }
+                        }
+                    }
                     if (tutkVideoFrames % 200 == 0) {
                         DiagLog.i(
                             TAG,
@@ -478,6 +517,15 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         }
     }
 
+    /** 在音频锁内写一帧 ADTS 音频到 TS（首帧建立音频 PTS 基准）。 */
+    private fun writeTutkAudioLocked(frame: ByteArray) {
+        if (!muxer.isStarted) return
+        if (tutkAudioBase == null) tutkAudioBase = elapsedMs()
+        muxer.writeAudioAdts(tutkAudioBase!!, tutkAudioIdx, frame)
+        tutkAudioIdx++
+        tutkAudioFrames++
+    }
+
     /** TUTK 音频收帧循环（AAC-ADTS 拆帧写 TS；首帧到达后才启用 PMT 音频轨）。 */
     private fun tutkAudioLoop(ai: Int) {
         val buf = ByteArray(4096)
@@ -508,15 +556,19 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                         ((buf[off + 5].toInt() and 0xE0) shr 5)
                     if (flen < 7 || off + flen > n) break
                     val frame = buf.copyOfRange(off, off + flen)
-                    if (!muxer.audioEnabled) {
+                    if (!tutkAudioReady) {
+                        // 先置位音频轨再通知视频线程可起播，保证首个 PMT 同时声明视频+音频
                         muxer.enableAudio(true)
+                        tutkAudioReady = true
                         DiagLog.i(TAG, "[乔安] TUTK 音频首帧到达，启用 TS 音频轨（ADTS ${frame.size}B）")
                     }
-                    if (muxer.isStarted) {
-                        if (tutkAudioBase == null) tutkAudioBase = elapsedMs()
-                        muxer.writeAudioAdts(tutkAudioBase!!, tutkAudioIdx, frame)
-                        tutkAudioIdx++
-                        tutkAudioFrames++
+                    synchronized(tutkAudioLock) {
+                        if (muxer.isStarted) {
+                            writeTutkAudioLocked(frame)
+                        } else if (tutkPendingAudio.size < 64) {
+                            // 视频尚未起播（未建 TS 起播基准）先缓存音频帧，起播后立即补齐
+                            tutkPendingAudio.add(frame)
+                        }
                     }
                     off += flen
                     var next = findOvtAdtsSync(buf, n, off, 0xF1)

@@ -22,6 +22,37 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 OVT 补 JEglBase 视频源类链 + TUTK 首 PMT 含音频轨（v0.3.048）
+
+**节点意义**：v0.3.047 真机日志确认老款 TUTK 音频帧已恢复合法 ADTS 且音频帧计数正常，但
+ExoPlayer 无声；新款 OVT 已越过 `WebRtcAudioRecord`/`WebRtcAudioTrack`，`ovtInitiate=0`、
+`ovtInstallAudioHook=1`，崩溃推进到 `ovtStartP2P` 的 `org/webrtc/JEglBase`。
+
+**改动（v0.3.048）**：
+- TUTK 音频无声修复：根因是视频首帧先写入首个 PMT（`audioEnabled=false` 仅视频轨），9ms 后
+  音频首帧才动态重发含音频 PMT，ExoPlayer 准备阶段已忽略后补音频轨。改为音频/视频线程并行启动，
+  视频首个关键帧起播前最多等待 800ms 至 `tutkAudioReady`（音频线程先 `enableAudio(true)` 再置位），
+  首个 PMT 即同时含 H.264+AAC；音频早到帧先缓存 64 帧，起播后立即补写。
+- OVT 类链补齐：用 craft-anything 反汇编 `JavaWrapperVideoSourceController` 构造函数确认需
+  `JEglBase.create()`、`EglBase.getEglBaseContext()/release()`、
+  `SurfaceTextureHelper.create(String,EglBase$Context)/dispose()`、
+  `Camera2Capturer` 构造与 initialize/startCapture/stopCapture/changeCaptureFormat/dispose/isScreencast；
+  新增 `JEglBase/EglBase/EglBase10/EglBase14/SurfaceTextureHelper/Camera2Capturer/
+  CameraVideoCapturer/CapturerObserver/VideoFrame` 最小同签名实现类，proguard 改为
+  `-keep class org.webrtc.** { *; }`。
+
+### 仓库同步锚点（v0.3.048 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.048.apk`，sha256 `1B03B79361F818AFE58F4288E043E058952E7BC57BDB2C53D6FC87D5A7C825F4`，93,536,637 字节 |
+| aapt 验证 | `versionCode=3048` / `versionName=0.3.048` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.16，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.048：老款球机应出画面+有声；新款点 OVT 看是否越过 JEglBase 链路或继续按 `findclass` 补类） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 OVT 补 WebRtcAudioRecord/Track + TUTK 音频参数错位根治（v0.3.047）
 
 **节点意义**：v0.3.046 真机日志确认 OVT 下一个缺失类为 `org/webrtc/audio/WebRtcAudioRecord`；

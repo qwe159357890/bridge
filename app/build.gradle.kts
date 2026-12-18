@@ -117,8 +117,15 @@ android {
         //   avRecvAudioData 参数顺序错位（官方 Java 为 frameInfo[24]/24/&frameNo），24B frameInfo
         //   写进栈上 &frameNo 越界覆盖紧邻 abuf 头部（前 12=frameInfo 残留），改为官方参数序后
         //   abuf 从 0 字节即为 AAC-ADTS 真帧。
-        versionCode = 3047
-        versionName = "0.3.047"
+        // v0.3.048：OVT 类名追踪已越过 AudioRecord/Track，initiate/setloglevel/audiohook 全成功，
+        //   崩溃推进到 ovtStartP2P 内 JavaWrapperVideoSourceController 加载 org/webrtc/JEglBase；
+        //   一次性补 JEglBase/EglBase/EglBase10/EglBase14/SurfaceTextureHelper/Camera2Capturer/
+        //   CameraVideoCapturer/CapturerObserver/VideoFrame 最小同签名实现类。TUTK 音频帧已确认是
+        //   合法 AAC-ADTS（ffmpeg 解码 8kHz mono），无声根因=视频先写首个 PMT（无音频轨）后
+        //   ExoPlayer 忽略后补 PMT 音频；改为音频线程与视频并行启动、首个关键帧前等待音频首帧
+        //   置位（<=800ms）并缓存/补写早到音频帧，保证首个 PMT 同时含视频+音频。
+        versionCode = 3048
+        versionName = "0.3.048"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

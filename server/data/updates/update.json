@@ -1,9 +1,9 @@
 {
-  "version": "0.3.047",
-  "versionCode": 3047,
-  "url": "/api/updates/bridge-v0.3.047.apk",
-  "sha256": "E84925CDDF2043D067164C656AD8586CF974DCF902F1ABB627AB94863684D174",
+  "version": "0.3.048",
+  "versionCode": 3048,
+  "url": "/api/updates/bridge-v0.3.048.apk",
+  "sha256": "1B03B79361F818AFE58F4288E043E058952E7BC57BDB2C53D6FC87D5A7C825F4",
   "size": 93536637,
-  "notes": "乔安 OVT 补 WebRtcAudioRecord/WebRtcAudioTrack；TUTK 音频修复 avRecvAudioData 参数错位，恢复 AAC-ADTS 真帧",
-  "released_at": "2026-12-18T15:45:00+08:00"
+  "notes": "乔安 OVT 补 JEglBase/EglBase/SurfaceTextureHelper/Camera2Capturer 等；TUTK 音频首 PMT 含音频轨修复无声",
+  "released_at": "2026-12-18T16:15:00+08:00"
 }
