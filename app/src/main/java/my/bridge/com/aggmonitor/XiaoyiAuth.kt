@@ -79,6 +79,10 @@ object XiaoyiAuth {
         val rfExpiresIn: Long,
     )
 
+    // 189 账密登录业务错误（携带 result 与 msg，便于判断 -17 账号或密码错误）
+    private class E189LoginException(val result: String, val msg: String) :
+        Exception("189 账密登录失败：result=$result msg=$msg")
+
     // 189 刷新接口响应字段
     private data class Refresh189Info(
         val accessToken: String,
@@ -181,18 +185,49 @@ object XiaoyiAuth {
             DiagLog.w(AUTH_TAG, "[小翼认证] 自动续期失败，继续使用现有 token（前缀=${token.take(8)}…）")
             return token
         }
-        throw IllegalStateException("小翼管家 ehomeToken 获取失败（账号密码登录/刷新均失败，请查看日志）")
+        throw IllegalStateException("小翼管家 ehomeToken 获取失败（189 账号密码登录/刷新均失败，请到账号面板重新登录小翼管家或查看日志）")
     }
 
     /** 用账号密码走 189 SDK 登录并保存 accessToken/refreshToken 到期时间。 */
-    private fun loginByPassword(context: Context, username: String, password: String): Boolean {
+    private fun loginByPassword(
+        context: Context,
+        username: String,
+        password: String,
+        allowDefaultFallback: Boolean = true,
+    ): Boolean {
         return try {
-            val info = e189Login(username, password)
+            var usedPassword = password
+            val info = try {
+                e189Login(username, usedPassword)
+            } catch (e: E189LoginException) {
+                val defaultPwd = AggDefaults.password(AggPlatform.XIAOYI)
+                val canFallback = allowDefaultFallback && e.result == "-17" &&
+                    username.trim() == AggDefaults.USERNAME &&
+                    password != defaultPwd && defaultPwd.isNotBlank()
+                DiagLog.w(
+                    AUTH_TAG,
+                    "[小翼认证] 189 登录凭据诊断：账号=${AggPrefs.maskedUser(username)} " +
+                        "当前密码长度=${password.length} 是否内置默认=${password == defaultPwd} " +
+                        "result=${e.result} msg=${e.msg}",
+                )
+                if (!canFallback) throw e
+                // 历史安装可能保存了与内置默认不一致的旧密码（phoneToToken 不校验密码，问题此前未暴露），
+                // 189 返回 -17 时用内置默认密码重试一次并自动纠正本地凭据
+                DiagLog.w(AUTH_TAG, "[小翼认证] 189 返回账号或密码错误，尝试使用内置默认密码重试")
+                usedPassword = defaultPwd
+                e189Login(username, defaultPwd)
+            }
             if (info.accessToken.isBlank()) return false
             val now = System.currentTimeMillis()
             val exp = if (info.atExpiresIn > 0) now + info.atExpiresIn * 1000L else now + 7 * DAY_MS
             val rfExp = if (info.rfExpiresIn > 0) now + info.rfExpiresIn * 1000L else 0L
             saveAuth(context, info.accessToken, exp, info.refreshToken, rfExp)
+            if (usedPassword != password) {
+                val cur = AggPrefs.loadCred(context, AggPlatform.XIAOYI).toMutableMap()
+                cur["password"] = usedPassword
+                AggPrefs.saveCred(context, AggPlatform.XIAOYI, cur)
+                DiagLog.i(AUTH_TAG, "[小翼认证] 已用内置默认密码登录成功，并纠正本地保存的小翼密码")
+            }
             DiagLog.i(
                 AUTH_TAG,
                 "[小翼认证] 189 账密登录成功：token=${info.accessToken.take(8)}… 到期=${exp}" +
@@ -200,7 +235,12 @@ object XiaoyiAuth {
             )
             true
         } catch (e: Exception) {
-            DiagLog.w(AUTH_TAG, "[小翼认证] 189 账密登录失败：${e.message}")
+            val defaultPwd = AggDefaults.password(AggPlatform.XIAOYI)
+            DiagLog.w(
+                AUTH_TAG,
+                "[小翼认证] 189 账密登录失败：${e.message}（账号=${AggPrefs.maskedUser(username)} " +
+                    "密码长度=${password.length} 是否内置默认=${password == defaultPwd}）",
+            )
             false
         }
     }
@@ -278,7 +318,7 @@ object XiaoyiAuth {
         )
         val js = JSONObject(loginText)
         if (js.optString("result") != "0") {
-            throw IllegalStateException("189 账密登录失败：result=${js.optString("result")} msg=${js.optString("msg")}")
+            throw E189LoginException(js.optString("result"), js.optString("msg"))
         }
         val fields = decryptReturnParas(js.optString("returnParas"))
         val access = fields["accessToken"].orEmpty()
