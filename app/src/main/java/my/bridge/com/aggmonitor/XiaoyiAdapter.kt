@@ -61,6 +61,19 @@ class XiaoyiAdapter : AggAdapter {
             val updated = AggPrefs.loadCred(context, platform).toMutableMap()
             updated["tyToken"] = token
             AggPrefs.saveCred(context, platform, updated)
+            // 账号密码登录成功：顺手用 189 账密链路刷新 ehomeToken（失败则走自动续期/静态兜底）
+            val gotEhome = runCatching {
+                XiaoyiAuth.loginWithPasswordAndSave(context, usernameIn, password)
+            }.getOrDefault(false)
+            if (!gotEhome) {
+                runCatching { XiaoyiAuth.ensureToken(context) }
+                    .onFailure { DiagLog.w(TAG, "[小翼认证] 登录后获取 ehomeToken 失败：${it.message}") }
+            }
+            DiagLog.i(
+                TAG,
+                "[小翼认证] 登录后 ehomeToken=${if (XiaoyiAuth.currentToken(context).isNotBlank()) "就绪" else "缺失"} " +
+                    "到期=${XiaoyiAuth.expireAt(context)}（账密直登=${if (gotEhome) "成功" else "失败"}）",
+            )
             state = AggAccountState.ONLINE
             message = "在线"
             DiagLog.i(TAG, "[小翼管家] 登录成功：${AggPrefs.maskedUser(usernameIn)}")
@@ -91,6 +104,9 @@ class XiaoyiAdapter : AggAdapter {
             val updated = AggPrefs.loadCred(context, platform).toMutableMap()
             updated["tyToken"] = token
             AggPrefs.saveCred(context, platform, updated)
+            // 自动登录时检查/续期 ehomeToken（临期不足 3 天才触发网络刷新）
+            runCatching { XiaoyiAuth.ensureToken(context) }
+                .onFailure { DiagLog.w(TAG, "[小翼认证] 自动登录后获取 ehomeToken 失败：${it.message}") }
             state = AggAccountState.ONLINE
             message = "在线"
             true

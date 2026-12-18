@@ -1,9 +1,9 @@
 {
-  "version": "0.3.055",
-  "versionCode": 3055,
-  "url": "/api/updates/bridge-v0.3.055.apk",
-  "sha256": "D0A212FD8DF2B6670DC5348B2A1396B56113026B877D0A7C059521277381C88A",
-  "size": 93536637,
-  "notes": "小翼管家直播修复续：postSigned 去掉手动 Accept-Encoding，恢复 OkHttp 透明 gzip 解压（修 JSONException）",
-  "released_at": "2026-12-18T18:55:00+08:00"
+  "version": "0.3.056",
+  "versionCode": 3056,
+  "url": "/api/updates/bridge-v0.3.056.apk",
+  "sha256": "DE450BC0DF79B4BC64E77AD79BF3091D018C85CB82905695FFDCE40A1E2C3C7D",
+  "size": 93553021,
+  "notes": "小翼管家 ehomeToken 自动获取/续期上线：189 刷新 + 主 API 校验 + 账号密码 189 SDK 登录 + XXTea 解密",
+  "released_at": "2026-12-18T20:30:00+08:00"
 }

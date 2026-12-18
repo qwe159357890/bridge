@@ -1006,10 +1006,12 @@ class XiaoyiLiveSession(private val context: Context, private val device: AggDev
     /** 同步建立小翼直播会话（注册→信令→TURN→ICE 打洞），启动本地 TS 服务后返回播放地址。 */
     fun start(): String {
         try {
-            val cred = AggPrefs.loadCred(context, AggPlatform.XIAOYI)
-            val ehomeToken = cred["ehomeToken"].orEmpty().ifBlank {
-                throw IllegalStateException("小翼管家缺少 ehomeToken（请更新凭据）")
-            }
+            // ehomeToken 改为自动维护：临期自动走 189 refreshToken/账密登录续期
+            val ehomeToken = XiaoyiAuth.ensureToken(context)
+            DiagLog.i(
+                TAG,
+                "[小翼] ehomeToken 就绪：前缀=${ehomeToken.take(8)}… 到期=${XiaoyiAuth.expireAt(context)}",
+            )
             val did = device.deviceId
             DiagLog.i(TAG, "[小翼] 开始建立直播会话：${device.name}（DID=$did）")
             val reg = XiaoyiCloud.appRegister(ehomeToken)

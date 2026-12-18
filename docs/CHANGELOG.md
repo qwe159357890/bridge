@@ -22,6 +22,35 @@
 
 ---
 
+## 2026-12-18 · ✨ 小翼管家 ehomeToken 自动获取/续期移植（v0.3.056）
+
+**背景**：参考 Python 作者已完成完整账号密码链路（`e189_login.py` + 新版 `ehome_creds.py`），
+安卓不再只依赖静态 token。
+
+**改动（v0.3.056）**：
+- 新增 `XiaoyiAuth.kt`：
+  - 189 账密登录：`encryptConf.do`（RSA 公钥/pre）→ `needcaptcha.do` 风控探测 →
+    `oAuth2SdkLoginByPassword.do`（deviceInfo XXTea）→ XXTea 解密 `returnParas`；
+  - 续期主链：189 `refreshToken.do`（clientId=8015486604）换 accessToken → 主 API
+    `rest/openapi/3.0/user/login`（loginMode=2，AES-ECB-PKCS5 + MD5 签名）校验换 tyToken；
+  - 保存 `ehomeToken/ehomeExpireAt/ehomeRefreshToken/ehomeRefreshExpireAt/ehomeLastFailMs`，
+    剩余不足 3 天自动续期、失败冷却 10 分钟、refreshToken 临期优先账密重登；
+  - 老安装静态 token 首次自动用主 API 补齐 refreshToken 与到期时间。
+- 接入：`XiaoyiAdapter.login`（189 账密直登 + 兜底）、`autoLogin`、`XiaoyiLiveSession.start`
+  均调用 `XiaoyiAuth.ensureToken()`，日志前缀 `[小翼认证]`。
+
+### 仓库同步锚点（v0.3.056 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.056.apk`，sha256 `DE450BC0DF79B4BC64E77AD79BF3091D018C85CB82905695FFDCE40A1E2C3C7D`，93,553,021 字节 |
+| aapt 验证 | `versionCode=3056` / `versionName=0.3.056` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.26，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（升级后查看 `[小翼认证]` 日志：是否补齐 refreshToken/续期成功、直播正常） |
+
+---
+
 ## 2026-12-18 · 🏁 小翼管家音视频真机验收通过（v0.3.055）+ ehomeToken 自动获取方向
 
 **验收日志**：`e_appRegister` 200 → 6213 → 6422 → `ICE 打洞结束 connected=true（耗时 8014ms）` →

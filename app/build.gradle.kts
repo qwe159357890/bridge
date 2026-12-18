@@ -151,8 +151,12 @@ android {
         // v0.3.055：v0.3.054 真机 e_appRegister 已返回 200，但报 JSONException
         //   "String cannot be converted to JSONObject"——根因=postSigned 手动设置了
         //   Accept-Encoding: gzip，OkHttp 不再透明解压，响应体是原始 gzip 字节；删除该手动头。
-        versionCode = 3055
-        versionName = "0.3.055"
+        // v0.3.056：小翼管家 ehomeToken 自动获取/续期（移植参考项目 2026-12-18 新实现）：
+        //   新增 XiaoyiAuth（189 encryptConf/needcaptcha/oAuth2SdkLoginByPassword + XXTea 解密 +
+        //   189 refreshToken 刷新 + 主 API loginMode=2 校验 + 失败冷却）；登录/自动登录与直播
+        //   start 前自动 ensureToken，凭据存 ehomeToken/ehomeExpireAt/ehomeRefreshToken。
+        versionCode = 3056
+        versionName = "0.3.056"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），
