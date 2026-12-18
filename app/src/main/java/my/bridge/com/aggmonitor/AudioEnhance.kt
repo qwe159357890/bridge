@@ -1,6 +1,7 @@
 package my.bridge.com.aggmonitor
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,11 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.sqrt
 import my.bridge.com.core.common.DiagLog
 
 private const val TAG = "聚合监控"
@@ -70,10 +76,49 @@ object WebRtcApm {
     var loaded: Boolean = false
         private set
 
+    // 自检是否已启动（全进程只跑一次）
+    private val selfTestStarted = AtomicBoolean(false)
+
     init {
         loaded = runCatching { System.loadLibrary("apm_jni") }
             .onFailure { DiagLog.e(TAG, "[音频增强] WebRTC APM 原生库加载失败：${it.message}", it) }
             .isSuccess
+    }
+
+    /** 在后台线程对低/中/高三档跑一次合成信号自检，日志输出底噪衰减与人声增益，验证 APM 真正生效。 */
+    fun runSelfTestOnce() {
+        if (!loaded || !selfTestStarted.compareAndSet(false, true)) return
+        Thread({
+            listOf(
+                AudioEnhanceLevels.LOW to "低",
+                AudioEnhanceLevels.MEDIUM to "中",
+                AudioEnhanceLevels.HIGH to "高",
+            ).forEach { (profile, label) ->
+                val r = runCatching { nativeSelfTest(profile) }.getOrNull()
+                if (r != null && r.size >= 6) {
+                    val noiseIn = r[0]
+                    val noiseOut = r[1]
+                    val speechIn = r[2]
+                    val speechOut = r[3]
+                    val attenDb = 20.0 * log10(max(noiseOut, 1.0) / max(noiseIn, 1.0))
+                    val gainDb = 20.0 * log10(max(speechOut, 1.0) / max(speechIn, 1.0))
+                    DiagLog.i(
+                        TAG,
+                        String.format(
+                            Locale.US,
+                            "[音频增强] APM自检(%s)：底噪RMS %.1f→%.1f（%.1fdB） 人声RMS %.1f→%.1f（%+.1fdB） 错误=%d 末错误=%d",
+                            label, noiseIn, noiseOut, attenDb, speechIn, speechOut, gainDb,
+                            r[4].toInt(), r[5].toInt(),
+                        ),
+                    )
+                } else {
+                    DiagLog.w(TAG, "[音频增强] APM自检($label)失败：${r?.contentToString()}")
+                }
+            }
+        }, "apm-selftest").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     /** 创建 APM 实例（sampleRate/channels 决定 10ms 帧大小，mode 0=播放 1=采集，profile 1/2/3=低/中/高）。 */
@@ -105,6 +150,12 @@ object WebRtcApm {
 
     /** 向 APM 输入采集侧的回放参考帧（AEC 用，后续云对讲启用）。 */
     external fun nativeAnalyzeReverse(handle: Long, buf: ByteBuffer, offset: Int, len: Int)
+
+    /** 读取运行统计：[帧数, 错误数, 末错误码, 输入平方和, 输出平方和, 差异绝对值和, 输入绝对值和, 残余字节]。 */
+    external fun nativeGetStats(handle: Long, out: DoubleArray)
+
+    /** 合成信号自检：[底噪输入RMS, 底噪输出RMS, 人声输入RMS, 人声输出RMS, 错误数, 末错误码]。 */
+    external fun nativeSelfTest(profile: Int): DoubleArray
 }
 
 /**
@@ -124,6 +175,63 @@ class AudioEnhanceProcessor(private val appContext: Context) : BaseAudioProcesso
     private var supported = false
     private var loggedUnsupported = false
     private var loggedFallback = false
+
+    // APM 运行统计基线（每约 2 秒输出一次增量统计，便于云端日志验证是否真正生效）
+    private var lastStatsAt = 0L
+    private var baseFrames = 0.0
+    private var baseErrors = 0.0
+    private var baseSqIn = 0.0
+    private var baseSqOut = 0.0
+    private var baseDiff = 0.0
+    private var baseAbsIn = 0.0
+
+    /** 重置统计基线（flush/reset 时调用）。 */
+    private fun resetStatsBaseline() {
+        baseFrames = 0.0
+        baseErrors = 0.0
+        baseSqIn = 0.0
+        baseSqOut = 0.0
+        baseDiff = 0.0
+        baseAbsIn = 0.0
+        lastStatsAt = 0L
+    }
+
+    /** 读取并输出增量运行统计（验证 APM 是否真实处理、错误码与波形变化幅度）。 */
+    private fun logStatsIfDue() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastStatsAt < 2000L) return
+        lastStatsAt = now
+        val h = handle
+        if (h == 0L || !WebRtcApm.loaded) return
+        val s = DoubleArray(8)
+        runCatching { WebRtcApm.nativeGetStats(h, s) }.onFailure { return }
+        val dFrames = s[0] - baseFrames
+        if (dFrames <= 0.0) return
+        val dErrors = s[1] - baseErrors
+        val dSqIn = s[3] - baseSqIn
+        val dSqOut = s[4] - baseSqOut
+        val dDiff = s[5] - baseDiff
+        val dAbsIn = s[6] - baseAbsIn
+        val samples = dFrames * (sampleRate / 100).coerceAtLeast(1)
+        val rmsIn = sqrt(max(dSqIn, 0.0) / samples)
+        val rmsOut = sqrt(max(dSqOut, 0.0) / samples)
+        val change = if (dAbsIn > 1.0) dDiff / dAbsIn else 0.0
+        DiagLog.i(
+            TAG,
+            String.format(
+                Locale.US,
+                "[音频增强] APM统计：档位=%s 帧=%.0f 错误=%.0f 末错误=%d 输入RMS=%.1f 输出RMS=%.1f 波形变化率=%.2f 残余=%d",
+                AudioEnhanceLevels.label(activeLevel), dFrames, dErrors, s[2].toInt(),
+                rmsIn, rmsOut, change, s[7].toInt(),
+            ),
+        )
+        baseFrames = s[0]
+        baseErrors = s[1]
+        baseSqIn = s[3]
+        baseSqOut = s[4]
+        baseDiff = s[5]
+        baseAbsIn = s[6]
+    }
 
     /** 判断 APM 是否原生支持该采样率/声道组合。 */
     private fun isSupportedRate(rate: Int): Boolean =
@@ -146,6 +254,9 @@ class AudioEnhanceProcessor(private val appContext: Context) : BaseAudioProcesso
             }
             return inputAudioFormat
         }
+        resetStatsBaseline()
+        // 首次配置时后台跑一次合成信号自检，日志验证 APM 降噪/增益是否真正生效（与当前档位无关）
+        WebRtcApm.runSelfTestOnce()
         if (activeLevel > AudioEnhanceLevels.OFF) {
             createHandle(activeLevel)
         } else {
@@ -162,6 +273,7 @@ class AudioEnhanceProcessor(private val appContext: Context) : BaseAudioProcesso
         }.getOrDefault(0L)
         if (h != 0L) {
             handle = h
+            resetStatsBaseline()
             DiagLog.i(
                 TAG,
                 "[音频增强] WebRTC APM 已启用：采样率=${sampleRate}Hz 声道=$channels 档位=${AudioEnhanceLevels.label(level)}",
@@ -185,12 +297,14 @@ class AudioEnhanceProcessor(private val appContext: Context) : BaseAudioProcesso
         val h = handle
         if (h != 0L && WebRtcApm.loaded) {
             runCatching { WebRtcApm.nativeReset(h) }
+            resetStatsBaseline()
         }
     }
 
     /** 释放处理器时销毁原生实例。 */
     override fun onReset() {
         destroyHandle()
+        resetStatsBaseline()
         loggedUnsupported = false
         loggedFallback = false
     }
@@ -246,6 +360,7 @@ class AudioEnhanceProcessor(private val appContext: Context) : BaseAudioProcesso
         inputBuffer.position(inputBuffer.limit())
         out.position(0)
         out.limit(written.coerceIn(0, remaining))
+        logStatsIfDue()
     }
 }
 

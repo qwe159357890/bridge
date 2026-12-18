@@ -22,6 +22,46 @@
 
 ---
 
+## 2026-12-18 · 🎚 密码显示切换 + 音频增强排查加强（v0.3.060）
+
+**背景**：① 用户反馈小翼登录失败是自己在密码框输错（密码一直隐藏无法核对），要求密码框支持显示/隐藏；
+② v0.3.059 实测降噪强度开关有反应但「关闭/高」听感差异很小，要求从代码层面核查。
+
+**代码核查与修复**：
+- **登录密码显示/隐藏**：`AggMonitorPage.AggLoginDialog` 密码框新增 `showPassword` 状态与
+  trailingIcon「显示/隐藏」文字按钮，切换 `VisualTransformation.None / PasswordVisualTransformation()`；
+  六平台登录弹窗统一生效。
+- **音频增强排查**：
+  1. 发现并修复 `apm_jni.cpp` `nativeProcess` 残余帧处理 bug：当 `outCap` 小于「残余帧+本批输入」
+     输出总量时，尾部未入 carry 会被直接丢弃（8k AAC 128ms 缓冲下每批可能丢 16~32ms 样本）；
+     改为原生侧 `out_pending` 待输出队列 + `carry` 输入残余队列，确保输出容量受限时样本不丢、
+     时间线不漂移；切换档位时清空残余避免旧档位串音。
+  2. 档位映射加强：
+     - 低：NS `kLow`，AGC target 9dBFS / compression 9dB，补偿增益 1.0x；
+     - 中（默认）：NS `kHigh`，AGC target 6dBFS / compression 15dB，补偿增益 1.2x；
+     - 高：NS `kVeryHigh`，AGC target 3dBFS / compression 24dB，补偿增益 1.5x；
+     - 补偿增益后 int16 限幅；`set_stream_analog_level(127)` 修复 adaptive digital AGC 起点。
+  3. 新增诊断能力（写入云端日志，便于确认 APM 是否真正生效）：
+     - 原生 `nativeSelfTest(profile)`：合成 8k 底噪段+440Hz 人声段各若干 10ms 帧，返回底噪/人声
+       输入输出 RMS 与错误码；首次配置时后台线程跑低/中/高三档，输出
+       `[音频增强] APM自检(档位)：底噪RMS x→y（-zdB） 人声RMS a→b（+cdB） 错误=...`；
+     - 原生 `nativeGetStats`：累计帧数/ProcessStream 错误数/末错误码/输入输出平方和/波形差异/
+       残余字节；Kotlin 每约 2 秒输出 `[音频增强] APM统计：档位=... 帧=... 错误=... 输入RMS=...
+       输出RMS=... 波形变化率=... 残余=...`。
+     - 若 APM 处理失败仍原样输出，避免无声；日志错误计数会暴露 ProcessStream 错误码。
+
+### 仓库同步锚点（v0.3.060 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.060.apk`，sha256 `20D8FC0383E881A71405FD72CF24E84F2B4AB60D6B45B806C68CA4D9E756133A`，95,691,177 字节 |
+| aapt 验证 | `versionCode=3060` / `versionName=0.3.060`，含 `lib/arm64-v8a/libapm_jni.so` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.30，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（密码显示切换；降噪关闭/低/中/高听感差异与 `[音频增强] APM自检/APM统计` 日志） |
+
+---
+
 ## 2026-12-18 · 🐞 小翼 189 账密登录返回 -17 修复（v0.3.059）
 
 **现象**：v0.3.057 删除小翼默认静态 ehomeToken 强制走 189 账密登录后，真机报错
