@@ -128,7 +128,7 @@ typedef int (*fn_av_init)(int);
 typedef int (*fn_av_start_ex)(void*, void*);
 typedef int (*fn_av_send_ioctrl)(int, int, const void*, int);
 typedef int (*fn_av_recv_frame2)(int, char*, int, int*, int*, char*, int, int*, int*);
-typedef int (*fn_av_recv_audio)(int, char*, int, int*, int, char*);
+typedef int (*fn_av_recv_audio)(int, char*, int, char*, int, int*);
 typedef void (*fn_av_stop)(int);
 typedef void (*fn_av_exit)(int, int);
 typedef int (*fn_av_set_buf)(int, int);
@@ -366,9 +366,11 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_tutkRecvAudio(
     if (!g_tutk_loaded) return -1008;
     char abuf[4096];
     int frameNo = 0;
-    char ts[24];
-    memset(ts, 0, sizeof(ts));
-    int n = p_av_recv_audio(ai, abuf, (int)sizeof(abuf), &frameNo, 80, ts);
+    char frameInfo[24];
+    memset(frameInfo, 0, sizeof(frameInfo));
+    // 对齐官方 Java wrapper 参数顺序：(avIndex, abuf, abufSize, frameInfo[24], 24, &frameNo)，
+    // 防止 24B frameInfo 写入栈上 &frameNo 时越界覆盖紧邻的 abuf 头部
+    int n = p_av_recv_audio(ai, abuf, (int)sizeof(abuf), frameInfo, 24, &frameNo);
     if (n > 0) {
         jsize outLen = env->GetArrayLength(out);
         if (n > outLen) return -1009;

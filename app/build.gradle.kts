@@ -112,8 +112,13 @@ android {
         // v0.3.046：类名追踪定位下一个缺失类 org/webrtc/audio/WebRtcAudioManager（SDK 取 AudioManager
         //   与采样率/缓冲参数），补完整官方同签名类；TUTK 音频前 3 包均为 13B（12B 头+1B 载荷），改为
         //   记录前 5 个 >16B 的大音频包完整 hex 供本机 ffmpeg 验证真实编码。
-        versionCode = 3046
-        versionName = "0.3.046"
+        // v0.3.047：类名追踪定位下一个缺失类 org/webrtc/audio/WebRtcAudioRecord（并预判补
+        //   WebRtcAudioTrack），补官方同签名最小实现类 + proguard keep；老款 TUTK 音频根因实锤：
+        //   avRecvAudioData 参数顺序错位（官方 Java 为 frameInfo[24]/24/&frameNo），24B frameInfo
+        //   写进栈上 &frameNo 越界覆盖紧邻 abuf 头部（前 12=frameInfo 残留），改为官方参数序后
+        //   abuf 从 0 字节即为 AAC-ADTS 真帧。
+        versionCode = 3047
+        versionName = "0.3.047"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

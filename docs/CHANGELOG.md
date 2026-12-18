@@ -22,6 +22,36 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 OVT 补 WebRtcAudioRecord/Track + TUTK 音频参数错位根治（v0.3.047）
+
+**节点意义**：v0.3.046 真机日志确认 OVT 下一个缺失类为 `org/webrtc/audio/WebRtcAudioRecord`；
+老款 TUTK 音频原始包 12B 头 + 非 ADTS 载荷的长期疑团用 craft-anything 反汇编官方 APK 彻底定案——
+是 `avRecvAudioData` 参数错位导致 frameInfo 越界覆盖 `abuf` 头部，而不是编码/加密问题。
+
+**改动（v0.3.047）**：
+- OVT：新增官方同签名最小实现类 `org/webrtc/audio/WebRtcAudioRecord`（JNI 所需 2 参构造与
+  setNativeAudioRecord/initRecording/startRecording/stopRecording/回声消除与降噪查询/静音/设备/校验方法
+  + native 声明）与 `org/webrtc/audio/WebRtcAudioTrack`（2 参构造与 setNativeAudioTrack/initPlayout/
+  startPlayout/stopPlayout/setSpeakerMute/GetPlayoutUnderrunCount + native 声明），proguard 全量 keep。
+- TUTK 音频：反汇编官方 `com.tutk.IOTC.t.run()` 确认官方调用为
+  `avRecvAudioData(avIndex, buf, 0x500, frameInfo[24], 0x18, int[1])`；此前 JNI 按
+  `(ai, abuf, 4096, &frameNo, 80, ts)` 传参，SDK 会把 24B frameInfo 写到 4B `&frameNo` 并越界覆盖
+  紧邻的 `abuf` 头部（前 12B 为 frameInfo 残留，其后是被截头的 AAC 载荷）。`qiaoan_jni.cpp` 改为
+  官方参数序 `(ai, abuf, 4096, frameInfo[24], 24, &frameNo)`（`fn_av_recv_audio` 签名同步改正），
+  重编 `libqiaoan_jni.so`；`abuf` 从 0 字节即为 AAC-ADTS 真帧，既有扫描与写 TS 链路直接生效。
+
+### 仓库同步锚点（v0.3.047 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.047.apk`，sha256 `E84925CDDF2043D067164C656AD8586CF974DCF902F1ABB627AB94863684D174`，93,536,637 字节 |
+| aapt 验证 | `versionCode=3047` / `versionName=0.3.047` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.15，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.047：老款球机应出画面+有声；新款点 OVT 看是否越过音频类或继续按 `findclass` 补类） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 OVT 补 WebRtcAudioManager + TUTK 大音频包采集（v0.3.046）
 
 **节点意义**：v0.3.045 类名追踪确认 `ApplicationContextProvider` 已通过，下一缺失类为
