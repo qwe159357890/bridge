@@ -347,9 +347,10 @@ private object XiaoyiCloud {
         val body = "clientType=${XiaoyiCfg.CLIENT_TYPE}&method=$method&signature=$sig" +
             "&appKey=${XiaoyiCfg.APP_KEY}&params=$params&version=${XiaoyiCfg.VERSION}" +
             "&nonce=$nonce&timestamp=$ts"
+        // 不手动设置 Accept-Encoding: gzip——OkHttp 仅在未手动指定时才会透明解压 gzip 响应；
+        // 手动指定会拿到原始压缩字节导致 JSONObject 解析报 String cannot be converted to JSONObject
         val headers = linkedMapOf(
             "Content-Type" to "application/x-www-form-urlencoded",
-            "Accept-Encoding" to "gzip",
             "User-Agent" to "okhttp/3.12.2",
         )
         val text = AggHttp.postBody(

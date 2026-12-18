@@ -1,9 +1,9 @@
 {
-  "version": "0.3.054",
-  "versionCode": 3054,
-  "url": "/api/updates/bridge-v0.3.054.apk",
-  "sha256": "4790E8F2ED3F6F6506B9B3D2B1E95D19D3DA23649199A0B857A262DD3AA5DAF3",
+  "version": "0.3.055",
+  "versionCode": 3055,
+  "url": "/api/updates/bridge-v0.3.055.apk",
+  "sha256": "D0A212FD8DF2B6670DC5348B2A1396B56113026B877D0A7C059521277381C88A",
   "size": 93536637,
-  "notes": "小翼管家直播取址 HTTP 500 修复：e_appRegister 的 AES 密钥误截 16 字节，改为完整 32 字节 AES-256 密钥",
-  "released_at": "2026-12-18T18:35:00+08:00"
+  "notes": "小翼管家直播修复续：postSigned 去掉手动 Accept-Encoding，恢复 OkHttp 透明 gzip 解压（修 JSONException）",
+  "released_at": "2026-12-18T18:55:00+08:00"
 }

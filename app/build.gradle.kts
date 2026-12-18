@@ -148,8 +148,11 @@ android {
         // v0.3.054：乔安智联音视频定档；开始下一项小翼管家直播取址 HTTP 500 修复——根因是
         //   XiaoyiCloud.postSigned 误把 32 字节 SECRET 截成前 16 字节作 AES 密钥，而参考协议
         //   要求 AES-256 全 32 字节密钥 + SECRET[16:32] 作 IV；已改为完整密钥。
-        versionCode = 3054
-        versionName = "0.3.054"
+        // v0.3.055：v0.3.054 真机 e_appRegister 已返回 200，但报 JSONException
+        //   "String cannot be converted to JSONObject"——根因=postSigned 手动设置了
+        //   Accept-Encoding: gzip，OkHttp 不再透明解压，响应体是原始 gzip 字节；删除该手动头。
+        versionCode = 3055
+        versionName = "0.3.055"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

@@ -22,6 +22,28 @@
 
 ---
 
+## 2026-12-18 · 🐞 小翼管家直播修复续：postSigned 去掉手动 Accept-Encoding 恢复 gzip 解压（v0.3.055）
+
+**节点意义**：v0.3.054 真机 e_appRegister 已从 HTTP 500 变为 HTTP 200（AES 密钥修复生效），
+但随即报 `JSONException: Value ... of type java.lang.String cannot be converted to JSONObject`。
+
+**根因**：`XiaoyiCloud.postSigned` 手动设置了 `Accept-Encoding: gzip`，OkHttp 在请求已带该头时
+不做透明解压，响应体是原始 gzip 字节（开头 `1f 8b`）；Python requests 会自动解压故参考正常。
+
+**改动（v0.3.055）**：删除手动 `Accept-Encoding: gzip` 头，OkHttp 自动协商并解压 gzip。
+
+### 仓库同步锚点（v0.3.055 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.055.apk`，sha256 `D0A212FD8DF2B6670DC5348B2A1396B56113026B877D0A7C059521277381C88A`，93,536,637 字节 |
+| aapt 验证 | `versionCode=3055` / `versionName=0.3.055` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.24，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.055：小翼管家客厅直播取址应继续通过 e_appRegister 并进入 6213/6422/ICE） |
+
+---
+
 ## 2026-12-18 · 🐞 小翼管家直播取址 HTTP 500 修复：e_appRegister AES 密钥截断（v0.3.054）
 
 **节点意义**：乔安智联音视频定档后处理下一项——日志发现小翼管家直播取址
