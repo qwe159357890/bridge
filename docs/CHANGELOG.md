@@ -22,6 +22,33 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 OVT 崩溃信号级诊断 + TUTK 视频裁剪/音频 ADTS 扫描（v0.3.042）
+
+**节点意义**：v0.3.041 原生诊断确认 OVT 工厂钩子已成功安装但**未被调用**（`initiate begin` 后无
+`hook_enc/hook_dec`），崩溃在 ClientApp::Initiate 进入 PeerClientFactory 工厂创建之前；同时 TUTK
+已恢复 227 帧视频（首帧 key=true 83378B）但仍 BUFFERING，音频首包头部非 ADTS 同步（len=199）。
+
+**修复与诊断（v0.3.042）**：
+- OVT：`qiaoan_jni.cpp` 在 `ovtInitiate` 安装致命信号处理器（SIGSEGV/SIGBUS/SIGILL/SIGABRT/SIGFPE），
+  把 `si_addr / pc / pc_off(librtcsdk 相对偏移) / lr / sp / x0/x1/x19~x22` 写入 `ovt_native_diag.txt`
+  后恢复默认处理并重新触发，供下次启动 CrashReporter 上传云端，精确定位崩溃指令。
+- 从官方 APK 提取 `assets/https/qacloud_client.cer` 为 App 资产 `qiaoan_qacloud_client.cer`，
+  OVT 启动时落到 `XQSdkCer/qacloud_client.cer`（官方 CertHelper 合并证书目录需要）。
+- TUTK：视频帧先裁剪到首个 Annex-B 起始码再写入 TS，首帧日志增加 head 十六进制；音频改为
+  全包扫描 `FF F1/F9` ADTS 同步字解析（兼容帧前头部），首包日志输出 48B 十六进制与 `adtsSync` 下标。
+
+### 仓库同步锚点（v0.3.042 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.042.apk`，sha256 `3D0553B5D3C3CDF31573A799563408F8C12552DF320A9BBF23BDAD156BE9B4C1`，93,536,578 字节 |
+| aapt 验证 | `versionCode=3042` / `versionName=0.3.042` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.10，SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.042 后重试乔安新款/老款） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 TUTK 恢复双通道同开 + OVT 钩子 W^X/原生诊断（v0.3.041）
 
 **节点意义**：v0.3.040 日志确认 OVT 崩溃仍在 `ovtInitiate`（RtcForappInitiate）内，怀疑 Android SELinux

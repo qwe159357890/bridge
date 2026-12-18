@@ -93,8 +93,13 @@ android {
         // v0.3.041：OVT 钩子改用 W^X 合规映射（跳板先 RW 写完再 mprotect RX；代码页优先 RWX 失败回退 RW）
         //   并新增 ovt_native_diag.txt 逐步原生诊断（CrashReporter 下次启动读取上传云端）；TUTK 按参考
         //   puller 恢复双镜头 ch0+ch1 同会话都打开（v0.3.039 单开通道导致设备不推流、-20012 持续无帧）。
-        versionCode = 3041
-        versionName = "0.3.041"
+        // v0.3.042：OVT 原生诊断证明工厂钩子已安装但未被调用，崩溃发生在 ClientApp::Initiate 进入
+        //   PeerClientFactory 之前——新增致命信号处理器（SIGSEGV/SIGBUS/SIGILL/SIGABRT/SIGFPE）把 PC/LR/
+        //   寄存器/故障地址写入诊断文件；并复制官方 APK CA 证书 qacloud_client.cer 到 XQSdkCer 目录。
+        //   TUTK：首帧日志增加 head 十六进制并将视频帧裁剪到首个 Annex-B 起始码；音频改为全包扫描 ADTS
+        //   同步字（兼容帧前头部），并记录首包 48B 十六进制与 adtsSync 下标。
+        versionCode = 3042
+        versionName = "0.3.042"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

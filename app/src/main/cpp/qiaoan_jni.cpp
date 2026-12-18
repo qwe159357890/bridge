@@ -3,15 +3,18 @@
 #include <jni.h>
 #include <android/log.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <link.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 #include <sys/mman.h>
 
@@ -22,6 +25,7 @@
 
 // OVT 原生诊断文件（供 CrashReporter 在下次启动时读取并上传云端，定位原生崩溃最后步骤）
 static char g_ovt_diag_path[512] = {0};
+static uintptr_t g_rtc_base = 0;
 
 // 追加一行原生诊断到诊断文件（每次同步 flush，原生崩溃也不丢）
 static void diag_append(const char* fmt, ...) {
@@ -35,6 +39,71 @@ static void diag_append(const char* fmt, ...) {
     fputc('\n', f);
     fflush(f);
     fclose(f);
+}
+
+// 致命信号处理器：把信号/故障地址/PC/LR/关键寄存器写入诊断文件后恢复默认处理并重新触发
+static volatile sig_atomic_t g_crash_handling = 0;
+static void ovt_crash_handler(int sig, siginfo_t* info, void* uctx) {
+    if (g_crash_handling) {
+        signal(sig, SIG_DFL);
+        raise(sig);
+        _exit(128 + sig);
+    }
+    g_crash_handling = 1;
+    uintptr_t pc = 0, lr = 0, sp = 0, x0 = 0, x1 = 0, x19 = 0, x20 = 0, x21 = 0, x22 = 0;
+    if (uctx != nullptr) {
+        ucontext_t* uc = (ucontext_t*)uctx;
+        pc = (uintptr_t)uc->uc_mcontext.pc;
+        sp = (uintptr_t)uc->uc_mcontext.sp;
+        lr = (uintptr_t)uc->uc_mcontext.regs[30];
+        x0 = (uintptr_t)uc->uc_mcontext.regs[0];
+        x1 = (uintptr_t)uc->uc_mcontext.regs[1];
+        x19 = (uintptr_t)uc->uc_mcontext.regs[19];
+        x20 = (uintptr_t)uc->uc_mcontext.regs[20];
+        x21 = (uintptr_t)uc->uc_mcontext.regs[21];
+        x22 = (uintptr_t)uc->uc_mcontext.regs[22];
+    }
+    uintptr_t addr = info ? (uintptr_t)info->si_addr : 0;
+    uint64_t pc_off = (g_rtc_base && pc >= g_rtc_base) ? (uint64_t)(pc - g_rtc_base) : 0;
+    uint64_t lr_off = (g_rtc_base && lr >= g_rtc_base) ? (uint64_t)(lr - g_rtc_base) : 0;
+    char buf[512];
+    int n = snprintf(buf, sizeof(buf),
+                     "CRASH sig=%d addr=0x%llx pc=0x%llx pc_off=0x%llx lr=0x%llx lr_off=0x%llx "
+                     "sp=0x%llx x0=0x%llx x1=0x%llx x19=0x%llx x20=0x%llx x21=0x%llx x22=0x%llx base=0x%llx\n",
+                     sig, (unsigned long long)addr, (unsigned long long)pc,
+                     (unsigned long long)pc_off, (unsigned long long)lr,
+                     (unsigned long long)lr_off, (unsigned long long)sp,
+                     (unsigned long long)x0, (unsigned long long)x1,
+                     (unsigned long long)x19, (unsigned long long)x20,
+                     (unsigned long long)x21, (unsigned long long)x22,
+                     (unsigned long long)g_rtc_base);
+    if (g_ovt_diag_path[0] && n > 0) {
+        int fd = open(g_ovt_diag_path, O_WRONLY | O_APPEND | O_CREAT, 0644);
+        if (fd >= 0) {
+            ssize_t ignored = write(fd, buf, (size_t)n);
+            (void)ignored;
+            close(fd);
+        }
+    }
+    struct sigaction dfl;
+    memset(&dfl, 0, sizeof(dfl));
+    dfl.sa_handler = SIG_DFL;
+    sigaction(sig, &dfl, nullptr);
+    raise(sig);
+    _exit(128 + sig);
+}
+
+// 安装致命信号处理器（SIGSEGV/SIGBUS/SIGILL/SIGABRT/SIGFPE）
+static void install_crash_handler() {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = ovt_crash_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
+    sigaction(SIGFPE, &sa, nullptr);
 }
 
 static char* jstr_dup(JNIEnv* env, jstring s) {
@@ -788,6 +857,7 @@ static bool install_factory_hooks() {
     mi.base = 0;
     mi.size = 0;
     dl_iterate_phdr(find_mod_cb, &mi);
+    g_rtc_base = mi.base;
     if (mi.base == 0) {
         LOGE("OVT 工厂钩子：未找到 librtcsdk.so 基址");
         diag_append("factoryhook FAIL_NOBASE");
@@ -901,8 +971,9 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInitiate(
         return -2012;
     }
     bool hooked = install_factory_hooks();
+    install_crash_handler();
     LOGI("OVT 工厂钩子安装=%d，开始调用 RtcForappInitiate", (int)hooked);
-    diag_append("initiate begin vm=%p ctx=%p hooked=%d", (void*)vm, (void*)context, (int)hooked);
+    diag_append("initiate begin vm=%p ctx=%p hooked=%d crash_handler=1", (void*)vm, (void*)context, (int)hooked);
     int r1 = p_ovt_initiate(vm, context, g_ovt_cfg_buf, (void*)g_cbs, nullptr);
     LOGI("OVT RtcForappInitiate 返回=%d", r1);
     diag_append("initiate ret=%d", r1);

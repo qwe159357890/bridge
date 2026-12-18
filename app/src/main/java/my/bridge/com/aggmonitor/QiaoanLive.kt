@@ -88,6 +88,20 @@ private fun normalizeH264(data: ByteArray): ByteArray {
     return byteArrayOf(0, 0, 0, 1) + data
 }
 
+/** 裁剪数据到首个 Annex-B 起始码（00 00 01 / 00 00 00 01），兼容 SDK 帧前可能附带的头部。 */
+private fun trimAnnexBStart(b: ByteArray): ByteArray {
+    var i = 0
+    while (i + 3 < b.size) {
+        if (b[i] == 0.toByte() && b[i + 1] == 0.toByte() &&
+            (b[i + 2] == 1.toByte() || (b[i + 2] == 0.toByte() && b[i + 3] == 1.toByte()))
+        ) {
+            return if (i == 0) b else b.copyOfRange(i, b.size)
+        }
+        i++
+    }
+    return b
+}
+
 /** 无符号 16bit RTP seq 比较：a < b 返回 true（差值小于 32768 视为 a 在前）。 */
 private fun seqLess(a: Int, b: Int): Boolean = ((a - b) and 0xFFFF) > 0x8000
 
@@ -404,11 +418,18 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
             lastRet = n
             if (n > 0) {
                 if (selected) {
-                    val data = buf.copyOf(n)
+                    val rawData = buf.copyOf(n)
+                    val data = trimAnnexBStart(rawData)
                     val key = isH264KeyFrame(data)
                     if (!firstLogged) {
                         firstLogged = true
-                        DiagLog.i(TAG, "[乔安] TUTK 首个视频帧 ch$ch 大小=${n}B key=$key")
+                        val head = (0 until minOf(n, 16)).joinToString(" ") {
+                            "%02x".format(buf[it].toInt() and 0xFF)
+                        }
+                        DiagLog.i(
+                            TAG,
+                            "[乔安] TUTK 首个视频帧 ch$ch 大小=${n}B 裁剪后=${data.size}B key=$key head=$head",
+                        )
                         if (ch == 0) {
                             if (ais.containsKey(0) && !tutkAudioStarted) {
                                 tutkAudioStarted = true
@@ -462,16 +483,19 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
             val n = QiaoanNative.tutkRecvAudio(ai, buf)
             if (n > 0) {
                 if (rawPackets == 0) {
-                    val head = (0 until minOf(n, 16)).joinToString(" ") {
+                    val headLen = minOf(n, 48)
+                    val head = (0 until headLen).joinToString(" ") {
                         "%02x".format(buf[it].toInt() and 0xFF)
                     }
-                    DiagLog.i(TAG, "[乔安] TUTK 首个音频原始包 len=$n head=$head")
+                    var sync = findOvtAdtsSync(buf, n, 0, 0xF1)
+                    if (sync < 0) sync = findOvtAdtsSync(buf, n, 0, 0xF9)
+                    DiagLog.i(TAG, "[乔安] TUTK 首个音频原始包 len=$n adtsSync=$sync head=$head")
                 }
                 rawPackets++
-                var off = 0
-                while (off + 7 <= n) {
-                    if (buf[off] != 0xFF.toByte()) break
-                    if ((buf[off + 1].toInt() and 0xF0) != 0xF0) break
+                // 扫描包内 ADTS 帧（兼容 SDK 可能在帧前附带头部前缀的情况）
+                var off = findOvtAdtsSync(buf, n, 0, 0xF1)
+                if (off < 0) off = findOvtAdtsSync(buf, n, 0, 0xF9)
+                while (off >= 0 && off + 7 <= n) {
                     val flen = ((buf[off + 3].toInt() and 0x03) shl 11) or
                         ((buf[off + 4].toInt() and 0xFF) shl 3) or
                         ((buf[off + 5].toInt() and 0xE0) shr 5)
@@ -488,6 +512,9 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                         tutkAudioFrames++
                     }
                     off += flen
+                    var next = findOvtAdtsSync(buf, n, off, 0xF1)
+                    if (next < 0) next = findOvtAdtsSync(buf, n, off, 0xF9)
+                    off = next
                 }
             } else if (n == -301) {
                 break
@@ -522,7 +549,16 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         val logDir = File(base, "XQSdkLog")
         certDir.mkdirs()
         logDir.mkdirs()
-        DiagLog.i(TAG, "[乔安] OVT 步骤1：ovtPrepare 准备配置 ...")
+        // 官方 APK 内置 CA 证书 assets/https/qacloud_client.cer，需落到 XQSdkCer 目录供 CertHelper 合并
+        val caFile = File(certDir, "qacloud_client.cer")
+        if (!caFile.exists()) {
+            runCatching {
+                context.assets.open("qiaoan_qacloud_client.cer").use { input ->
+                    caFile.outputStream().use { output -> input.copyTo(output) }
+                }
+            }.onFailure { DiagLog.w(TAG, "[乔安] 写入 OVT CA 证书失败：${it.message}") }
+        }
+        DiagLog.i(TAG, "[乔安] OVT 步骤1：ovtPrepare 准备配置（CA=${caFile.exists()} ${caFile.length()}B）...")
         DiagLog.flushToFile()
         val prepRet = QiaoanNative.ovtPrepare(certDir.absolutePath, logDir.absolutePath)
         DiagLog.i(TAG, "[乔安] OVT ovtPrepare 返回 ret=$prepRet")

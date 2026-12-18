@@ -1,9 +1,9 @@
 {
-  "version": "0.3.041",
-  "versionCode": 3041,
-  "url": "/api/updates/bridge-v0.3.041.apk",
-  "sha256": "F274C22CE888948375997425B4FCCA608229597FE96DFB9F9BC4AB1864A83776",
-  "size": 93535668,
-  "notes": "修复乔安老款 TUTK 双镜头需同会话打开 ch0+ch1（单开无帧）；优化 OVT 钩子 W^X 映射并新增原生逐步诊断供崩溃后自动上传",
-  "released_at": "2026-12-18T09:38:30+08:00"
+  "version": "0.3.042",
+  "versionCode": 3042,
+  "url": "/api/updates/bridge-v0.3.042.apk",
+  "sha256": "3D0553B5D3C3CDF31573A799563408F8C12552DF320A9BBF23BDAD156BE9B4C1",
+  "size": 93536578,
+  "notes": "乔安 OVT 原生信号崩溃诊断（记录崩溃 PC 偏移）+ 补官方 CA 证书；TUTK 视频裁剪 Annex-B 起始码、音频全包扫描 ADTS 同步",
+  "released_at": "2026-12-18T09:52:15+08:00"
 }
