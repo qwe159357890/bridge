@@ -155,8 +155,12 @@ android {
         //   新增 XiaoyiAuth（189 encryptConf/needcaptcha/oAuth2SdkLoginByPassword + XXTea 解密 +
         //   189 refreshToken 刷新 + 主 API loginMode=2 校验 + 失败冷却）；登录/自动登录与直播
         //   start 前自动 ensureToken，凭据存 ehomeToken/ehomeExpireAt/ehomeRefreshToken。
-        versionCode = 3056
-        versionName = "0.3.056"
+        // v0.3.057：① 删除小翼默认静态 ehomeToken 并一次性清空旧缓存，强制走 189 账密登录验证；
+        //   ② 修复加载中返回/回桌面崩溃：LiveManager 不再持锁阻塞 start、onDispose 的 stopLive
+        //   改后台 IO 执行、LaunchedEffect 单独透传 CancellationException；
+        //   ③ 六平台统一 AudioEnhanceProcessor（90Hz 高通+人声频段增强+自适应噪声门+AGC+限幅）。
+        versionCode = 3057
+        versionName = "0.3.057"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

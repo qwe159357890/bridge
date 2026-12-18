@@ -22,6 +22,48 @@
 
 ---
 
+## 2026-12-18 · 🛠 小翼强登验证 + 弱网返回崩溃修复 + 六平台统一音频增强（v0.3.057）
+
+**背景**：三项反馈——① 小翼账号面板退出再登录时因仍有缓存 token 不会走
+`loginWithPasswordAndSave`，需删除默认静态 token 强制真机验证 189 账密链路；
+② 弱网时卡在「正在获取云端播放地址… / 加载中」阶段返回或直接回桌面会崩溃；
+③ 确认 6 平台播放音频有无降噪/人声放大。
+
+**根因与修复**：
+- **小翼强制登录**：删除 `AggDefaults.XIAOYI_EHOME_TOKEN` 及 `cred()` 注入；
+  `AggPrefs.seedDefaultsIfMissing` 移除补默认 token 逻辑，新增一次性迁移标志
+  `xiaoyi_auth_reset_v1`，升级后首次启动清空 XIAOYI 凭据中的
+  `ehomeToken/ehomeExpireAt/ehomeRefreshToken/ehomeRefreshExpireAt/ehomeLastFailMs`，
+  强制 `XiaoyiAuth.ensureToken()` 走 189 账号密码登录链路。
+- **加载中返回崩溃（ANR）**：日志证据显示返回时 `请求停止直播会话` 与 OVT
+  `SetShouldReceive` 45s 等待并发，随后进程被杀重启（无 Java 异常栈）。根因是
+  5 个 `LiveManager.start()` 在 `synchronized(lock)` 内阻塞执行底层 start，
+  `AggLivePlayer`/`AggCoverRefresher` 的 `onDispose` 又在**主线程**调
+  `adapter.stopLive()` → `stop()` 阻塞等同一把锁 → 主线程冻结触发 ANR。
+  修复：① `onDispose` 的 `stopLive` 改为后台 `liveCleanupScope`（IO）执行，主线程只
+  释放 ExoPlayer；② `LaunchedEffect` 单独透传 `CancellationException`；
+  ③ Qiaoan/Xiaoyi/Gst/Wosee/Dahua 五个 Manager 改为锁内仅替换 session 引用、
+  锁外启动/停止旧会话，Session 增加 `isStopped()`，start 返回后若已取消则清理 session。
+- **六平台音频增强**：原仅乔安老款 TUTK 有固定 +24dB 增益，其余无处理。6 平台音频
+  来源不同（AAC-ADTS 8k/16k、A-law→AAC、TS 内 AAC/PCM 等），但 ExoPlayer 解码后进入
+  `AudioSink` 前统一为 PCM16，因此在同一阶段统一处理、无需分叉：
+  新增 `AudioEnhanceProcessor : BaseAudioProcessor`（90Hz 一阶高通 → 300~2800Hz 人声
+  频段增强 → 快/慢包络噪声门 → 自适应 AGC 最大 +26dB → int16 限幅）与
+  `AudioEnhanceRenderersFactory`，`AggLivePlayer` 六平台统一使用；移除旧
+  `PcmGainAudioProcessor`/`GainRenderersFactory`。
+
+### 仓库同步锚点（v0.3.057 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.057.apk`，sha256 `5A8B62EF8B9F7D8D3034ACF2446BA2D556553B255F6DD14A372B2793A0B4AD14`，93,553,021 字节 |
+| aapt 验证 | `versionCode=3057` / `versionName=0.3.057` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.27，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（小翼 `[小翼认证]` 189 账密登录；弱网加载中返回/回桌面不崩溃；六平台音频听感） |
+
+---
+
 ## 2026-12-18 · ✨ 小翼管家 ehomeToken 自动获取/续期移植（v0.3.056）
 
 **背景**：参考 Python 作者已完成完整账号密码链路（`e189_login.py` + 新版 `ehome_creds.py`），

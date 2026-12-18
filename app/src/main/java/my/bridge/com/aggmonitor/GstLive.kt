@@ -700,6 +700,9 @@ class GstLiveSession(private val context: Context, private val device: AggDevice
         }
     }
 
+    /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
+    fun isStopped(): Boolean = stopped
+
     /** 停止直播会话并释放 relay/编码器/本地服务资源（幂等）。 */
     fun stop() {
         if (stopped) return
@@ -721,21 +724,31 @@ object GstLiveManager {
 
     /** 启动某设备的 GST 直播会话并返回本地 TS URL（会先停掉旧会话）。 */
     fun start(context: Context, device: AggDevice): String {
+        val s = GstLiveSession(context.applicationContext, device)
+        val old: GstLiveSession?
         synchronized(lock) {
-            runCatching { session?.stop() }
-            session = null
-            val s = GstLiveSession(context.applicationContext, device)
-            val url = s.start()
+            old = session
             session = s
-            return url
+        }
+        runCatching { old?.stop() }
+        return try {
+            val url = s.start()
+            if (s.isStopped()) throw IllegalStateException("已取消")
+            url
+        } catch (e: Exception) {
+            synchronized(lock) { if (session === s) session = null }
+            runCatching { s.stop() }
+            throw e
         }
     }
 
     /** 停止当前 GST 直播会话。 */
     fun stop() {
-        synchronized(lock) {
-            runCatching { session?.stop() }
+        val s = synchronized(lock) {
+            val cur = session
             session = null
+            cur
         }
+        runCatching { s?.stop() }
     }
 }

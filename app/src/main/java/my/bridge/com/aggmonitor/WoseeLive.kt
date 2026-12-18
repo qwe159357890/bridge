@@ -1173,6 +1173,9 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
         }
     }
 
+    /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
+    fun isStopped(): Boolean = stopped
+
     /** 停止会话并释放资源（幂等）。 */
     fun stop() {
         if (stopped) return
@@ -1194,22 +1197,32 @@ object WoseeLiveManager {
 
     /** 启动某设备的爱国者直播会话并返回本地 TS URL。 */
     fun start(context: Context, device: AggDevice): String {
+        val s = WoseeLiveSession(context.applicationContext, device)
+        val old: WoseeLiveSession?
         synchronized(lock) {
-            runCatching { session?.stop() }
-            session = null
-            val s = WoseeLiveSession(context.applicationContext, device)
-            val url = s.start()
+            old = session
             session = s
-            return url
+        }
+        runCatching { old?.stop() }
+        return try {
+            val url = s.start()
+            if (s.isStopped()) throw IllegalStateException("已取消")
+            url
+        } catch (e: Exception) {
+            synchronized(lock) { if (session === s) session = null }
+            runCatching { s.stop() }
+            throw e
         }
     }
 
     /** 停止当前爱国者直播会话。 */
     fun stop() {
-        synchronized(lock) {
-            runCatching { session?.stop() }
+        val s = synchronized(lock) {
+            val cur = session
             session = null
+            cur
         }
+        runCatching { s?.stop() }
     }
 }
 

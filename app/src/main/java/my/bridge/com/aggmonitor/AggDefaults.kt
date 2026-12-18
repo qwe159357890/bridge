@@ -18,9 +18,6 @@ object AggDefaults {
     /** 六平台共用默认手机号。 */
     const val USERNAME = "13355009078"
 
-    /** 小翼管家直播 ehome accessToken（参考客户端当前凭据，到期 2026-12-28，可在凭据中覆盖）。 */
-    const val XIAOYI_EHOME_TOKEN = "9015201c75844c2388569737fbc83ccf"
-
     /** 平台 → 默认密码。 */
     private val PASSWORDS = mapOf(
         AggPlatform.WOSEE to "qwe951753",
@@ -67,7 +64,6 @@ object AggDefaults {
         when (platform) {
             AggPlatform.WOSEE -> out["app_id"] = "6527214"
             AggPlatform.DAHUA -> out["company_id"] = "701359971"
-            AggPlatform.XIAOYI -> out["ehomeToken"] = XIAOYI_EHOME_TOKEN
             AggPlatform.HEJIAQIN -> out["deviceSn"] = "1173572000220568"
             else -> {}
         }

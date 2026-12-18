@@ -23,6 +23,7 @@ object AggPrefs {
     private const val KEY_ORDER = "platform_order"
     private const val KEY_AUTO_COVER = "auto_cover"
     private const val CRED_PREFIX = "cred_"
+    private const val KEY_XIAOYI_AUTH_RESET = "xiaoyi_auth_reset_v1"
 
     /** 内部：取 SharedPreferences。 */
     private fun sp(context: Context): SharedPreferences =
@@ -37,14 +38,17 @@ object AggPrefs {
             val key = CRED_PREFIX + p.id
             if (!prefs.contains(key)) {
                 saveCred(context, p, AggDefaults.cred(p))
-            } else if (p == AggPlatform.XIAOYI) {
-                // 老安装补齐小翼直播所需 ehomeToken（不覆盖用户已有值）
-                val cur = loadCred(context, p).toMutableMap()
-                if (cur["ehomeToken"].isNullOrBlank()) {
-                    cur["ehomeToken"] = AggDefaults.XIAOYI_EHOME_TOKEN
-                    saveCred(context, p, cur)
-                }
             }
+        }
+        // v0.3.057 一次性清理小翼旧静态 ehomeToken/缓存，强制走 189 账密登录自动获取并验证链路
+        if (!prefs.getBoolean(KEY_XIAOYI_AUTH_RESET, false)) {
+            val cur = loadCred(context, AggPlatform.XIAOYI).toMutableMap()
+            listOf(
+                "ehomeToken", "ehomeExpireAt", "ehomeRefreshToken",
+                "ehomeRefreshExpireAt", "ehomeLastFailMs",
+            ).forEach { cur.remove(it) }
+            saveCred(context, AggPlatform.XIAOYI, cur)
+            prefs.edit().putBoolean(KEY_XIAOYI_AUTH_RESET, true).apply()
         }
         seedNicknamesIfMissing(context)
     }
