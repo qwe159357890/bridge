@@ -299,6 +299,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     private var tutkAudioIdx = 0
     private var tutkVideoFrames = 0
     private var tutkAudioFrames = 0
+    @Volatile private var tutkAudioRawPackets = 0
     @Volatile private var tutkAudioStarted = false
     private var ovtAudioBase: Long? = null
     private var ovtAudioIdx = 0
@@ -441,7 +442,10 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                     tutkVideoFrames++
                     muxer.writeVideo(data, elapsedMs(), key)
                     if (tutkVideoFrames % 200 == 0) {
-                        DiagLog.i(TAG, "[乔安] TUTK 收流中：视频帧=$tutkVideoFrames 音频帧=$tutkAudioFrames")
+                        DiagLog.i(
+                            TAG,
+                            "[乔安] TUTK 收流中：视频帧=$tutkVideoFrames 音频原始包=$tutkAudioRawPackets 音频帧=$tutkAudioFrames",
+                        )
                     }
                 }
             } else if (n == -301) {
@@ -483,15 +487,16 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
             val n = QiaoanNative.tutkRecvAudio(ai, buf)
             if (n > 0) {
                 if (rawPackets == 0) {
-                    val headLen = minOf(n, 48)
-                    val head = (0 until headLen).joinToString(" ") {
+                    val dumpLen = minOf(n, 512)
+                    val dump = (0 until dumpLen).joinToString("") {
                         "%02x".format(buf[it].toInt() and 0xFF)
                     }
                     var sync = findOvtAdtsSync(buf, n, 0, 0xF1)
                     if (sync < 0) sync = findOvtAdtsSync(buf, n, 0, 0xF9)
-                    DiagLog.i(TAG, "[乔安] TUTK 首个音频原始包 len=$n adtsSync=$sync head=$head")
+                    DiagLog.i(TAG, "[乔安] TUTK 首个音频原始包 len=$n adtsSync=$sync hex=$dump")
                 }
                 rawPackets++
+                tutkAudioRawPackets = rawPackets
                 // 扫描包内 ADTS 帧（兼容 SDK 可能在帧前附带头部前缀的情况）
                 var off = findOvtAdtsSync(buf, n, 0, 0xF1)
                 if (off < 0) off = findOvtAdtsSync(buf, n, 0, 0xF9)

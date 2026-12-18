@@ -883,6 +883,77 @@ static bool install_factory_hooks() {
     return g_factory_hooks_ready;
 }
 
+// ======= OVT 类加载追踪钩子：记录 librtcsdk FindClassFromClassLoader 请求的每个 Java 类名 =======
+// 崩溃于 class_loader.cc 的 !env->ExceptionCheck()（ClassLoader.loadClass 抛 ClassNotFoundException），
+// 在 0x105e4e0 入口写 16B 绝对跳转桩 -> 跳板记录类名后执行 4 条被覆盖的原指令并回到 0x105e4f0。
+__attribute__((visibility("hidden"))) extern "C" uintptr_t g_qiaoan_find_class_orig = 0;
+__attribute__((visibility("hidden"))) extern "C" uintptr_t g_qiaoan_find_class_resume = 0;
+
+// 记录一次类名查找
+__attribute__((visibility("hidden"))) extern "C" void hook_log_class_name(const char* name) {
+    if (name != nullptr) diag_append("findclass %s", name);
+}
+
+// 类名追踪跳板（裸汇编，保存参数 x0~x8/x30 -> 记录类名 -> 执行被覆盖的原 4 条指令 -> 跳回原函数 +16）
+__attribute__((naked)) extern "C" void hook_find_class_tramp(void) {
+    __asm__ volatile(
+        "sub sp, sp, #0x50\n"
+        "stp x0, x1, [sp, #0x00]\n"
+        "stp x2, x3, [sp, #0x10]\n"
+        "stp x4, x5, [sp, #0x20]\n"
+        "stp x6, x7, [sp, #0x30]\n"
+        "str x8, [sp, #0x40]\n"
+        "str x30, [sp, #0x48]\n"
+        "mov x0, x1\n"
+        "bl hook_log_class_name\n"
+        "ldr x30, [sp, #0x48]\n"
+        "ldr x8, [sp, #0x40]\n"
+        "ldp x6, x7, [sp, #0x30]\n"
+        "ldp x4, x5, [sp, #0x20]\n"
+        "ldp x2, x3, [sp, #0x10]\n"
+        "ldp x0, x1, [sp, #0x00]\n"
+        "add sp, sp, #0x50\n"
+        ".inst 0xd503233f\n" // paciasp（原指令1）
+        "sub sp, sp, #0x80\n" // 原指令2
+        "stp x29, x30, [sp, #0x30]\n" // 原指令3
+        "str x25, [sp, #0x40]\n" // 原指令4
+        "adrp x16, g_qiaoan_find_class_resume\n"
+        "ldr x16, [x16, :lo12:g_qiaoan_find_class_resume]\n"
+        "br x16\n"
+    );
+}
+
+// 安装类名追踪钩子（仅一次）
+static bool install_class_trace_hook(uintptr_t base) {
+    static bool installed = false;
+    if (installed) return true;
+    installed = true;
+    uintptr_t fn = base + 0x105e4e0ULL;
+    uint32_t cur = 0;
+    memcpy(&cur, (void*)fn, 4);
+    if (cur != 0xd503233fu) {
+        diag_append("classhook FAIL_INSN cur=0x%08x", cur);
+        return false;
+    }
+    g_qiaoan_find_class_orig = fn;
+    g_qiaoan_find_class_resume = base + 0x105e4f0ULL;
+    uintptr_t page = fn & ~(uintptr_t)0xFFF;
+    int ret = mprotect((void*)page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC);
+    if (ret != 0) ret = mprotect((void*)page, 4096, PROT_READ | PROT_WRITE);
+    if (ret != 0) {
+        diag_append("classhook FAIL_MPROTECT errno=%d", errno);
+        return false;
+    }
+    uint32_t stub[2] = {0x58000050u, 0xD61F0200u};
+    memcpy((void*)fn, stub, 8);
+    uint64_t impl = (uint64_t)(uintptr_t)&hook_find_class_tramp;
+    memcpy((void*)(fn + 8), &impl, 8);
+    __builtin___clear_cache((char*)fn, (char*)fn + 16);
+    mprotect((void*)page, 4096, PROT_READ | PROT_EXEC);
+    diag_append("classhook OK entry=%p tramp=%p", (void*)fn, (void*)&hook_find_class_tramp);
+    return true;
+}
+
 static void set_str_buf(uint8_t* buf, int cap, int off, const char* text) {
     if (off < 0 || off >= cap) return;
     int maxLen = cap - off - 1;
@@ -971,6 +1042,7 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInitiate(
         return -2012;
     }
     bool hooked = install_factory_hooks();
+    if (hooked) install_class_trace_hook(g_rtc_base);
     install_crash_handler();
     LOGI("OVT 工厂钩子安装=%d，开始调用 RtcForappInitiate", (int)hooked);
     diag_append("initiate begin vm=%p ctx=%p hooked=%d crash_handler=1", (void*)vm, (void*)context, (int)hooked);

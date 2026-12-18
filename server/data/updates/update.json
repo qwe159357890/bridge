@@ -1,9 +1,9 @@
 {
-  "version": "0.3.043",
-  "versionCode": 3043,
-  "url": "/api/updates/bridge-v0.3.043.apk",
-  "sha256": "A63A955A7BB4807DB5D90708A0197451F8FAD20D22D315CC4150AE664DD776A3",
+  "version": "0.3.044",
+  "versionCode": 3044,
+  "url": "/api/updates/bridge-v0.3.044.apk",
+  "sha256": "DC823F338C214311495513570FEA538E811F0D3234D189384E2DA2042AFFF53C",
   "size": 93536578,
-  "notes": "修复乔安 OVT 崩溃：补 org.webrtc.ContextUtils（qax::jni::InitAndroid 需要）；TUTK 视频 H.264 每帧插入 AUD 帮助 ExoPlayer 切分访问单元",
-  "released_at": "2026-12-18T13:52:00+08:00"
+  "notes": "乔安 OVT 增加 FindClassFromClassLoader 类名追踪钩子定位缺失 WebRTC Java 类；TUTK 音频首包完整 hex 诊断（视频已可播放）",
+  "released_at": "2026-12-18T14:33:00+08:00"
 }

@@ -22,6 +22,30 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 TUTK 音频首包完整诊断 + OVT 类加载追踪钩子（v0.3.044）
+
+**节点意义**：v0.3.043 真机验证 TUTK 球机/枪机均 **READY 出画面**（H.264 AUD 方案生效）；但同时确认
+**TUTK 音频仍不正常**（`音频帧=0`、原始包 8B 头+非 ADTS 载荷）。OVT 补 ContextUtils 后继续崩溃，
+信号现场推进到 `class_loader.cc` 的 `!env->ExceptionCheck()`。
+
+**改动（v0.3.044）**：
+- OVT：在 `librtcsdk` 的 `FindClassFromClassLoader`（0x105e4e0）入口写 16B 绝对跳转，裸汇编跳板
+  保存 `x0~x8/x30` → 记录类名到 `ovt_native_diag.txt` → 执行被覆盖 4 条原指令 → 跳回 +16；
+  下次崩溃诊断即可直接看到缺失的 Java 类名（`findclass xxx`）。
+- TUTK 音频：首个原始包改为输出完整 hex（最多 512B）并统计 `音频原始包=N`；暂不启用音频轨以保视频。
+
+### 仓库同步锚点（v0.3.044 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.044.apk`，sha256 `DC823F338C214311495513570FEA538E811F0D3234D189384E2DA2042AFFF53C`，93,536,578 字节 |
+| aapt 验证 | `versionCode=3044` / `versionName=0.3.044` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.12，SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.044 后点 OVT 触发类名诊断；TUTK 保持验证画面） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 OVT 补 ContextUtils 修复 InitAndroid 崩溃 + TUTK H.264 AUD（v0.3.043）
 
 **节点意义**：v0.3.042 信号现场日志（`CRASH sig=6`，x22 指向 `helpers_android.cc`）反汇编定位到

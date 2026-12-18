@@ -102,8 +102,12 @@ android {
         //   FindClass("org/webrtc/ContextUtils") 调 initialize(Context) 失败触发致命中止；补官方同款
         //   org.webrtc.ContextUtils 类（proguard keep）。TUTK：H.264 帧前插入 AUD(00 00 00 01 09 F0)
         //   帮助 ExoPlayer H264Reader 切分访问单元，解决视频写入 415 帧仍 BUFFERING。
-        versionCode = 3043
-        versionName = "0.3.043"
+        // v0.3.044：TUTK 视频已可出画面（READY）；音频原始包非 ADTS（8B 头+载荷）先记录首包完整 hex 供
+        //   离线分析；OVT 崩溃推进到 class_loader.cc !env->ExceptionCheck()（FindClassFromClassLoader 抛
+        //   ClassNotFoundException）——在 librtcsdk 0x105e4e0 入口装 16B 绝对跳转追踪钩子，裸汇编跳板
+        //   记录每次查找的类名到原生诊断文件，下次崩溃即可看到缺失类名。
+        versionCode = 3044
+        versionName = "0.3.044"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），
