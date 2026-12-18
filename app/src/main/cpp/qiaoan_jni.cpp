@@ -544,6 +544,8 @@ static uint64_t g_ar_calls = 0;
 static uint64_t g_ar_pt100 = 0;
 static uint64_t g_ar_enqueued = 0;
 static uint64_t g_ar_dropped = 0;
+static uint32_t g_ar_other_pt = 0;
+static uint64_t g_ar_adts_other = 0;
 static uint8_t g_ar_pt_seen[128];
 
 // 清空 OVT 音频 RTP 队列与统计
@@ -556,6 +558,8 @@ static void clear_audio_rtp() {
     g_ar_pt100 = 0;
     g_ar_enqueued = 0;
     g_ar_dropped = 0;
+    g_ar_other_pt = 0;
+    g_ar_adts_other = 0;
     memset(g_ar_pt_seen, 0, sizeof(g_ar_pt_seen));
     pthread_mutex_unlock(&g_ar_lock);
 }
@@ -598,9 +602,32 @@ static int hook_unprotect(void* srtp_session, uint8_t* data, int len, int* outle
                 hex[hl * 3] = 0;
                 diag_append("OVT RTP 新 PT=%d len=%d head=%s", pt, n, hex);
             }
+            if (pt != 100 && g_ar_other_pt == 0) {
+                g_ar_other_pt = (uint32_t)(pt + 1);
+            }
             if (pt == 100) {
                 __atomic_fetch_add(&g_ar_pt100, 1, __ATOMIC_RELAXED);
                 enqueue_audio_rtp(data, n);
+            } else if (n > 19) {
+                // 兜底：Android 端若音频 PT 不是 100，只要载荷含合法 ADTS 帧也按音频入队
+                int lim = n - 7;
+                if (lim > 64) lim = 64;
+                int adts = 0;
+                for (int i = 12; i <= lim; i++) {
+                    if ((data[i] & 0xFF) == 0xFF && ((data[i + 1] & 0xF6) == 0xF0)) {
+                        int flen = ((data[i + 3] & 0x03) << 11) |
+                                   ((data[i + 4] & 0xFF) << 3) |
+                                   ((data[i + 5] & 0xE0) >> 5);
+                        if (flen >= 7 && i + flen <= n) {
+                            adts = 1;
+                            break;
+                        }
+                    }
+                }
+                if (adts) {
+                    __atomic_fetch_add(&g_ar_adts_other, 1, __ATOMIC_RELAXED);
+                    enqueue_audio_rtp(data, n);
+                }
             }
         }
     }
@@ -1323,12 +1350,14 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtAudioHookReady(JNIEnv*, jobject) {
 extern "C" JNIEXPORT void JNICALL
 Java_my_bridge_com_aggmonitor_QiaoanNative_ovtAudioHookCounters(
         JNIEnv* env, jobject, jlongArray out) {
-    jlong c[4];
+    jlong c[6];
     c[0] = (jlong)__atomic_load_n(&g_ar_calls, __ATOMIC_RELAXED);
     c[1] = (jlong)__atomic_load_n(&g_ar_pt100, __ATOMIC_RELAXED);
     c[2] = (jlong)__atomic_load_n(&g_ar_enqueued, __ATOMIC_RELAXED);
     c[3] = (jlong)__atomic_load_n(&g_ar_dropped, __ATOMIC_RELAXED);
-    env->SetLongArrayRegion(out, 0, 4, c);
+    c[4] = (jlong)g_ar_other_pt;
+    c[5] = (jlong)__atomic_load_n(&g_ar_adts_other, __ATOMIC_RELAXED);
+    env->SetLongArrayRegion(out, 0, 6, c);
 }
 
 extern "C" JNIEXPORT jint JNICALL

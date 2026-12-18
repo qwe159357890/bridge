@@ -312,6 +312,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     private var ovtAudioTicks = 5760L
     private var ovtAudioPackets = 0
     private var ovtAudioFrames = 0
+    @Volatile private var ovtAudioReady = false
 
     private fun elapsedMs(): Long = (System.nanoTime() - sessionStartNs) / 1_000_000L
 
@@ -639,8 +640,9 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         DiagLog.i(TAG, "[乔安] OVT 步骤4：ovtInstallAudioHook 安装音频 hook ...")
         DiagLog.flushToFile()
         val audioHookReady = QiaoanNative.ovtInstallAudioHook()
-        // 必须在首帧写入（PMT 首次生成）前确定音频轨开关
-        muxer.audioEnabled = audioHookReady
+        // 音频轨默认关闭：必须等真正解析到首个 ADTS 音频帧后才挂载，
+        // 否则 PMT 声明了音轨却无音频 PES，会令 ExoPlayer 永远等待音频而卡 BUFFERING
+        muxer.audioEnabled = false
         DiagLog.i(TAG, "[乔安] OVT 音频 hook 状态：${if (audioHookReady) "就绪" else "不可用"}")
         DiagLog.flushToFile()
         val handle = QiaoanNative.ovtStartP2P(p.uid, p.pwd)
@@ -687,6 +689,15 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         DiagLog.i(TAG, "[乔安] OVT 主码流首帧：len=$mainLen ${w}x$h，启动 H264 编码")
         ovtEncW = w
         ovtEncH = h
+        ovtAudioReady = false
+        // 尽早启动音频线程：首个音频帧到达后才开启 PMT 音频轨，保证编码器产出首个关键帧时
+        // 若存在音频则首 PMT 同时含 H.264+AAC；若无音频则纯视频起播不阻塞
+        if (audioHookReady) {
+            startThread("qiaoan-ovt-audio") { ovtAudioLoop() }
+            DiagLog.i(TAG, "[乔安] OVT 音频线程已启动（收到首个 ADTS 帧后才挂音频轨）")
+        } else {
+            DiagLog.w(TAG, "[乔安] OVT 音频 hook 未就绪，降级为纯视频播放")
+        }
         val enc = I420H264Encoder(w, h, muxer)
         ovtEncoder = enc
         enc.encode(frameBuf, w, h, elapsedMs())
@@ -694,12 +705,6 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         val url = "http://127.0.0.1:$port/live.ts"
         DiagLog.i(TAG, "[乔安] OVT 本地地址=$url")
         startThread("qiaoan-ovt") { ovtReadLoop(frameBuf, meta) }
-        if (audioHookReady) {
-            startThread("qiaoan-ovt-audio") { ovtAudioLoop() }
-            DiagLog.i(TAG, "[乔安] OVT 已启用 AAC 音轨并启动音频线程")
-        } else {
-            DiagLog.w(TAG, "[乔安] OVT 音频 hook 未就绪，降级为纯视频播放")
-        }
         return url
     }
 
@@ -711,7 +716,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         var lastFlush = System.currentTimeMillis()
         var lastStat = System.currentTimeMillis()
         var loggedFormat = false
-        val counters = LongArray(4)
+        val counters = LongArray(6)
         try {
             while (!stopped) {
                 val n = QiaoanNative.ovtReadAudioRtp(buf)
@@ -731,7 +736,8 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                         DiagLog.i(
                             TAG,
                             "[乔安] OVT 音频状态：RTP包=$ovtAudioPackets 输出=$ovtAudioFrames " +
-                                "hook[unprotect=${counters[0]} pt100=${counters[1]} 入队=${counters[2]} 丢弃=${counters[3]}]",
+                                "hook[unprotect=${counters[0]} pt100=${counters[1]} 入队=${counters[2]} 丢弃=${counters[3]} " +
+                                "首非100PT=${counters[4] - 1} 自动ADTS=${counters[5]}]",
                         )
                     }
                     try {
@@ -752,6 +758,12 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                     ((buf[idx + 5].toInt() and 0xE0) shr 5)
                 if (flen < 7 || flen > n - idx) continue
                 val frame = buf.copyOfRange(idx, idx + flen)
+                if (!ovtAudioReady) {
+                    // 首个真实 ADTS 帧到达才向 TS 声明音频轨（PMT 此时起含音频）
+                    muxer.enableAudio(true)
+                    ovtAudioReady = true
+                    DiagLog.i(TAG, "[乔安] OVT 音频首帧到达，启用 TS 音频轨（ADTS ${frame.size}B）")
+                }
                 if (!loggedFormat) {
                     loggedFormat = true
                     val b2 = frame[2].toInt() and 0xFF

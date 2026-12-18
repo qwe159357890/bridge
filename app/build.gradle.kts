@@ -141,8 +141,12 @@ android {
         //   BUFFERING——根因=MediaCodec getInputImage 路径 queueInputBuffer size 传 0 被当空帧，
         //   编码器累计输出 0 帧；改为传入 w*h*3/2 有效长度。另 EnableSpeaker 改 true 开启 SDK
         //   音频 RTP 接收/解密（本地放音仍由 TS+ExoPlayer 负责），并记录 RTP PT 分布诊断。
-        versionCode = 3052
-        versionName = "0.3.052"
+        // v0.3.053：v0.3.052 编码器已输出 538 帧但仍 BUFFERING——根因=OVT 在首个 ADTS 帧到达前
+        //   就 audioEnabled=true 写入 PMT，声明 AAC 轨却永远无音频 PES（pt100=0），ExoPlayer 一直
+        //   等音频；改为音频轨默认关闭、仅收到首个真实 ADTS 帧才 enableAudio(true)。同时 hook 对
+        //   非 PT=100 但载荷含合法 ADTS 的 RTP 也兜底入队，并暴露首非100PT/自动ADTS 计数。
+        versionCode = 3053
+        versionName = "0.3.053"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

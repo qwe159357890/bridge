@@ -1,9 +1,9 @@
 {
-  "version": "0.3.052",
-  "versionCode": 3052,
-  "url": "/api/updates/bridge-v0.3.052.apk",
-  "sha256": "7835FAE2E7FA2D6223683ACAAEF0F91F54F3CB739B2F74AB56C81497F7002F32",
+  "version": "0.3.053",
+  "versionCode": 3053,
+  "url": "/api/updates/bridge-v0.3.053.apk",
+  "sha256": "D04EAEFAF2873C15BDE00860B284126020C209DDF2BA8679F47A166E4D53127D",
   "size": 93536637,
-  "notes": "OVT 不再崩溃且收到 I420 帧；修复 MediaCodec 输入长度传 0 致编码零输出，并开启 SDK 音频接收",
-  "released_at": "2026-12-18T17:40:00+08:00"
+  "notes": "OVT 修复无音频却声明 PMT 音轨致永久 BUFFERING；音频轨改为收到首个 ADTS 帧才启用 + 非100 PT ADTS 兜底",
+  "released_at": "2026-12-18T18:05:00+08:00"
 }
