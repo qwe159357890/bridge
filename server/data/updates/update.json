@@ -1,9 +1,9 @@
 {
-  "version": "0.3.042",
-  "versionCode": 3042,
-  "url": "/api/updates/bridge-v0.3.042.apk",
-  "sha256": "3D0553B5D3C3CDF31573A799563408F8C12552DF320A9BBF23BDAD156BE9B4C1",
+  "version": "0.3.043",
+  "versionCode": 3043,
+  "url": "/api/updates/bridge-v0.3.043.apk",
+  "sha256": "A63A955A7BB4807DB5D90708A0197451F8FAD20D22D315CC4150AE664DD776A3",
   "size": 93536578,
-  "notes": "乔安 OVT 原生信号崩溃诊断（记录崩溃 PC 偏移）+ 补官方 CA 证书；TUTK 视频裁剪 Annex-B 起始码、音频全包扫描 ADTS 同步",
-  "released_at": "2026-12-18T09:52:15+08:00"
+  "notes": "修复乔安 OVT 崩溃：补 org.webrtc.ContextUtils（qax::jni::InitAndroid 需要）；TUTK 视频 H.264 每帧插入 AUD 帮助 ExoPlayer 切分访问单元",
+  "released_at": "2026-12-18T13:52:00+08:00"
 }

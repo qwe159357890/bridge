@@ -98,8 +98,12 @@ android {
         //   寄存器/故障地址写入诊断文件；并复制官方 APK CA 证书 qacloud_client.cer 到 XQSdkCer 目录。
         //   TUTK：首帧日志增加 head 十六进制并将视频帧裁剪到首个 Annex-B 起始码；音频改为全包扫描 ADTS
         //   同步字（兼容帧前头部），并记录首包 48B 十六进制与 adtsSync 下标。
-        versionCode = 3042
-        versionName = "0.3.042"
+        // v0.3.043：信号现场定位 OVT 崩溃为 helpers_android.cc 的 RTC_CHECK——qax::jni::InitAndroid 通过
+        //   FindClass("org/webrtc/ContextUtils") 调 initialize(Context) 失败触发致命中止；补官方同款
+        //   org.webrtc.ContextUtils 类（proguard keep）。TUTK：H.264 帧前插入 AUD(00 00 00 01 09 F0)
+        //   帮助 ExoPlayer H264Reader 切分访问单元，解决视频写入 415 帧仍 BUFFERING。
+        versionCode = 3043
+        versionName = "0.3.043"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

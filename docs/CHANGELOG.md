@@ -22,6 +22,30 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 OVT 补 ContextUtils 修复 InitAndroid 崩溃 + TUTK H.264 AUD（v0.3.043）
+
+**节点意义**：v0.3.042 信号现场日志（`CRASH sig=6`，x22 指向 `helpers_android.cc`）反汇编定位到
+`qax::jni::InitAndroid`（0xcb405c）内部 `FindClass("org/webrtc/ContextUtils")` 失败触发 RTC_CHECK 致命中止。
+
+**修复（v0.3.043）**：
+- 新增官方同签名 `org/webrtc/ContextUtils`（`initialize(Context)` / `getApplicationContext()`），
+  `proguard-rules.pro` keep；SDK 通过 JNI 调用 `ContextUtils.initialize(context)` 传入应用 Context。
+- TUTK 视频：`GstTsMuxer.writeVideo` 在 `videoH264=true` 时每帧 PES 负载前插入 AUD NAL
+  `00 00 00 01 09 F0`，帮助 ExoPlayer H264Reader 正常切分访问单元（v0.3.042 已收 415 帧合法
+  Annex-B H.264 但 ExoPlayer 一直 BUFFERING）。
+
+### 仓库同步锚点（v0.3.043 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.043.apk`，sha256 `A63A955A7BB4807DB5D90708A0197451F8FAD20D22D315CC4150AE664DD776A3`，93,536,578 字节 |
+| aapt 验证 | `versionCode=3043` / `versionName=0.3.043` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.11，SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.043 后重试乔安新款/老款） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 OVT 崩溃信号级诊断 + TUTK 视频裁剪/音频 ADTS 扫描（v0.3.042）
 
 **节点意义**：v0.3.041 原生诊断确认 OVT 工厂钩子已成功安装但**未被调用**（`initiate begin` 后无

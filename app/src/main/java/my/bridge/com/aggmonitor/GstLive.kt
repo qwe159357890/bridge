@@ -391,6 +391,10 @@ class GstTsMuxer(private val buffer: GstStreamBuffer, private val videoH264: Boo
             val out = ByteArrayOutputStream()
             out.write(byteArrayOf(0x00, 0x00, 0x01, 0xE0.toByte(), 0x00, 0x00, 0x80.toByte(), 0x80.toByte(), 0x05))
             out.write(ptsBytes(pts))
+            if (videoH264) {
+                // H.264 每帧前插入 AUD（类型 9）帮助 ExoPlayer H264Reader 切分访问单元
+                out.write(byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x09, 0xF0.toByte()))
+            }
             out.write(payload)
             writePesLocked(0x100, out.toByteArray(), pts, isKey)
         }

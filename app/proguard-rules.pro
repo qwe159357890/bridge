@@ -8,6 +8,8 @@
 # 乔安 JaRTC/OVT（v0.3.039）：librtcsdk 通过 FindClass("org/webrtc/WebRtcClassLoader")
 # 取应用 ClassLoader，R8 不可移除/改名。
 -keep class org.webrtc.WebRtcClassLoader { *; }
+# librtcsdk 的 InitAndroid 通过 FindClass("org/webrtc/ContextUtils") 调 initialize(Context)
+-keep class org.webrtc.ContextUtils { *; }
 
 # SSH 服务器（v0.2.34）：MINA SSHD / Apache MINA / BouncyCastle 内部大量反射与
 # 安全 provider 注册，整包 keep 换取 release 构建确定性（R8 只影响 release，debug 不混淆）。
