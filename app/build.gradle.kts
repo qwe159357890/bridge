@@ -79,8 +79,13 @@ android {
         // v0.3.038：乔安新旧机型点击都崩修复——libqiaoan_jni.so 改为静态链接 libc++（原依赖缺失的
         //   libc++_shared.so 导致加载失败）；原生库按 TUTK/OVT 分离按需加载（不再启动即全量加载两套 SDK），
         //   每步 DiagLog 同步落盘定位；start/ovtInit/StartP2P 关键调用前后补诊断日志。
-        versionCode = 3038
-        versionName = "0.3.038"
+        // v0.3.039：乔安 OVT 崩溃精确到 libja-rtc.so 加载阶段——其 JNI_OnLoad 调 librtcsdk 的
+        //   qax::jni::InitGlobalJniVariables，FindClass("org/webrtc/WebRtcClassLoader") 缺失触发原生 fatal；
+        //   新增官方同款 org.webrtc.WebRtcClassLoader 桥接类（proguard keep）；老款 TUTK 改为只开选定通道
+        //   （避免第二路 AV 会话冲突）、-20012 静默重试、音频轨首帧 ADTS 到达后才启用（避免无音频包导致
+        //   ExoPlayer 永久缓冲），并补 66336/511/768 返回值与音频首包诊断日志。
+        versionCode = 3039
+        versionName = "0.3.039"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

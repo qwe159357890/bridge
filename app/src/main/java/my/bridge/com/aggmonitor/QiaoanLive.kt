@@ -343,7 +343,9 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         if (connSid < 0) throw IllegalStateException("TUTK 连接设备失败 ret=$connSid（设备离线/休眠）")
         sid = connSid
         DiagLog.i(TAG, "[乔安] TUTK 已连接设备 sid=$sid，开始打开通道")
-        val channels = if (device.deviceId.contains("#")) listOf(0, 1) else listOf(0)
+        // 双镜头设备只打开当前选定通道（参考实测：同时开两路会被设备拒绝/影响音频）
+        val selectedCh = if (device.deviceId.contains("#")) p.selectedChannel else 0
+        val channels = listOf(selectedCh)
         for (ch in channels) {
             val ai = QiaoanNative.tutkOpenChannel(sid, ch, "admin", p.pwd)
             if (ai < 0) {
@@ -352,25 +354,29 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
             }
             ais[ch] = ai
             DiagLog.i(TAG, "[乔安] TUTK ch$ch 已打开 ai=$ai，发送启流命令序列")
-            QiaoanNative.tutkSendIoctrl(ai, 66336, leInts(ch, 1))
+            val r1 = QiaoanNative.tutkSendIoctrl(ai, 66336, leInts(ch, 1))
+            DiagLog.i(TAG, "[乔安] TUTK 66336(切主码流) ret=$r1")
             Thread.sleep(120)
-            QiaoanNative.tutkSendIoctrl(ai, 511, leInts(ch, 0))
+            val r2 = QiaoanNative.tutkSendIoctrl(ai, 511, leInts(ch, 0))
+            DiagLog.i(TAG, "[乔安] TUTK 511(启流) ret=$r2")
             Thread.sleep(120)
-            QiaoanNative.tutkSendIoctrl(ai, 768, leInts(ai, 0))
+            val r3 = QiaoanNative.tutkSendIoctrl(ai, 768, leInts(ai, 0))
+            DiagLog.i(TAG, "[乔安] TUTK 768(开声音) ret=$r3")
             Thread.sleep(120)
         }
         if (ais.isEmpty()) throw IllegalStateException("TUTK 所有 AV 通道打开失败")
-        val selectedCh = if (ais.containsKey(p.selectedChannel)) p.selectedChannel else ais.keys.first()
-        muxer.audioEnabled = ais.containsKey(0)
+        // 音频轨延后到首个有效 ADTS 帧到达再启用，避免“PMT 声明音频但无音频包”导致 ExoPlayer 一直缓冲
+        muxer.audioEnabled = false
         val port = server.start()
         val url = "http://127.0.0.1:$port/live.ts"
         DiagLog.i(
             TAG,
-            "[乔安] TUTK 启流完成：通道=${ais.keys.toList()} 选定=ch$selectedCh 音频=${muxer.audioEnabled} 本地地址=$url",
+            "[乔安] TUTK 启流完成：通道=${ais.keys.toList()} 选定=ch$selectedCh 本地地址=$url（音频轨待首帧到达启用）",
         )
+        // 先启动音频线程，确保音频首帧早于视频首帧写入时能及时打开 PMT 音频轨
+        if (ais.containsKey(0)) startThread("qiaoan-tutk-a0") { tutkAudioLoop(ais.getValue(0)) }
         for ((ch, ai) in ais) {
             startThread("qiaoan-tutk-v$ch") { tutkVideoLoop(ai, ch, ch == selectedCh) }
-            if (ch == 0) startThread("qiaoan-tutk-a$ch") { tutkAudioLoop(ai) }
         }
         return url
     }
@@ -384,15 +390,14 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         synchronized(threads) { threads.add(t) }
     }
 
-    /** TUTK 视频收帧循环（H.264 AnnexB 直接写 TS）。 */
+    /** TUTK 视频收帧循环（H.264 AnnexB 直接写 TS；-20012 视为暂无数据静默重试）。 */
     private fun tutkVideoLoop(ai: Int, ch: Int, selected: Boolean) {
         val buf = ByteArray(4 * 1024 * 1024)
-        var errors = 0
         var firstLogged = false
+        var lastErrLog = 0L
         while (!stopped) {
             val n = QiaoanNative.tutkRecvFrame(ai, buf)
             if (n > 0) {
-                errors = 0
                 if (selected) {
                     val data = buf.copyOf(n)
                     val key = isH264KeyFrame(data)
@@ -406,20 +411,24 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                         DiagLog.i(TAG, "[乔安] TUTK 收流中：视频帧=$tutkVideoFrames 音频帧=$tutkAudioFrames")
                     }
                 }
-            } else if (n == -300) {
-                try {
-                    Thread.sleep(10)
-                } catch (e: InterruptedException) {
-                    break
-                }
             } else if (n == -301) {
                 if (!stopped) DiagLog.w(TAG, "[乔安] TUTK ch$ch 连接断开(-301)")
                 break
-            } else {
-                if (errors == 0) DiagLog.w(TAG, "[乔安] TUTK 收帧返回异常 ret=$n（ch$ch，忽略重试）")
-                errors++
+            } else if (n == -300 || n == -20012) {
+                // -20012=暂无数据（参考官方 App 每 4ms 重试），不刷日志
                 try {
-                    Thread.sleep(10)
+                    Thread.sleep(4)
+                } catch (e: InterruptedException) {
+                    break
+                }
+            } else {
+                val now = System.currentTimeMillis()
+                if (now - lastErrLog > 5000) {
+                    lastErrLog = now
+                    DiagLog.w(TAG, "[乔安] TUTK 收帧返回异常 ret=$n（ch$ch，忽略重试）")
+                }
+                try {
+                    Thread.sleep(33)
                 } catch (e: InterruptedException) {
                     break
                 }
@@ -427,12 +436,21 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         }
     }
 
-    /** TUTK 音频收帧循环（ch0 的 AAC-ADTS 拆帧写 TS）。 */
+    /** TUTK 音频收帧循环（AAC-ADTS 拆帧写 TS；首帧到达后才启用 PMT 音频轨）。 */
     private fun tutkAudioLoop(ai: Int) {
         val buf = ByteArray(4096)
+        var rawPackets = 0
+        var lastErrLog = 0L
         while (!stopped) {
             val n = QiaoanNative.tutkRecvAudio(ai, buf)
             if (n > 0) {
+                if (rawPackets == 0) {
+                    val head = (0 until minOf(n, 16)).joinToString(" ") {
+                        "%02x".format(buf[it].toInt() and 0xFF)
+                    }
+                    DiagLog.i(TAG, "[乔安] TUTK 首个音频原始包 len=$n head=$head")
+                }
+                rawPackets++
                 var off = 0
                 while (off + 7 <= n) {
                     if (buf[off] != 0xFF.toByte()) break
@@ -442,23 +460,34 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                         ((buf[off + 5].toInt() and 0xE0) shr 5)
                     if (flen < 7 || off + flen > n) break
                     val frame = buf.copyOfRange(off, off + flen)
-                    if (tutkAudioBase == null) tutkAudioBase = elapsedMs()
-                    muxer.writeAudioAdts(tutkAudioBase!!, tutkAudioIdx, frame)
-                    tutkAudioIdx++
-                    tutkAudioFrames++
+                    if (!muxer.audioEnabled) {
+                        muxer.enableAudio(true)
+                        DiagLog.i(TAG, "[乔安] TUTK 音频首帧到达，启用 TS 音频轨（ADTS ${frame.size}B）")
+                    }
+                    if (muxer.isStarted) {
+                        if (tutkAudioBase == null) tutkAudioBase = elapsedMs()
+                        muxer.writeAudioAdts(tutkAudioBase!!, tutkAudioIdx, frame)
+                        tutkAudioIdx++
+                        tutkAudioFrames++
+                    }
                     off += flen
-                }
-            } else if (n == -300) {
-                try {
-                    Thread.sleep(10)
-                } catch (e: InterruptedException) {
-                    break
                 }
             } else if (n == -301) {
                 break
-            } else {
+            } else if (n == -300 || n == -20012) {
                 try {
-                    Thread.sleep(10)
+                    Thread.sleep(4)
+                } catch (e: InterruptedException) {
+                    break
+                }
+            } else {
+                val now = System.currentTimeMillis()
+                if (now - lastErrLog > 5000) {
+                    lastErrLog = now
+                    DiagLog.w(TAG, "[乔安] TUTK 收音频返回异常 ret=$n（忽略重试）")
+                }
+                try {
+                    Thread.sleep(33)
                 } catch (e: InterruptedException) {
                     break
                 }

@@ -157,6 +157,15 @@ class GstTsMuxer(private val buffer: GstStreamBuffer, private val videoH264: Boo
     @Volatile
     var audioEnabled: Boolean = true
 
+    /** 动态开关音频轨：已开始复用后若状态变化则立即强制重发 PAT/PMT。 */
+    fun enableAudio(on: Boolean) {
+        synchronized(lock) {
+            if (audioEnabled == on) return
+            audioEnabled = on
+            if (started) emitPsiLocked(true)
+        }
+    }
+
     private val lock = Any()
     private val ccMap = mutableMapOf<Int, Int>()
 

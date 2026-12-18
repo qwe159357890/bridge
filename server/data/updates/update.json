@@ -1,9 +1,9 @@
 {
-  "version": "0.3.038",
-  "versionCode": 3038,
-  "url": "/api/updates/bridge-v0.3.038.apk",
-  "sha256": "9BC036DAE3FA23B300B4D08D64EBF3E6A07CCD644AEEB0BF1DC5A648472C72BE",
+  "version": "0.3.039",
+  "versionCode": 3039,
+  "url": "/api/updates/bridge-v0.3.039.apk",
+  "sha256": "60A2DC2ECAF2857D5BE9B75CA38020FDE78EEBADC345F70EFED2D9FF56FC83D2",
   "size": 93519280,
-  "notes": "修复乔安新旧机型点击直播崩溃：JNI 库静态链接 libc++ 消除缺失 libc++_shared 依赖；原生库按 TUTK/OVT 分离按需加载并同步落盘定位日志",
-  "released_at": "2026-12-18T08:48:08+08:00"
+  "notes": "修复乔安新款 OVT 直播崩溃（补 org.webrtc.WebRtcClassLoader 供 libja-rtc JNI 初始化）；老款 TUTK 单通道打开+音频轨按首帧启用避免永久缓冲",
+  "released_at": "2026-12-18T09:04:14+08:00"
 }

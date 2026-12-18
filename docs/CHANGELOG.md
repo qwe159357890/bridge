@@ -22,6 +22,37 @@
 
 ---
 
+## 2026-12-18 · 🐞 修复乔安 OVT 加载崩溃（WebRtcClassLoader）+ TUTK 缓冲/音频轨（v0.3.039）
+
+**节点意义**：v0.3.038 真机验证：老款 TUTK 已成功连接出 800 帧视频（但音频=0、ExoPlayer 停在 BUFFERING），
+新款 OVT 精确崩溃在 `正在加载原生库 libja-rtc.so ...`。本次分别定位两条链路根因并修复。
+
+**新款 OVT（`org.webrtc.WebRtcClassLoader`）**：
+- 云端同步日志显示 OVT 已通过 `librtcsdk.so` 加载，停在 `libja-rtc.so` 加载；其 JNI_OnLoad 调
+  `qax::jni::InitGlobalJniVariables`（0x590f90→0x105e27c），内部 `FindClass("org/webrtc/WebRtcClassLoader")`
+  失败后走原生 fatal 分支导致崩溃。
+- 新增与官方 APK 同签名的 `org/webrtc/WebRtcClassLoader`（`public static Object getClassLoader()` 返回
+  应用 ClassLoader），`proguard-rules.pro` 增加 keep 规则；`librtcsdk` 后续缓存 `java/lang/ClassLoader.loadClass`。
+
+**老款 TUTK（`QiaoanLive.kt` + `GstTsMuxer`）**：
+- 双镜头设备仅打开当前选定通道（`#0`/`#1` 单开），避免同时开两路 AV 会话冲突导致音频无数据。
+- 音频轨默认不写进 PMT，等首个有效 ADTS 帧到达再 `muxer.enableAudio(true)`（已开始时强制重发 PAT/PMT），
+  避免“PMT 声明音频但无音频包”导致 ExoPlayer 永久 BUFFERING。
+- `avRecvFrameData2/avRecvAudioData` 的 `-20012` 按「暂无数据」静默 4ms 重试（原每帧刷一条警告造成日志刷屏），
+  其他错误 5 秒限频告警；补 66336/511/768 返回值与首个音频原始包 hex 日志。
+
+### 仓库同步锚点（v0.3.039 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.039.apk`，sha256 `60A2DC2ECAF2857D5BE9B75CA38020FDE78EEBADC345F70EFED2D9FF56FC83D2`，93,519,280 字节 |
+| aapt 验证 | `versionCode=3039` / `versionName=0.3.039` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.7，SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.039 后重试乔安新款/老款） |
+
+---
+
 ## 2026-12-18 · 🐞 修复乔安新旧机型点击崩溃：JNI 依赖缺失 + 分层加载（v0.3.038）
 
 **节点意义**：v0.3.037 真机复测乔安新旧机型点击仍崩溃；云端日志（触发 upload_log 后）显示 `0.3.037` 下
