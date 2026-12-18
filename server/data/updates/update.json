@@ -1,9 +1,9 @@
 {
-  "version": "0.3.044",
-  "versionCode": 3044,
-  "url": "/api/updates/bridge-v0.3.044.apk",
-  "sha256": "DC823F338C214311495513570FEA538E811F0D3234D189384E2DA2042AFFF53C",
+  "version": "0.3.045",
+  "versionCode": 3045,
+  "url": "/api/updates/bridge-v0.3.045.apk",
+  "sha256": "41EA0A40862465A29E3AAD21F0361323D15A3769AAB628F04C71405D74274986",
   "size": 93536578,
-  "notes": "乔安 OVT 增加 FindClassFromClassLoader 类名追踪钩子定位缺失 WebRTC Java 类；TUTK 音频首包完整 hex 诊断（视频已可播放）",
-  "released_at": "2026-12-18T14:33:00+08:00"
+  "notes": "乔安 OVT 补 org.webrtc.ApplicationContextProvider；TUTK 音频前 3 包完整 hex 诊断；新增聚合监控六平台功能进度表",
+  "released_at": "2026-12-18T14:45:20+08:00"
 }

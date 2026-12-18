@@ -106,8 +106,11 @@ android {
         //   离线分析；OVT 崩溃推进到 class_loader.cc !env->ExceptionCheck()（FindClassFromClassLoader 抛
         //   ClassNotFoundException）——在 librtcsdk 0x105e4e0 入口装 16B 绝对跳转追踪钩子，裸汇编跳板
         //   记录每次查找的类名到原生诊断文件，下次崩溃即可看到缺失类名。
-        versionCode = 3044
-        versionName = "0.3.044"
+        // v0.3.045：类名追踪定位缺失 org/webrtc/ApplicationContextProvider（SDK 取应用 Context），
+        //   补官方同款类并 keep；TUTK 音频前 3 个原始包输出完整 hex（最多 640B）供本机 ffmpeg 验证
+        //   8B 头后是否原始 AAC（自封 ADTS）；同步建立 docs/聚合监控功能进度表.md 六平台四功能台账。
+        versionCode = 3045
+        versionName = "0.3.045"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

@@ -22,6 +22,31 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 OVT 补 ApplicationContextProvider + TUTK 音频三包 hex + 功能进度表（v0.3.045）
+
+**节点意义**：v0.3.044 类加载追踪钩子命中 OVT 缺失类 `org/webrtc/ApplicationContextProvider`；
+TUTK 音频原始包确认 8B 头（4B 零 + 4B Unix 秒时间戳）+ 非 ADTS 载荷；同步建立六平台功能进度台账。
+
+**改动（v0.3.045）**：
+- OVT：新增官方同款 `org/webrtc/ApplicationContextProvider`（静态 `getApplicationContext()` 委托
+  `ContextUtils.getApplicationContext()`），proguard keep。
+- TUTK 音频：改为记录前 3 个原始包的完整 hex（最多 640B），供本机 ffmpeg 验证 8B 头后是否为原始 AAC
+  （若成立则自封 ADTS 写入 TS）；当前仍保持音频轨关闭以保证画面。
+- 文档：新建 [聚合监控功能进度表.md](聚合监控功能进度表.md)（六平台 × 音视频/消息/云对讲/云台控制
+  状态表 + 参考 Python 客户端原表基线 + 逐版本更新记录），并在 docs/INDEX.md 登记。
+
+### 仓库同步锚点（v0.3.045 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.045.apk`，sha256 `41EA0A40862465A29E3AAD21F0361323D15A3769AAB628F04C71405D74274986`，93,536,578 字节 |
+| aapt 验证 | `versionCode=3045` / `versionName=0.3.045` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.13，SSOT）；`docs/聚合监控功能进度表.md`（新增台账） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.045 后点 OVT 触发类名诊断；TUTK 打开球机约 10s 采集 3 个完整音频包） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 TUTK 音频首包完整诊断 + OVT 类加载追踪钩子（v0.3.044）
 
 **节点意义**：v0.3.043 真机验证 TUTK 球机/枪机均 **READY 出画面**（H.264 AUD 方案生效）；但同时确认
