@@ -22,6 +22,26 @@
 
 ---
 
+## 2026-12-18 · 🏁 小翼管家音视频真机验收通过（v0.3.055）+ ehomeToken 自动获取方向
+
+**验收日志**：`e_appRegister` 200 → 6213 → 6422 → `ICE 打洞结束 connected=true（耗时 8014ms）` →
+`音频编码器已启动（A-law→AAC 8000Hz mono）` → `聚合直播首帧已渲染` → `聚合直播状态 READY`；
+持续 80s `直播流结束：累计处理 15894 包（丢包=0）`、音频编码累计 637 帧；用户人眼确认音画正常。
+进度表小翼管家音视频标记 ✅。
+
+**待优化（非阻塞）**：停流瞬间有一条 `[GST] 音频编码线程异常：null`（停止竞态，可后续清理）；
+静态 ehomeToken 约 2026-12-28 09:07 到期，需按下方方向实现账号密码自动获取/续期。
+
+**ehomeToken 方向（给参考 Python 作者）**：
+- 现状：安卓/参考均固化 `9015201c…`；AI 侧 `phoneToToken` 的 token 与 ehome `tyToken` 不互通。
+- 目标接口：`get_ehome_token(phone, password) -> (tyToken, expiresIn)` 并更新 `ehome_creds.json`。
+- 路线：189 通行证 `appConf.do(appId=8015486604)` → `oAuth2SdkLoginByPassword.do`
+  （`{NRP}` RSA-2048 加密 userName/password）→ `accountMsg.do` → 主 API
+  `/rest/openapi/3.0/user/login`（`xygj_client.py` 签名/AES 已破）→ 响应含 tyToken/tyAtExpiresIn。
+- 待补钥匙：`{NRP}` RSA-2048 公钥（APK/189 SDK 提取）、accountMsg 响应 RSA 块私钥（189 SDK native）。
+
+---
+
 ## 2026-12-18 · 🐞 小翼管家直播修复续：postSigned 去掉手动 Accept-Encoding 恢复 gzip 解压（v0.3.055）
 
 **节点意义**：v0.3.054 真机 e_appRegister 已从 HTTP 500 变为 HTTP 200（AES 密钥修复生效），
