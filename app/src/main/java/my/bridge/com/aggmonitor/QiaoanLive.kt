@@ -297,7 +297,6 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     fun start(): String {
         sessionStartNs = System.nanoTime()
         try {
-            QiaoanNative.ensureLoaded()
             val adapter = AggMonitorStore.adapter(AggPlatform.QIAOAN) as? QiaoanAdapter
                 ?: throw IllegalStateException("乔安适配器不可用")
             val p = adapter.liveParams(context, device)
@@ -306,10 +305,19 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                 "[乔安] 开始建立直播会话：${device.name}（uid=${p.uid} 通道=${p.selectedChannel} " +
                     "类型=${if (p.p2pType == 1) "OVT/JaRTC" else "TUTK"}）",
             )
-            return if (p.p2pType == 1) startOvt(p) else startTutk(p)
-        } catch (e: Exception) {
+            DiagLog.flushToFile()
+            return if (p.p2pType == 1) {
+                QiaoanNative.ensureOvtLoaded()
+                startOvt(p)
+            } else {
+                QiaoanNative.ensureTutkLoaded()
+                startTutk(p)
+            }
+        } catch (t: Throwable) {
+            DiagLog.e(TAG, "[乔安] 建立直播会话失败：${t.message}", t)
+            DiagLog.flushToFile()
             stop()
-            throw e
+            throw t
         }
     }
 
@@ -319,7 +327,11 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     private fun startTutk(p: QiaoanAdapter.QiaoanLiveParams): String {
         val license = context.assets.open("qiaoan_tutk_license.key")
             .bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
+        DiagLog.i(TAG, "[乔安] TUTK 初始化开始（license 长度=${license.length}）")
+        DiagLog.flushToFile()
         val initRet = QiaoanNative.tutkInit(license)
+        DiagLog.i(TAG, "[乔安] TUTK tutkInit 返回 ret=$initRet")
+        DiagLog.flushToFile()
         if (initRet != 0) throw IllegalStateException("TUTK 初始化失败 ret=$initRet")
         var connSid = -1
         for (attempt in 0 until 4) {
@@ -464,16 +476,24 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         val logDir = File(base, "XQSdkLog")
         certDir.mkdirs()
         logDir.mkdirs()
+        DiagLog.i(TAG, "[乔安] OVT 初始化调用 ovtInit ...")
+        DiagLog.flushToFile()
         val initRet = QiaoanNative.ovtInit(context, certDir.absolutePath, logDir.absolutePath)
+        DiagLog.i(TAG, "[乔安] OVT ovtInit 返回 ret=$initRet")
+        DiagLog.flushToFile()
         if (initRet != 0) throw IllegalStateException("OVT 初始化失败 ret=$initRet")
         val audioHookReady = QiaoanNative.ovtAudioHookReady()
         // 必须在首帧写入（PMT 首次生成）前确定音频轨开关
         muxer.audioEnabled = audioHookReady
         DiagLog.i(TAG, "[乔安] OVT 音频 hook 状态：${if (audioHookReady) "就绪" else "不可用"}")
+        DiagLog.flushToFile()
         val handle = QiaoanNative.ovtStartP2P(p.uid, p.pwd)
+        DiagLog.i(TAG, "[乔安] OVT ovtStartP2P 返回 handle=$handle")
+        DiagLog.flushToFile()
         if (handle < 0) throw IllegalStateException("OVT StartP2P 失败 ret=$handle")
         ovtHandle = handle
         DiagLog.i(TAG, "[乔安] OVT StartP2P 成功 handle=$handle，等待接收就绪")
+        DiagLog.flushToFile()
         var ready = false
         for (i in 0 until 45) {
             if (stopped) throw IllegalStateException("已取消")

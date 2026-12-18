@@ -1,9 +1,9 @@
 {
-  "version": "0.3.037",
-  "versionCode": 3037,
-  "url": "/api/updates/bridge-v0.3.037.apk",
-  "sha256": "91D177332CD491D69468985015811A5AB6A9646AAB3EE35B11EEF5AB52D76FA6",
-  "size": 93502900,
-  "notes": "修复乔安 OVT 实时观看点击崩溃：Android 版 RtcForappInitiate 改为 5 参（JavaVM/Context/配置/回调/上下文）并补齐 RtcInitArgs 默认字段",
-  "released_at": "2026-12-18T08:27:44+08:00"
+  "version": "0.3.038",
+  "versionCode": 3038,
+  "url": "/api/updates/bridge-v0.3.038.apk",
+  "sha256": "9BC036DAE3FA23B300B4D08D64EBF3E6A07CCD644AEEB0BF1DC5A648472C72BE",
+  "size": 93519280,
+  "notes": "修复乔安新旧机型点击直播崩溃：JNI 库静态链接 libc++ 消除缺失 libc++_shared 依赖；原生库按 TUTK/OVT 分离按需加载并同步落盘定位日志",
+  "released_at": "2026-12-18T08:48:08+08:00"
 }

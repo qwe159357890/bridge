@@ -22,6 +22,32 @@
 
 ---
 
+## 2026-12-18 · 🐞 修复乔安新旧机型点击崩溃：JNI 依赖缺失 + 分层加载（v0.3.038）
+
+**节点意义**：v0.3.037 真机复测乔安新旧机型点击仍崩溃；云端日志（触发 upload_log 后）显示 `0.3.037` 下
+每次点击均停在 `[乔安智联] 启动实时观看` 后无任何后续日志、无 Java `Crash` 上报，进程 ~4 秒后离线重启。
+排查发现 `libqiaoan_jni.so` 动态依赖了未打包的 `libc++_shared.so`，且两条链路共用一次性全量加载。
+
+**问题与修复（v0.3.038）**：
+- `libqiaoan_jni.so` 此前用 `clang++` 默认链接 `libc++_shared.so`，APK 未打包该库导致 `System.loadLibrary("qiaoan_jni")` 失败；
+  改为 `-static-libstdc++` 重新编译，`NEEDED` 仅剩 `liblog/libdl/libm/libc`（不再依赖 `libc++_shared.so`）。
+- `QiaoanNative` 原生库加载拆分为 `ensureTutkLoaded()`（TUTK 三库+json-c）/ `ensureOvtLoaded()`（rtcsdk+ja-rtc）/
+  `ensureJniLoaded()`，避免某一套 SDK 加载问题波及另一条链路；每个库加载前后 `DiagLog + flushToFile()` 同步落盘。
+- `QiaoanLiveSession.start()` 改为先完成 `liveParams` 日志再按 `p2pType` 加载对应原生库，并补 `tutkInit`/`ovtInit`/
+  `ovtStartP2P` 调用前后同步日志，若仍崩溃可在云端直接定位到最后一条日志。`start()` 捕获 `Throwable` 记录异常后重抛。
+
+### 仓库同步锚点（v0.3.038 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.038.apk`，sha256 `9BC036DAE3FA23B300B4D08D64EBF3E6A07CCD644AEEB0BF1DC5A648472C72BE`，93,519,280 字节 |
+| aapt 验证 | `versionCode=3038` / `versionName=0.3.038` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.6，SSOT） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.038 后重试乔安新旧机型卡片） |
+
+---
+
 ## 2026-12-18 · 🐞 修复乔安 OVT 点击崩溃 + 爱国者日志复核（v0.3.037）
 
 **节点意义**：v0.3.036 真机验证暴露乔安 OVT 新款点击卡片即原生崩溃；经云端日志 + 官方 Android arm64 库

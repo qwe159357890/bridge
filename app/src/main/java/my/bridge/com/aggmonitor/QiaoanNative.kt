@@ -1,6 +1,9 @@
 package my.bridge.com.aggmonitor
 
 import android.content.Context
+import my.bridge.com.core.common.DiagLog
+
+private const val NATIVE_TAG = "聚合监控[乔安]"
 
 /**
  * 乔安智联原生 SDK JNI 桥接（arm64-v8a）。
@@ -13,20 +16,65 @@ import android.content.Context
 object QiaoanNative {
 
     @Volatile
-    private var loaded = false
+    private var tutkLoaded = false
+    @Volatile
+    private var ovtLoaded = false
+    @Volatile
+    private var jniLoaded = false
 
-    /** 按依赖顺序加载全部原生库（幂等，失败抛出明确异常）。 */
+    /** 加载单个原生库并同步落盘诊断日志（原生崩溃后可从最后一条日志定位到具体库）。 */
+    private fun loadNative(name: String) {
+        DiagLog.i(NATIVE_TAG, "[乔安] 正在加载原生库 lib$name.so ...")
+        DiagLog.flushToFile()
+        try {
+            System.loadLibrary(name)
+        } catch (t: Throwable) {
+            DiagLog.e(NATIVE_TAG, "[乔安] 加载原生库 lib$name.so 失败：${t.message}", t)
+            DiagLog.flushToFile()
+            throw t
+        }
+        DiagLog.i(NATIVE_TAG, "[乔安] 原生库 lib$name.so 加载完成")
+        DiagLog.flushToFile()
+    }
+
+    /** 加载 TUTK 老款所需原生库（按需加载，不触碰 OVT/JaRTC 库）。 */
+    @Synchronized
+    fun ensureTutkLoaded() {
+        if (!tutkLoaded) {
+            loadNative("TUTKGlobalAPIsT")
+            loadNative("IOTCAPIsT")
+            loadNative("AVAPIsT")
+            runCatching { loadNative("json-c") }
+            tutkLoaded = true
+        }
+        ensureJniLoaded()
+    }
+
+    /** 加载 OVT/JaRTC 新款所需原生库（按需加载，不触碰 TUTK 库）。 */
+    @Synchronized
+    fun ensureOvtLoaded() {
+        if (!ovtLoaded) {
+            loadNative("rtcsdk")
+            loadNative("ja-rtc")
+            ovtLoaded = true
+        }
+        ensureJniLoaded()
+    }
+
+    /** 加载自编 JNI 桥接库（依赖上面两组库按需加载后的全局符号）。 */
+    @Synchronized
+    fun ensureJniLoaded() {
+        if (jniLoaded) return
+        loadNative("qiaoan_jni")
+        jniLoaded = true
+    }
+
+    /** 兼容保留：同时确保 TUTK/OVT 两套库与 JNI 库均已加载。 */
     @Synchronized
     fun ensureLoaded() {
-        if (loaded) return
-        System.loadLibrary("TUTKGlobalAPIsT")
-        System.loadLibrary("IOTCAPIsT")
-        System.loadLibrary("AVAPIsT")
-        runCatching { System.loadLibrary("json-c") }
-        System.loadLibrary("rtcsdk")
-        System.loadLibrary("ja-rtc")
-        System.loadLibrary("qiaoan_jni")
-        loaded = true
+        ensureTutkLoaded()
+        ensureOvtLoaded()
+        ensureJniLoaded()
     }
 
     // ---------- TUTK（老款双镜头 H.264/AAC） ----------

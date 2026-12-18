@@ -76,8 +76,11 @@ android {
         //   5 参 (JavaVM*, Context jobject, RtcInitArgs*, RtcEventCb*, void*)，此前沿用 Windows 3 参签名
         //   导致 SDK 解引用非法配置指针 SIGSEGV；现补齐 JavaVM/Context 入参并按 Android RtcInitArgs 默认值
         //   填充 log_enable_console/enable_ulpfec/fec_rate/max_fec_frames 等附加字段。
-        versionCode = 3037
-        versionName = "0.3.037"
+        // v0.3.038：乔安新旧机型点击都崩修复——libqiaoan_jni.so 改为静态链接 libc++（原依赖缺失的
+        //   libc++_shared.so 导致加载失败）；原生库按 TUTK/OVT 分离按需加载（不再启动即全量加载两套 SDK），
+        //   每步 DiagLog 同步落盘定位；start/ovtInit/StartP2P 关键调用前后补诊断日志。
+        versionCode = 3038
+        versionName = "0.3.038"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），
