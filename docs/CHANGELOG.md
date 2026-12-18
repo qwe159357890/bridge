@@ -38,6 +38,9 @@
   - 老安装静态 token 首次自动用主 API 补齐 refreshToken 与到期时间。
 - 接入：`XiaoyiAdapter.login`（189 账密直登 + 兜底）、`autoLogin`、`XiaoyiLiveSession.start`
   均调用 `XiaoyiAuth.ensureToken()`，日志前缀 `[小翼认证]`。
+- 真机日志验证（同日）：`[小翼认证] 已从主 API 补齐 refreshToken（到期=2026-12-28 09:06:40）`，
+  证明主 API 签名/AES/解密链路生效并已保存 refreshToken；随后直播正常（ICE 8094ms、READY、
+  600 包丢包 0、音频编码 86 帧）。剩余 >3 天未触发 189 刷新，预计 12-25 自动续期。
 
 ### 仓库同步锚点（v0.3.056 定档）
 
