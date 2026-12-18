@@ -13,6 +13,7 @@ public class NativeCapturerObserver implements CapturerObserver {
 
     /** 构造：保存 native 侧视频源指针（不执行任何原生回调）。 */
     public NativeCapturerObserver(long nativeAndroidVideoTrackSource) {
+        StubTrace.log("NativeCapturerObserver.<init>");
         this.nativeAndroidVideoTrackSource = nativeAndroidVideoTrackSource;
     }
 

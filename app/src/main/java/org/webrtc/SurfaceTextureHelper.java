@@ -10,10 +10,12 @@ public class SurfaceTextureHelper {
 
     /** 创建纹理辅助对象（无真实 SurfaceTexture，仅返回占位实例）。 */
     public static SurfaceTextureHelper create(String threadName, EglBase.Context eglContext) {
+        StubTrace.log("SurfaceTextureHelper.create");
         return new SurfaceTextureHelper();
     }
 
     /** 释放纹理辅助资源（本实现无真实资源，空操作）。 */
     public void dispose() {
+        StubTrace.log("SurfaceTextureHelper.dispose");
     }
 }

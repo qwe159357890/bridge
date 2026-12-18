@@ -14,31 +14,38 @@ public class Camera2Capturer {
     /** 构造：保存参数（不打开任何摄像头）。 */
     public Camera2Capturer(Context context, String cameraName,
                            CameraVideoCapturer.CameraEventsHandler eventsHandler) {
+        StubTrace.log("Camera2Capturer.<init>");
     }
 
     /** 初始化采集器（空实现）。 */
     public void initialize(SurfaceTextureHelper surfaceTextureHelper, Context context,
                            CapturerObserver capturerObserver) {
+        StubTrace.log("Camera2Capturer.initialize");
     }
 
     /** 开始采集（空实现）。 */
     public void startCapture(int width, int height, int framerate) {
+        StubTrace.log("Camera2Capturer.startCapture");
     }
 
     /** 停止采集（空实现）。 */
     public void stopCapture() {
+        StubTrace.log("Camera2Capturer.stopCapture");
     }
 
     /** 切换采集格式（空实现）。 */
     public void changeCaptureFormat(int width, int height, int framerate) {
+        StubTrace.log("Camera2Capturer.changeCaptureFormat");
     }
 
     /** 释放采集器（空实现）。 */
     public void dispose() {
+        StubTrace.log("Camera2Capturer.dispose");
     }
 
     /** 是否为屏幕采集（固定返回 false）。 */
     public boolean isScreencast() {
+        StubTrace.log("Camera2Capturer.isScreencast");
         return false;
     }
 }

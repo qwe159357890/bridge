@@ -19,10 +19,12 @@ public class EglBase {
 
     /** 返回一个非空上下文对象，避免原生侧对返回值判空后中止初始化。 */
     public Context getEglBaseContext() {
+        StubTrace.log("EglBase.getEglBaseContext");
         return new EglConnection();
     }
 
     /** 释放 EGL 资源（本实现无真实资源，空操作）。 */
     public void release() {
+        StubTrace.log("EglBase.release");
     }
 }

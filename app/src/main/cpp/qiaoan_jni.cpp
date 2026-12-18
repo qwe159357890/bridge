@@ -26,6 +26,7 @@
 // OVT 原生诊断文件（供 CrashReporter 在下次启动时读取并上传云端，定位原生崩溃最后步骤）
 static char g_ovt_diag_path[512] = {0};
 static uintptr_t g_rtc_base = 0;
+static uintptr_t g_rtc_size = 0;
 
 // 追加一行原生诊断到诊断文件（每次同步 flush，原生崩溃也不丢）
 static void diag_append(const char* fmt, ...) {
@@ -860,6 +861,7 @@ static bool install_factory_hooks() {
     mi.size = 0;
     dl_iterate_phdr(find_mod_cb, &mi);
     g_rtc_base = mi.base;
+    g_rtc_size = mi.size;
     if (mi.base == 0) {
         LOGE("OVT 工厂钩子：未找到 librtcsdk.so 基址");
         diag_append("factoryhook FAIL_NOBASE");
@@ -956,6 +958,112 @@ static bool install_class_trace_hook(uintptr_t base) {
     return true;
 }
 
+// ======= OVT RTC 致命失败诊断钩子：记录 sub_b63220 的文件/行号/断言/消息 =======
+__attribute__((visibility("hidden"))) extern "C" uintptr_t g_qiaoan_fatal_resume = 0;
+
+// 判断指针是否落在 librtcsdk 映射区间内，避免读取任意外部/野指针导致二次崩溃
+static bool in_rtc_range(uintptr_t p) {
+    return g_rtc_base != 0 && p >= g_rtc_base && p < g_rtc_base + g_rtc_size;
+}
+
+// 安全格式化为带引号的字符串或纯十六进制地址
+static void fmt_safe_ptr(uintptr_t p, char* out, size_t cap) {
+    if (!in_rtc_range(p)) {
+        snprintf(out, cap, "0x%llx", (unsigned long long)p);
+        return;
+    }
+    out[0] = '"';
+    size_t i = 0;
+    const char* s = (const char*)p;
+    while (i + 2 < cap && i < 96 && s[i] != 0) {
+        char c = s[i];
+        out[i + 1] = (c == '\n' || c == '\r') ? ' ' : c;
+        i++;
+    }
+    out[i + 1] = '"';
+    out[i + 2] = 0;
+}
+
+// 记录一次 RTC 致命断言（x0=file, w1=line, x2=条件, 其余为格式化参数）
+__attribute__((visibility("hidden"))) extern "C" void hook_log_fatal(
+        uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3,
+        uintptr_t a4, uintptr_t a5, uintptr_t a6, uintptr_t a7) {
+    char f0[128], c2[160], s3[128], s4[128], s5[160], s6[128], s7[128];
+    fmt_safe_ptr(a0, f0, sizeof(f0));
+    fmt_safe_ptr(a2, c2, sizeof(c2));
+    fmt_safe_ptr(a3, s3, sizeof(s3));
+    fmt_safe_ptr(a4, s4, sizeof(s4));
+    fmt_safe_ptr(a5, s5, sizeof(s5));
+    fmt_safe_ptr(a6, s6, sizeof(s6));
+    fmt_safe_ptr(a7, s7, sizeof(s7));
+    diag_append("RTCFATAL file=%s line=%llu cond=%s a3=%s a4=%s a5=%s a6=%s a7=%s",
+                f0, (unsigned long long)(a1 & 0xFFFFFFFFULL), c2, s3, s4, s5, s6, s7);
+}
+
+// 致命失败函数入口跳板：保存参数寄存器 -> 记录断言信息 -> 执行被覆盖的 4 条原指令 -> 跳回 +16
+__attribute__((naked)) extern "C" void hook_fatal_tramp(void) {
+    __asm__ volatile(
+        "sub sp, sp, #0x50\n"
+        "stp x0, x1, [sp, #0x00]\n"
+        "stp x2, x3, [sp, #0x10]\n"
+        "stp x4, x5, [sp, #0x20]\n"
+        "stp x6, x7, [sp, #0x30]\n"
+        "str x8, [sp, #0x40]\n"
+        "str x30, [sp, #0x48]\n"
+        "ldp x0, x1, [sp, #0x00]\n"
+        "ldr x2, [sp, #0x10]\n"
+        "ldr x3, [sp, #0x18]\n"
+        "ldr x4, [sp, #0x20]\n"
+        "ldr x5, [sp, #0x28]\n"
+        "ldr x6, [sp, #0x30]\n"
+        "ldr x7, [sp, #0x38]\n"
+        "bl hook_log_fatal\n"
+        "ldr x30, [sp, #0x48]\n"
+        "ldr x8, [sp, #0x40]\n"
+        "ldp x6, x7, [sp, #0x30]\n"
+        "ldp x4, x5, [sp, #0x20]\n"
+        "ldp x2, x3, [sp, #0x10]\n"
+        "ldp x0, x1, [sp, #0x00]\n"
+        "add sp, sp, #0x50\n"
+        ".inst 0xd503233f\n" // paciasp（原指令1）
+        "sub sp, sp, #0x150\n" // 原指令2
+        "stp x29, x30, [sp, #0x110]\n" // 原指令3
+        "str x28, [sp, #0x120]\n" // 原指令4
+        "adrp x16, g_qiaoan_fatal_resume\n"
+        "ldr x16, [x16, :lo12:g_qiaoan_fatal_resume]\n"
+        "br x16\n"
+    );
+}
+
+// 安装 RTC 致命失败诊断钩子（仅一次）
+static void install_fatal_trace_hook(uintptr_t base) {
+    static bool installed = false;
+    if (installed) return;
+    installed = true;
+    uintptr_t fn = base + 0xb63220ULL;
+    uint32_t cur = 0;
+    memcpy(&cur, (void*)fn, 4);
+    if (cur != 0xd503233fu) {
+        diag_append("fatalhook FAIL_INSN cur=0x%08x", cur);
+        return;
+    }
+    g_qiaoan_fatal_resume = base + 0xb63230ULL;
+    uintptr_t page = fn & ~(uintptr_t)0xFFF;
+    int ret = mprotect((void*)page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC);
+    if (ret != 0) ret = mprotect((void*)page, 4096, PROT_READ | PROT_WRITE);
+    if (ret != 0) {
+        diag_append("fatalhook FAIL_MPROTECT errno=%d", errno);
+        return;
+    }
+    uint32_t stub[2] = {0x58000050u, 0xD61F0200u};
+    memcpy((void*)fn, stub, 8);
+    uint64_t impl = (uint64_t)(uintptr_t)&hook_fatal_tramp;
+    memcpy((void*)(fn + 8), &impl, 8);
+    __builtin___clear_cache((char*)fn, (char*)fn + 16);
+    mprotect((void*)page, 4096, PROT_READ | PROT_EXEC);
+    diag_append("fatalhook OK entry=%p tramp=%p", (void*)fn, (void*)&hook_fatal_tramp);
+}
+
 static void set_str_buf(uint8_t* buf, int cap, int off, const char* text) {
     if (off < 0 || off >= cap) return;
     int maxLen = cap - off - 1;
@@ -1044,7 +1152,10 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_ovtInitiate(
         return -2012;
     }
     bool hooked = install_factory_hooks();
-    if (hooked) install_class_trace_hook(g_rtc_base);
+    if (hooked) {
+        install_class_trace_hook(g_rtc_base);
+        install_fatal_trace_hook(g_rtc_base);
+    }
     install_crash_handler();
     LOGI("OVT 工厂钩子安装=%d，开始调用 RtcForappInitiate", (int)hooked);
     diag_append("initiate begin vm=%p ctx=%p hooked=%d crash_handler=1", (void*)vm, (void*)context, (int)hooked);

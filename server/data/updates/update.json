@@ -1,9 +1,9 @@
 {
-  "version": "0.3.049",
-  "versionCode": 3049,
-  "url": "/api/updates/bridge-v0.3.049.apk",
-  "sha256": "E352B1FFC33226F6E8AC89F73231BD686343C1F5AB331763D13285785B9903AA",
+  "version": "0.3.050",
+  "versionCode": 3050,
+  "url": "/api/updates/bridge-v0.3.050.apk",
+  "sha256": "9DA775C03B81BF6E5BAD93EDD5A423409B77ADE8F830AD685FC6F9BDF96A143C",
   "size": 93536637,
-  "notes": "乔安 OVT 补 NativeCapturerObserver；TUTK 老款播放侧 +24dB 增益（音频轨已正常输出，麦克风原生电平极低）",
-  "released_at": "2026-12-18T16:35:00+08:00"
+  "notes": "老款 TUTK 音频真机确认出声；新款 OVT 增加 RTC 致命断言钩子与 Java 桩类调用追踪定位异常",
+  "released_at": "2026-12-18T16:55:00+08:00"
 }

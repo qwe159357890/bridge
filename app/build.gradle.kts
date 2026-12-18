@@ -129,8 +129,12 @@ android {
         //   正常激活（日志 READY 时触发其它媒体开播判定，说明 AudioTrack 在播），但摄像头原生
         //   音量极低（ffmpeg 实测 max=-49.6dB 均值 -69.6dB）致手机听不见，AggLivePlayer 对乔安老款
         //   使用 PcmGainAudioProcessor +24dB 播放侧放大。
-        versionCode = 3049
-        versionName = "0.3.049"
+        // v0.3.050：真机确认老款 TUTK 已有声音（功能打通，进度表标记 ✅）；新款 OVT 在
+        //   NativeCapturerObserver 类查找后改崩在 jni_generator_helper.cc 的 RTC 断言。新增
+        //   sub_b63220 致命断言钩子（记录 file/line/cond/格式化参数）+ Java 桩类调用追踪
+        //   (StubTrace 写 ovt_native_diag.txt)，用于精确定位是哪个 JNI 步骤抛异常。
+        versionCode = 3050
+        versionName = "0.3.050"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

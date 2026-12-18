@@ -10,6 +10,7 @@ public class JEglBase {
 
     /** 创建默认 EGL 上下文包装对象。 */
     public static EglBase create() {
+        StubTrace.log("JEglBase.create");
         return new EglBase();
     }
 

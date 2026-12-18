@@ -22,6 +22,32 @@
 
 ---
 
+## 2026-12-18 · ✅ 乔安老款 TUTK 音频确认出声 + OVT 启动异常精确定位钩子（v0.3.050）
+
+**节点意义**：v0.3.049 真机确认乔安老款 TUTK 画面+声音均可用（播放侧 +24dB 增益生效）；
+新款 OVT 类查找已通过 `NativeCapturerObserver`，但崩溃点从 `class_loader.cc` 移至
+`jni_generator_helper.cc` 的 RTC 断言，需要精确定位哪个 JNI 调用抛出 Java 异常。
+
+**改动（v0.3.050）**：
+- 进度表：乔安老款 TUTK 音视频状态更新为 **✅ 已打通**（画面 READY + 真机确认有声）。
+- OVT 诊断：`qiaoan_jni.cpp` 新增 RTC 致命断言钩子（`sub_b63220` base+0xb63220 16B 跳板），
+  追加 `RTCFATAL file=... line=... cond=... a3..a7` 到 `ovt_native_diag.txt`（仅读取 librtcsdk 映射内指针防二次崩溃）；
+  新增 `org.webrtc.StubTrace`（ContextUtils 取 filesDir 追加写诊断文件）并在
+  JEglBase/EglBase/SurfaceTextureHelper/Camera2Capturer/NativeCapturerObserver 桩方法内埋点，
+  下次崩溃日志可直接看到最后成功执行的桩方法与 RTC 断言详情。
+
+### 仓库同步锚点（v0.3.050 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.050.apk`，sha256 `9DA775C03B81BF6E5BAD93EDD5A423409B77ADE8F830AD685FC6F9BDF96A143C`，93,536,637 字节 |
+| aapt 验证 | `versionCode=3050` / `versionName=0.3.050` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.18，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.050：老款应有声；新款点 OVT 触发诊断后上传日志，读取 RTCFATAL 与 stub 行） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 OVT 补 NativeCapturerObserver + TUTK 播放侧 +24dB 增益（v0.3.049）
 
 **节点意义**：v0.3.048 真机日志确认老款 TUTK 首个 PMT 含音频轨且 AudioTrack 已激活（READY 时
