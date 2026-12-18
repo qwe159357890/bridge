@@ -124,8 +124,13 @@ android {
         //   合法 AAC-ADTS（ffmpeg 解码 8kHz mono），无声根因=视频先写首个 PMT（无音频轨）后
         //   ExoPlayer 忽略后补 PMT 音频；改为音频线程与视频并行启动、首个关键帧前等待音频首帧
         //   置位（<=800ms）并缓存/补写早到音频帧，保证首个 PMT 同时含视频+音频。
-        versionCode = 3048
-        versionName = "0.3.048"
+        // v0.3.049：OVT 类名追踪再推进到 org/webrtc/NativeCapturerObserver（JEglBase/EglBase/
+        //   SurfaceTextureHelper/Camera2Capturer 已通过），补最小同签名实现类；老款 TUTK 音频轨已
+        //   正常激活（日志 READY 时触发其它媒体开播判定，说明 AudioTrack 在播），但摄像头原生
+        //   音量极低（ffmpeg 实测 max=-49.6dB 均值 -69.6dB）致手机听不见，AggLivePlayer 对乔安老款
+        //   使用 PcmGainAudioProcessor +24dB 播放侧放大。
+        versionCode = 3049
+        versionName = "0.3.049"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

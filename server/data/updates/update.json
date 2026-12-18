@@ -1,9 +1,9 @@
 {
-  "version": "0.3.048",
-  "versionCode": 3048,
-  "url": "/api/updates/bridge-v0.3.048.apk",
-  "sha256": "1B03B79361F818AFE58F4288E043E058952E7BC57BDB2C53D6FC87D5A7C825F4",
+  "version": "0.3.049",
+  "versionCode": 3049,
+  "url": "/api/updates/bridge-v0.3.049.apk",
+  "sha256": "E352B1FFC33226F6E8AC89F73231BD686343C1F5AB331763D13285785B9903AA",
   "size": 93536637,
-  "notes": "乔安 OVT 补 JEglBase/EglBase/SurfaceTextureHelper/Camera2Capturer 等；TUTK 音频首 PMT 含音频轨修复无声",
-  "released_at": "2026-12-18T16:15:00+08:00"
+  "notes": "乔安 OVT 补 NativeCapturerObserver；TUTK 老款播放侧 +24dB 增益（音频轨已正常输出，麦克风原生电平极低）",
+  "released_at": "2026-12-18T16:35:00+08:00"
 }

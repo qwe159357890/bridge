@@ -22,6 +22,31 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 OVT 补 NativeCapturerObserver + TUTK 播放侧 +24dB 增益（v0.3.049）
+
+**节点意义**：v0.3.048 真机日志确认老款 TUTK 首个 PMT 含音频轨且 AudioTrack 已激活（READY 时
+`isMusicActive` 变 true），但摄像头原生电平极低（ffmpeg 解码实测 max −49.6dB / 均值 −69.6dB）；
+新款 OVT 已通过 JEglBase/EglBase/SurfaceTextureHelper/Camera2Capturer，崩溃推进到 `NativeCapturerObserver`。
+
+**改动（v0.3.049）**：
+- TUTK 老款音频：新增 `PcmGainAudioProcessor`（BaseAudioProcessor）与 `GainRenderersFactory`，
+  仅对乔安老款 TUTK 在 ExoPlayer 音频链路上做 +24dB PCM16 线性放大并限幅，避免低电平听不见；
+  其它平台播放器保持原样。
+- OVT：新增 `org.webrtc.NativeCapturerObserver`（构造 `(J)V`、实现 `CapturerObserver`
+  三回调空实现），proguard `org.webrtc.**` 已覆盖。
+
+### 仓库同步锚点（v0.3.049 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.049.apk`，sha256 `E352B1FFC33226F6E8AC89F73231BD686343C1F5AB331763D13285785B9903AA`，93,536,637 字节 |
+| aapt 验证 | `versionCode=3049` / `versionName=0.3.049` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.17，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.049：老款应能听到放大后的声音；新款点 OVT 看是否越过 NativeCapturerObserver 或继续按 `findclass` 补类） |
+
+---
+
 ## 2026-12-18 · 🐞 乔安 OVT 补 JEglBase 视频源类链 + TUTK 首 PMT 含音频轨（v0.3.048）
 
 **节点意义**：v0.3.047 真机日志确认老款 TUTK 音频帧已恢复合法 ADTS 且音频帧计数正常，但

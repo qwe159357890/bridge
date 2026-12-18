@@ -46,15 +46,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.PlayerView
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -64,6 +72,64 @@ import my.bridge.com.core.common.DiagLog
 import java.io.FileOutputStream
 
 private const val TAG = "聚合监控"
+
+/**
+ * PCM16 线性增益处理器：用于乔安老款 TUTK 摄像头麦克风原生电平极低（实测峰值约 -50dBFS）
+ * 时在播放侧放大，避免用户听到“无声”。
+ */
+private class PcmGainAudioProcessor(private val gain: Float) : BaseAudioProcessor() {
+
+    /** 仅接受 16bit PCM，其它编码不处理。 */
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        return if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
+            inputAudioFormat
+        } else {
+            AudioProcessor.AudioFormat.NOT_SET
+        }
+    }
+
+    /** 对每帧 PCM16 采样做线性放大并限幅到 int16 范围。 */
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        if (!inputBuffer.hasRemaining()) return
+        inputBuffer.order(ByteOrder.nativeOrder())
+        val out = replaceOutputBuffer(inputBuffer.remaining())
+        while (inputBuffer.remaining() >= 2) {
+            val v = inputBuffer.short.toFloat() * gain
+            val clipped = when {
+                v > 32767f -> 32767
+                v < -32768f -> -32768
+                else -> v.toInt()
+            }
+            out.putShort(clipped.toShort())
+        }
+        if (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
+        out.flip()
+    }
+}
+
+/**
+ * 带可选 PCM 增益的渲染器工厂：仅乔安老款 TUTK 启用增益，其它平台保持原样。
+ */
+private class GainRenderersFactory(
+    context: android.content.Context,
+    private val gain: Float,
+) : DefaultRenderersFactory(context) {
+
+    /** 构建带 PCM 增益处理器的 AudioSink。 */
+    override fun buildAudioSink(
+        context: android.content.Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+    ): AudioSink {
+        val builder = DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+        if (gain > 1f) {
+            builder.setAudioProcessors(arrayOf(PcmGainAudioProcessor(gain)))
+        }
+        return builder.build()
+    }
+}
 
 /**
  * 聚合监控全屏直播播放器（P1：千里眼 relay RTSP）。
@@ -87,7 +153,15 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
 
     // 播放器随组合创建，离开组合立即释放（设备单路观看流约束）
     val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply { playWhenReady = true }
+        val isQiaoanTutk = device.platform == AggPlatform.QIAOAN &&
+            !device.deviceId.startsWith("0VTDTO")
+        val factory = if (isQiaoanTutk) {
+            // 老款 TUTK 摄像头麦克风电平极低（约 -50dBFS），播放侧 +24dB 放大
+            GainRenderersFactory(context, 16f)
+        } else {
+            DefaultRenderersFactory(context)
+        }
+        ExoPlayer.Builder(context, factory).build().apply { playWhenReady = true }
     }
 
     // 返回键优先关闭播放器
