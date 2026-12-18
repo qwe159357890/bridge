@@ -133,8 +133,12 @@ android {
         //   NativeCapturerObserver 类查找后改崩在 jni_generator_helper.cc 的 RTC 断言。新增
         //   sub_b63220 致命断言钩子（记录 file/line/cond/格式化参数）+ Java 桩类调用追踪
         //   (StubTrace 写 ovt_native_diag.txt)，用于精确定位是哪个 JNI 步骤抛异常。
-        versionCode = 3050
-        versionName = "0.3.050"
+        // v0.3.051：v0.3.050 诊断命中 RTCFATAL "error during GetMethodID: getBufferSizeInFrames"
+        //   （NativeCapturerObserver 创建成功后，音频播放轨 JNI 查找缺失方法）；给
+        //   WebRtcAudioTrack 补齐 getBufferSizeInFrames/getInitialBufferSizeInFrames/
+        //   getStreamMaxVolume/getStreamVolume/setStreamVolume 五个缺失方法。
+        versionCode = 3051
+        versionName = "0.3.051"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

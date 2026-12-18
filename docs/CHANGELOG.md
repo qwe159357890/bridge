@@ -22,6 +22,27 @@
 
 ---
 
+## 2026-12-18 · 🐞 乔安 OVT 补 WebRtcAudioTrack 缺失方法 getBufferSizeInFrames 等（v0.3.051）
+
+**节点意义**：v0.3.050 致命断言钩子 + 桩类追踪精准定位 OVT 启动失败点——`NativeCapturerObserver`
+创建成功后，音频播放轨 JNI 对 `WebRtcAudioTrack` 查 `getBufferSizeInFrames()I` 抛 NoSuchMethodError。
+
+**改动（v0.3.051）**：
+- `WebRtcAudioTrack` 补齐 `getBufferSizeInFrames()I`、`getInitialBufferSizeInFrames()I`、
+  `getStreamMaxVolume()I`、`getStreamVolume()I`、`setStreamVolume(I)Z` 五个 JNI 查询方法。
+
+### 仓库同步锚点（v0.3.051 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.051.apk`，sha256 `9CF03BE9D138673D1E665F2C30D67419C09E86678AD9AC041E0F072C6E470522`，93,536,637 字节 |
+| aapt 验证 | `versionCode=3051` / `versionName=0.3.051` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.19，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.051：点新款 OVT，看是否继续按 RTCFATAL/findclass 推进或已能出画面） |
+
+---
+
 ## 2026-12-18 · ✅ 乔安老款 TUTK 音频确认出声 + OVT 启动异常精确定位钩子（v0.3.050）
 
 **节点意义**：v0.3.049 真机确认乔安老款 TUTK 画面+声音均可用（播放侧 +24dB 增益生效）；

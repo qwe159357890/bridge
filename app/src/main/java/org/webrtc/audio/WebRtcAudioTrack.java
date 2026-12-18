@@ -89,6 +89,31 @@ public class WebRtcAudioTrack {
         return 0;
     }
 
+    /** 读取当前播放缓冲帧数（JNI 查询，固定返回 0）。 */
+    private int getBufferSizeInFrames() {
+        return 0;
+    }
+
+    /** 读取初始播放缓冲帧数（JNI 查询，固定返回 0）。 */
+    private int getInitialBufferSizeInFrames() {
+        return 0;
+    }
+
+    /** 读取系统音乐流最大音量（JNI 查询，返回 0）。 */
+    private int getStreamMaxVolume() {
+        return 0;
+    }
+
+    /** 读取当前音乐流音量（JNI 查询，返回 0）。 */
+    private int getStreamVolume() {
+        return 0;
+    }
+
+    /** 设置音乐流音量（JNI 调用，无真实播放设备，直接返回 true）。 */
+    private boolean setStreamVolume(int volume) {
+        return true;
+    }
+
     /** 缓存 native 侧共享的直接 ByteBuffer 地址（由 librtcsdk 导出实现）。 */
     private static native void nativeCacheDirectBufferAddress(long nativeAudioTrack, ByteBuffer byteBuffer);
 
