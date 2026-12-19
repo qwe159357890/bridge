@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>聚合监控 · 设备页网格 / 列表模式交互演示</title>
+<style>
+  :root {
+    --brand: #1a6ee8;
+    --bg: #0b0f14;
+    --panel: #141b24;
+    --text: #e8eef7;
+    --muted: #93a1b3;
+    --line: rgba(255, 255, 255, 0.12);
+    --green: #34c77b;
+    --gray: #9aa1ac;
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(circle at 20% 10%, #1b2635 0%, var(--bg) 58%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 28px;
+    padding: 24px;
+  }
+
+  .stage {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 28px;
+    align-items: flex-start;
+    justify-content: center;
+  }
+  .device-col { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .device-label {
+    font-size: 12px;
+    color: var(--muted);
+    letter-spacing: 0.2px;
+  }
+  .device-label b { color: #cfe0f7; font-weight: 600; }
+
+  /* 手机外框 */
+  .phone {
+    position: relative;
+    width: 360px;
+    height: 740px;
+    max-height: calc(100vh - 80px);
+    background: #0d131b;
+    border-radius: 28px;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+  .phone::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 84px;
+    height: 18px;
+    border-radius: 11px;
+    background: #000;
+    z-index: 20;
+    pointer-events: none;
+  }
+  .status-bar {
+    flex: 0 0 auto;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    color: rgba(255, 255, 255, 0.92);
+    background: #0a0d12;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .status-icons { display: inline-flex; align-items: center; gap: 6px; opacity: 0.9; }
+  .status-icons svg { height: 12px; width: auto; display: block; }
+  .battery {
+    width: 23px; height: 12px; border: 1.5px solid rgba(255, 255, 255, 0.85);
+    border-radius: 3px; padding: 1px; display: inline-flex; align-items: center;
+  }
+  .battery i { display: block; width: 78%; height: 100%; border-radius: 1.5px; background: #fff; }
+
+  .phone-inner { width: 100%; height: 100%; display: flex; flex-direction: column; min-height: 0; }
+  .screen { width: 100%; height: 100%; display: flex; flex-direction: column; min-height: 0; background: #0d131b; }
+  .app-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: #101720;
+  }
+
+  /* 顶栏 */
+  .top-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    padding: 10px 12px 8px 16px;
+    gap: 2px;
+  }
+  .top-title {
+    flex: 1 1 auto;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+  }
+  .icon-btn {
+    width: 38px;
+    height: 38px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #e8eef7;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .icon-btn:hover { background: rgba(255, 255, 255, 0.1); }
+  .icon-btn:active { transform: scale(0.94); }
+  .icon-btn svg { width: 21px; height: 21px; fill: currentColor; }
+
+  /* 平台筛选芯片 */
+  .chips {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 8px;
+    padding: 2px 12px 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.05);
+    color: #c9d4e3;
+    font-size: 12px;
+    padding: 6px 11px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .chip .dot { width: 7px; height: 7px; border-radius: 50%; background: #8a96a6; }
+  .chip.selected {
+    border-color: var(--brand);
+    background: rgba(26, 110, 232, 0.2);
+    color: #fff;
+    font-weight: 600;
+  }
+  .chip.selected .dot { box-shadow: 0 10px 0 0 transparent; }
+
+  /* 二级 Tab + 右侧视图切换 */
+  .tabs-row {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: flex-end;
+    padding: 0 12px 0 4px;
+    min-height: 40px;
+  }
+  .tab {
+    position: relative;
+    border: 0;
+    background: transparent;
+    color: #9aa8bb;
+    font-size: 15px;
+    padding: 8px 14px 10px;
+    cursor: pointer;
+  }
+  .tab.selected { color: var(--brand); font-weight: 600; }
+  .tab.selected::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 4px;
+    transform: translateX(-50%);
+    width: 28px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--brand);
+  }
+  .view-switch {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    margin-bottom: 4px;
+  }
+  .view-switch.hidden { visibility: hidden; }
+  .vs-btn {
+    width: 34px;
+    height: 28px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.58);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .vs-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+  .vs-btn.active {
+    background: var(--brand);
+    color: #fff;
+    box-shadow: 0 2px 8px rgba(26, 110, 232, 0.4);
+  }
+  .vs-btn:hover:not(.active) { background: rgba(255, 255, 255, 0.1); color: #fff; }
+
+  .summary {
+    flex: 0 0 auto;
+    padding: 2px 16px 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* 设备内容滚动区 */
+  .device-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 12px 16px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  }
+  .plat-header {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 2px 7px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .plat-header .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .plat-header .count { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .cards.grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .cards.list { display: flex; flex-direction: column; gap: 10px; }
+
+  /* 卡片通用 */
+  .card {
+    position: relative;
+    border-radius: 12px;
+    background: #19212c;
+    border: 1.5px solid var(--green);
+    overflow: hidden;
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.15s ease;
+  }
+  .card:hover { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+  .card:active { transform: scale(0.985); }
+  .card.offline {
+    border: 1px solid #b8bfc9;
+    background: rgba(25, 33, 44, 0.72);
+  }
+  .cover {
+    position: relative;
+    background: #10141a;
+    overflow: hidden;
+    flex: 0 0 auto;
+  }
+  .cover .scene {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(180deg, #7fa7c9 0%, #c8d8dc 48%, #64735d 52%, #454a48 100%);
+  }
+  .cover .scene.b { background: linear-gradient(180deg, #6f91b5 0%, #bdc9c8 45%, #5c6f5e 52%, #3d4140 100%); }
+  .cover .scene.c { background: linear-gradient(180deg, #4f5c6d 0%, #89939a 45%, #424a47 52%, #2b2f2e 100%); }
+  .cover .scene::before {
+    content: "";
+    position: absolute;
+    left: 12%; right: 12%; bottom: 20%;
+    height: 34%;
+    background: linear-gradient(180deg, #e3d7c2, #bcae95);
+    border-top: 4px solid #9a5a48;
+    clip-path: polygon(0 22%, 12% 0, 24% 22%, 24% 100%, 0 100%, 0 22%);
+    opacity: 0.95;
+  }
+  .cover .scene::after {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 38%;
+    background: linear-gradient(180deg, rgba(28, 36, 30, 0.0), rgba(29, 36, 31, 0.82));
+  }
+  .cover .stamp {
+    position: absolute;
+    right: 7px;
+    bottom: 6px;
+    z-index: 2;
+    color: rgba(255, 255, 255, 0.92);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  }
+  .plat-tag {
+    position: absolute;
+    left: 7px;
+    top: 7px;
+    z-index: 2;
+    font-size: 9px;
+    color: #fff;
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-weight: 600;
+  }
+  .offline-mask {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    color: #e6eaf0;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .offline-mask small { color: #b7c0cc; font-size: 9px; font-weight: 400; }
+
+  /* 网格卡片（每行 2 个） */
+  .card.grid-card .cover { width: 100%; aspect-ratio: 16 / 9; }
+  .card.grid-card .info { padding: 8px 9px 9px; }
+  .card.grid-card .name {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card.grid-card .model {
+    margin-top: 2px;
+    font-size: 10px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card.grid-card .state {
+    margin-top: 5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: var(--green);
+  }
+  .card.offline .state { color: var(--gray); }
+  .card .state .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .card.offline .name { color: #aeb6c2; }
+
+  /* 列表卡片（每行 1 个） */
+  .card.list-card { display: flex; align-items: stretch; }
+  .card.list-card .cover { width: 132px; aspect-ratio: 16 / 10; }
+  .card.list-card .info {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+  }
+  .card.list-card .name {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card.list-card .meta {
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card.list-card .meta .pdot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; }
+  .card.list-card .state {
+    margin-top: 2px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--green);
+  }
+  .message-placeholder {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  /* 右侧说明 */
+  .side {
+    width: 392px;
+    max-width: 100%;
+  }
+  .side h1 { font-size: 20px; margin: 0 0 6px; font-weight: 700; }
+  .side .sub { color: var(--muted); font-size: 12px; line-height: 1.7; margin-bottom: 14px; }
+  .card-note {
+    background: rgba(20, 27, 36, 0.88);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 13px 15px;
+    margin-bottom: 11px;
+  }
+  .card-note h2 { font-size: 13px; margin: 0 0 9px; color: #cfe0f7; font-weight: 600; }
+  .card-note ul { margin: 0; padding-left: 17px; color: #cbd6e4; font-size: 12px; line-height: 1.8; }
+  .card-note li b { color: #fff; font-weight: 600; }
+  .card-note p { margin: 0; color: #cbd6e4; font-size: 12px; line-height: 1.75; }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 8px;
+    font-size: 11px;
+    color: #9fb3ca;
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { display: inline-block; width: 14px; height: 11px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.18); }
+  .legend i.blue { background: var(--brand); border-color: var(--brand); }
+  .demo-tip {
+    margin-top: 8px;
+    font-size: 11px;
+    color: #8ea2b8;
+    line-height: 1.65;
+  }
+  .phone.flash { box-shadow: 0 0 0 2px rgba(26, 110, 232, 0.9), 0 24px 60px rgba(0, 0, 0, 0.6); }
+</style>
+</head>
+<body>
+<div class="stage" id="stage"></div>
+
+<aside class="side">
+  <h1>聚合监控 · 设备页网格 / 列表模式</h1>
+  <div class="sub">
+    左右两台手机分别展示<b>网格模式（每行 2 个，保持现状）</b>与新增的<b>列表模式（每行 1 个）</b>，
+    两边均可直接点击体验。点击手机内「设备 / 消息」行右侧的分段按钮即可切换该手机的视图模式。
+  </div>
+
+  <div class="card-note">
+    <h2>切换按钮放在哪里</h2>
+    <ul>
+      <li><b>位置：二级 Tab 行右侧</b>（「设备 / 消息」同一行的空白区域右对齐），只在「设备」Tab 显示，进入「消息」Tab 隐藏。</li>
+      <li><b>原因</b>：不占用顶栏（顶栏已有刷新/设置/账号三个按钮），也不随平台筛选芯片横向滚动而滚走；与“下方列表显示方式”语义最贴近，单手可达。</li>
+      <li><b>不放在哪里</b>：不放顶栏新增第四个图标（360dp 宽度会拥挤且图标含义不直观）；不放在平台筛选芯片里（筛的是平台而非视图）。</li>
+    </ul>
+  </div>
+
+  <div class="card-note">
+    <h2>使用什么样式</h2>
+    <ul>
+      <li><b>两段式分段按钮</b>（图标 + 选中态，无文字）：左侧网格图标（当前每行 2 个）、右侧列表图标（每行 1 个）。</li>
+      <li>外框为浅灰半透明胶囊（高 32dp，圆角 10dp）；<b>选中段为品牌蓝底 + 白色图标</b>，未选中为灰白线框图标；点击切换有轻微高亮过渡。</li>
+      <li>按钮宽度约 72dp，不挤占「设备 / 消息」两个 Tab；长按可给出“网格视图 / 列表视图”说明（原型用 title 提示）。</li>
+    </ul>
+    <div class="legend">
+      <span><i class="blue"></i>选中段</span>
+      <span><i></i>未选中段</span>
+    </div>
+  </div>
+
+  <div class="card-note">
+    <h2>两种模式的卡片布局</h2>
+    <ul>
+      <li><b>网格模式（默认）</b>：维持现状，每行 2 个卡片；封面 16:9 在上，设备名、型号、在线状态在下；离线卡片保留灰色描边与封面遮罩。</li>
+      <li><b>列表模式</b>：每行 1 个横向卡片；左侧 132dp 宽封面（16:10），右侧显示设备名、平台色点 + 型号、在线/离线状态；信息密度更高，一屏可看更多设备。</li>
+      <li>两种模式共用同一套数据与交互：点击进入直播、长按弹出设备菜单、平台分组抬头与筛选行为一致。</li>
+    </ul>
+  </div>
+
+  <div class="card-note">
+    <h2>状态与记忆约定</h2>
+    <ul>
+      <li>切换模式<b>立即生效</b>，不重置滚动位置以外的筛选状态；平台筛选、设备/消息 Tab 切换均保持当前模式。</li>
+      <li>模式写入本地偏好（按设备页记忆），下次进入自动沿用上次选择；默认仍为<b>网格模式</b>。</li>
+      <li>对讲相关的工具栏锁定（问题 2）与 GST 结束对讲延迟 3 秒（问题 1）待本原型确认后与网格/列表模式一并实现。</li>
+    </ul>
+    <div class="demo-tip">交互提示：点击手机里的分段按钮可即时切换本机网格/列表；点击「消息」Tab 可看到切换按钮随之隐藏。</div>
+  </div>
+</aside>
+
+<script>
+(function () {
+  "use strict";
+
+  const PLATFORM_COLORS = {
+    wosee: "#2F9BFF",
+    dahua: "#E8833A",
+    xiaoyi: "#34C77B",
+    qiaoan: "#8B6BF2",
+    hejiaqin: "#00BCD4",
+    qly: "#E85A8A"
+  };
+
+  const GROUPS = [
+    {
+      key: "hejiaqin", label: "和家亲", color: PLATFORM_COLORS.hejiaqin,
+      devices: [
+        { name: "佳思图-GST-G360-CM", model: "GST-G360-CM", online: true, scene: "a", stamp: "16:16:16" },
+        { name: "移动CM2P", model: "CM2P-S", online: true, scene: "b", stamp: "16:14:20" }
+      ]
+    },
+    {
+      key: "qiaoan", label: "乔安智联", color: PLATFORM_COLORS.qiaoan,
+      devices: [
+        { name: "乔安室内39", model: "JA-J12", online: true, scene: "c", stamp: "16:13:41" },
+        { name: "前楼-球机", model: "G745 球机", online: true, scene: "a", stamp: "16:12:58" },
+        { name: "前楼-枪机", model: "G745 枪机", online: false, scene: "b", stamp: "12-18 22:07", offline: "12-18 22:07" }
+      ]
+    },
+    {
+      key: "wosee", label: "爱国者", color: PLATFORM_COLORS.wosee,
+      devices: [
+        { name: "爱国者", model: "WS2F7ELWMUGS", online: true, scene: "b", stamp: "16:12:27" }
+      ]
+    },
+    {
+      key: "dahua", label: "大华云联", color: PLATFORM_COLORS.dahua,
+      devices: [
+        { name: "桃园南门", model: "P40A2-PV", online: true, scene: "c", stamp: "16:10:03" },
+        { name: "地下车库", model: "IPC-HFW1235M", online: false, scene: "a", stamp: "12-18 20:15", offline: "12-18 20:15" }
+      ]
+    }
+  ];
+
+  const ICON = {
+    refresh: '<svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>',
+    settings: '<svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.05.3-.07.63-.07.94 0 .33.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>',
+    account: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 4a3.2 3.2 0 1 1 0 6.4A3.2 3.2 0 0 1 12 6zm0 15a8 8 0 0 1-6.4-3.2c.1-2.12 4.27-3.28 6.4-3.28s6.3 1.16 6.4 3.28A8 8 0 0 1 12 21z"/></svg>',
+    grid: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>',
+    list: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="5" rx="1.5"/><rect x="4" y="14" width="16" height="5" rx="1.5"/></svg>'
+  };
+
+  const state = {
+    grid: { mode: "grid", tab: "device" },
+    list: { mode: "list", tab: "device" }
+  };
+
+  function statusBarSvg() {
+    return `
+      <div class="status-bar" aria-hidden="true">
+        <span>14:28</span>
+        <span class="status-icons">
+          <svg viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="0.8"/><rect x="5" y="6" width="3" height="6" rx="0.8"/><rect x="10" y="3.5" width="3" height="8.5" rx="0.8"/><rect x="15" y="1" width="3" height="11" rx="0.8"/></svg>
+          <svg viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.2 9.2 0 0 1 13 0"/><path d="M4.2 6.8a5.6 5.6 0 0 1 7.6 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+          <span class="battery"><i></i></span>
+        </span>
+      </div>`;
+  }
+
+  function renderGroup(group, mode) {
+    const cards = group.devices.map((d) => mode === "grid" ? gridCard(group, d) : listCard(group, d)).join("");
+    return `
+      <div class="plat-header">
+        <span class="dot" style="background:${group.color}"></span>
+        <span>${group.label}</span>
+        <span class="count">${group.devices.length} 台</span>
+      </div>
+      <div class="cards ${mode}">${cards}</div>`;
+  }
+
+  function coverInner(group, d) {
+    return `
+      <div class="scene ${d.scene}"></div>
+      <span class="plat-tag" style="background:${group.color}">${group.label}</span>
+      <span class="stamp">${d.stamp}</span>
+      ${d.online ? "" : `<div class="offline-mask">设备离线<small>最后离线 ${d.offline || d.stamp}</small></div>`}`;
+  }
+
+  function gridCard(group, d) {
+    return `
+      <div class="card grid-card ${d.online ? "" : "offline"}">
+        <div class="cover">${coverInner(group, d)}</div>
+        <div class="info">
+          <div class="name">${d.name}</div>
+          <div class="model">${d.model}</div>
+          <div class="state"><span class="dot"></span>${d.online ? "在线" : "离线"}</div>
+        </div>
+      </div>`;
+  }
+
+  function listCard(group, d) {
+    return `
+      <div class="card list-card ${d.online ? "" : "offline"}">
+        <div class="cover">${coverInner(group, d)}</div>
+        <div class="info">
+          <div class="name">${d.name}</div>
+          <div class="meta"><span class="pdot" style="background:${group.color}"></span>${d.model}</div>
+          <div class="state"><span class="dot"></span>${d.online ? "在线" : "离线"}</div>
+        </div>
+      </div>`;
+  }
+
+  function phoneMarkup(key, label) {
+    return `
+      <div class="device-col">
+        <div class="device-label">${label}</div>
+        <div class="phone" data-phone="${key}">
+          <div class="phone-inner"></div>
+        </div>
+      </div>`;
+  }
+
+  const stage = document.getElementById("stage");
+  stage.innerHTML = phoneMarkup("grid", "网格模式 · <b>每行 2 个</b>（当前默认）")
+    + phoneMarkup("list", "列表模式 · <b>每行 1 个</b>");
+
+  function renderPhone(key) {
+    const phone = stage.querySelector(`.phone[data-phone="${key}"]`);
+    const inner = phone.querySelector(".phone-inner");
+    const st = state[key];
+    const isDevice = st.tab === "device";
+    const total = GROUPS.reduce((n, g) => n + g.devices.length, 0);
+    const online = GROUPS.reduce((n, g) => n + g.devices.filter((d) => d.online).length, 0);
+    const body = isDevice
+      ? `<div class="summary">共 ${total} 台设备 · 在线 ${online} 台</div>
+         <div class="device-scroll">${GROUPS.map((g) => renderGroup(g, st.mode)).join("")}</div>`
+      : `<div class="message-placeholder">消息页（本原型不演示；切到消息 Tab 时右侧视图切换按钮隐藏）</div>`;
+    inner.innerHTML = `
+      <div class="screen">
+        ${statusBarSvg()}
+        <div class="app-body">
+          <div class="top-bar">
+            <div class="top-title">聚合监控</div>
+            <button class="icon-btn" title="刷新设备" aria-label="刷新设备">${ICON.refresh}</button>
+            <button class="icon-btn" title="设置" aria-label="设置">${ICON.settings}</button>
+            <button class="icon-btn" title="账号管理" aria-label="账号管理">${ICON.account}</button>
+          </div>
+          <div class="chips">
+            <button class="chip selected">全部</button>
+            <button class="chip"><span class="dot" style="background:${PLATFORM_COLORS.wosee}"></span>爱国者</button>
+            <button class="chip"><span class="dot" style="background:${PLATFORM_COLORS.dahua}"></span>大华云联</button>
+            <button class="chip"><span class="dot" style="background:${PLATFORM_COLORS.qiaoan}"></span>乔安智联</button>
+            <button class="chip"><span class="dot" style="background:${PLATFORM_COLORS.hejiaqin}"></span>和家亲</button>
+            <button class="chip"><span class="dot" style="background:${PLATFORM_COLORS.xiaoyi}"></span>小翼管家</button>
+            <button class="chip"><span class="dot" style="background:${PLATFORM_COLORS.qly}"></span>千里眼</button>
+          </div>
+          <div class="tabs-row">
+            <button class="tab ${st.tab === "device" ? "selected" : ""}" data-tab="device">设备</button>
+            <button class="tab ${st.tab === "message" ? "selected" : ""}" data-tab="message">消息</button>
+            <div class="view-switch ${isDevice ? "" : "hidden"}" role="group" aria-label="视图切换">
+              <button class="vs-btn ${st.mode === "grid" ? "active" : ""}" data-mode="grid" title="网格视图（每行 2 个）" aria-label="网格视图">${ICON.grid}</button>
+              <button class="vs-btn ${st.mode === "list" ? "active" : ""}" data-mode="list" title="列表视图（每行 1 个）" aria-label="列表视图">${ICON.list}</button>
+            </div>
+          </div>
+          ${body}
+        </div>
+      </div>`;
+
+    inner.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state[key].tab = btn.dataset.tab;
+        renderPhone(key);
+      });
+    });
+    inner.querySelectorAll("[data-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (state[key].mode === btn.dataset.mode) return;
+        state[key].mode = btn.dataset.mode;
+        renderPhone(key);
+      });
+    });
+  }
+
+  renderPhone("grid");
+  renderPhone("list");
+})();
+</script>
+</body>
+</html>

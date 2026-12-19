@@ -24,6 +24,31 @@
 
 ---
 
+## 2026-12-19 · 🎛️ GST 结束对讲 3 秒收尾 + 对讲锁定控制栏 + 设备页网格/列表模式（v0.3.072）
+
+**里程碑结论**：按真机反馈完成三项体验改进：GST 结束对讲不再截断设备提示音；对讲模式全程锁定控制栏；设备页新增网格/列表双视图并跨进程持久化记忆。
+
+### 改进
+- **GST 结束对讲提示音完整播放**：`GstTalkSession` 发送空载荷结束包后，不再立刻关闭 relay TLS，而是启动延迟关闭线程保持连接 3 秒再关闭；直播使用独立 cid 不受影响。用户主动结束时不再回调 `onEvent(false)`，避免收尾回调误清新一轮对讲状态。
+- **对讲模式锁定控制栏**：`AggLivePlayer` 在 `talkState != "idle"`（开启中/对讲中）时强制 `controlsVisible = true`，自动隐藏协程不执行；点屏只保持显示不隐藏；底部「隐藏」按钮置灰禁用（`PlayerToolButton.enabled=false`，透明 0.4 + 不可点击）；结束对讲后恢复自动隐藏与按钮可用。
+- **设备页网格 / 列表模式**：
+  - 二级 Tab 行右侧新增两段式图标切换按钮（`DeviceViewSwitch`：网格 `Icons.Filled.GridView` / 列表 `Icons.Filled.ViewList`，选中品牌蓝底白图标），仅「设备」Tab 显示，切到「消息」Tab 自动隐藏；
+  - 网格模式维持每行 2 个；列表模式用 `LazyColumn` 每行 1 个横向卡片（左侧 132dp 16:10 封面，右侧设备名/平台角标+型号/在线状态），抽取共用 `DeviceCoverBox` 保留封面、离线遮罩、刷新按钮与时间角标；点击/长按菜单/刷新封面行为与网格一致；
+  - 持久化：新增 `AggPrefs.deviceViewMode/saveDeviceViewMode`，键 `device_view_mode` 写入 `agg_monitor_prefs` 并 `commit()` 落盘；页面打开读取，切换即保存，退出页面/重启 APP/重启进程后均恢复上次网格或列表选择（默认网格）。
+  - 交互原型：[聚合监控设备页网格列表模式交互演示.html](assets/design/聚合监控/聚合监控设备页网格列表模式交互演示.html)（双机并排，已浏览器验证切换与隐藏逻辑）。
+
+### 仓库同步锚点（v0.3.072 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.072.apk`，sha256 `32B5AB9779E2332AB41220E091C251A04DD061A4CC1C79E8714686F5F868BC66`，95,569,428 字节 |
+| aapt 验证 | `versionCode=3072` / `versionName=0.3.072` |
+| 构建 | `BUILD SUCCESSFUL in 8m 53s` |
+| 验证 | Kotlin 编译通过；更新接口 206 校验文件名与大小；待真机复验 GST 提示音、对讲锁定控制栏、网格/列表持久化 |
+
+---
+
 ## 2026-12-19 · 🐞 修复和家亲 GST 结束对讲断直播 + 千里眼 RTSP Source error（v0.3.071）
 
 **里程碑结论**：根据真机上传日志定位两处根因——GST 对讲复用了直播的 relay ANDRC cid 导致结束对讲时被中继连带踢线；千里眼 relay 的 RTSP `Range: npt=61.61` 缺少尾部 `-`，Media3 严格正则拒收抛 ParserException（ffmpeg/VLC 宽容所以参考端未暴露）。两项均已根治。

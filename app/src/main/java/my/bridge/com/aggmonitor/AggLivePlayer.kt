@@ -323,6 +323,8 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         talkT0 = 0L
         talkStartAt = SystemClock.elapsedRealtime()
         talkState = "starting"
+        // 进入对讲模式立即强制显示并锁定控制栏
+        controlsVisible = true
         controlsTick++
         DiagLog.i(TAG, "点击云对讲：进入开启中（${device.platform.label} $title）")
         liveCleanupScope.launch {
@@ -424,16 +426,18 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         }
     }
 
-    // 控制栏自动隐藏（连接成功后 4 秒无操作隐藏，点屏/操作控制栏重置计时）
-    LaunchedEffect(controlsVisible, controlsTick, showAudioSettings, connected, error) {
-        if (controlsVisible && connected && error == null && !showAudioSettings) {
+    // 控制栏自动隐藏（连接成功后 4 秒无操作隐藏；对讲模式全程锁定显示不自动隐藏）
+    LaunchedEffect(controlsVisible, controlsTick, showAudioSettings, connected, error, talkState) {
+        if (controlsVisible && connected && error == null && !showAudioSettings && talkState == "idle") {
             delay(4000)
-            controlsVisible = false
+            if (talkState == "idle") controlsVisible = false
         }
     }
 
     // 对讲计时/波形推进与 12 秒开启超时兜底
     LaunchedEffect(talkState) {
+        // 只要处于对讲模式（开启中/对讲中）就保持控制栏可见
+        if (talkState != "idle") controlsVisible = true
         when (talkState) {
             "starting" -> {
                 delay(12000)
@@ -676,12 +680,18 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                         },
                         onTap = {
                             if (!pressOnControls) {
-                                controlsVisible = !controlsVisible
-                                controlsTick++
-                                DiagLog.i(
-                                    TAG,
-                                    "点屏切换控制栏：${if (controlsVisible) "显示" else "隐藏"}（${device.platform.label} $title）",
-                                )
+                                if (talkState != "idle") {
+                                    // 对讲模式禁止隐藏：点屏只保持显示
+                                    controlsVisible = true
+                                    controlsTick++
+                                } else {
+                                    controlsVisible = !controlsVisible
+                                    controlsTick++
+                                    DiagLog.i(
+                                        TAG,
+                                        "点屏切换控制栏：${if (controlsVisible) "显示" else "隐藏"}（${device.platform.label} $title）",
+                                    )
+                                }
                             }
                         },
                         onDoubleTap = {
@@ -846,9 +856,12 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                         modifier = Modifier.weight(1f),
                         icon = Icons.Filled.VisibilityOff,
                         label = "隐藏",
+                        enabled = talkState == "idle",
                     ) {
-                        controlsVisible = false
-                        DiagLog.i(TAG, "点击隐藏按钮：主动收起控制栏（${device.platform.label} $title）")
+                        if (talkState == "idle") {
+                            controlsVisible = false
+                            DiagLog.i(TAG, "点击隐藏按钮：主动收起控制栏（${device.platform.label} $title）")
+                        }
                     }
                     PlayerToolButton(
                         modifier = Modifier.weight(1f),
@@ -979,6 +992,7 @@ private fun PlayerToolButton(
     danger: Boolean = false,
     success: Boolean = false,
     warning: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val bg = when {
@@ -991,8 +1005,9 @@ private fun PlayerToolButton(
     Column(
         modifier = modifier
             .height(50.dp)
+            .alpha(if (enabled) 1f else 0.4f)
             .background(bg, RoundedCornerShape(12.dp))
-            .clickable { onClick() }
+            .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 2.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,

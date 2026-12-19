@@ -296,6 +296,7 @@ private class GstTalkSession(
                 onEvent(false, if (started) "对讲已中断：${e.message}" else "对讲建立失败：${e.message ?: "未知错误"}")
             }
         } finally {
+            val userStop = stopFlag.get()
             runCatching { mic?.stop() }
             mic = null
             val s = sock
@@ -304,14 +305,28 @@ private class GstTalkSession(
                 if (started) {
                     runCatching {
                         GstRelay.send(s, buildMediaFrame(1, seq, 0, 0, ByteArray(0)))
-                        // 给结束包留出送达时间，避免立刻关闭 TLS 导致设备未收到结束提示
-                        Thread.sleep(120)
+                        // 结束包发出后保持 relay 会话 3 秒，让摄像头把“结束对讲”提示音完整播完再断链
+                        DiagLog.i(HJQ_TALK_TAG, "[GST对讲] 结束包已发送，保持连接 3 秒后关闭")
+                        Thread({
+                            runCatching {
+                                Thread.sleep(3000)
+                                s.close()
+                                DiagLog.i(HJQ_TALK_TAG, "[GST对讲] 延迟 3 秒后已关闭 relay 连接")
+                            }
+                        }, "gst-talk-close").apply {
+                            isDaemon = true
+                            start()
+                        }
+                    }.onFailure {
+                        runCatching { s.close() }
                     }
+                } else {
+                    runCatching { s.close() }
                 }
-                runCatching { s.close() }
             }
             DiagLog.i(HJQ_TALK_TAG, "[GST对讲] 会话已关闭")
-            onEvent(false, "")
+            // 用户主动结束时界面已复位，不再回调 false，避免延迟收尾的回调误清新一轮对讲状态
+            if (!userStop) onEvent(false, "")
         }
     }
 

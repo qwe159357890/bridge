@@ -1,9 +1,9 @@
 {
-  "version": "0.3.071",
-  "versionCode": 3071,
-  "url": "/api/updates/bridge-v0.3.071.apk",
-  "sha256": "C6C1F3B77A48D9D1BFBA6609C56FFF59AE8DA4B55497B15A064E648060B6CE29",
-  "size": 95553044,
-  "notes": "修复两项问题：①和家亲 GST-G360-CM 结束对讲导致直播断开（对讲 relay 会话改用独立 ANDRC cid，不再与直播共用 cid 被中继连带踢线），并在发送对讲结束包后留出送达时间确保设备播放结束提示；②千里眼直播 Source error（Media3 严格校验 RTSP 的 Range/SDP range 头，relay 返回的 npt=61.61 缺尾部 '-'，新增透明 Socket 修正层补齐并同步 Content-Length）",
-  "released_at": "2026-12-19T16:39:17+08:00"
+  "version": "0.3.072",
+  "versionCode": 3072,
+  "url": "/api/updates/bridge-v0.3.072.apk",
+  "sha256": "32B5AB9779E2332AB41220E091C251A04DD061A4CC1C79E8714686F5F868BC66",
+  "size": 95569428,
+  "notes": "三项改进：①和家亲 GST-G360-CM 结束对讲后保持 relay 连接 3 秒再关闭，让摄像头完整播完“结束对讲”提示音；②对讲模式（开启中/对讲中）全程锁定控制栏：不自动隐藏、点屏不隐藏、隐藏按钮置灰不可用，结束对讲后恢复；③设备页新增加网格/列表模式切换（二级 Tab 行右侧两段式图标按钮，网格每行 2 个、列表每行 1 个横向卡片），模式写入本地偏好文件，退出页面或重启 APP 均自动恢复上次选择",
+  "released_at": "2026-12-19T17:17:32+08:00"
 }

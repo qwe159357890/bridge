@@ -24,6 +24,7 @@ object AggPrefs {
     private const val KEY_AUTO_COVER = "auto_cover"
     private const val KEY_AUDIO_ENHANCE = "audio_enhance_level"
     private const val KEY_REFRESH_THROTTLE_SEC = "refresh_throttle_sec"
+    private const val KEY_DEVICE_VIEW_MODE = "device_view_mode"
     private const val CRED_PREFIX = "cred_"
     private const val KEY_XIAOYI_AUTH_RESET = "xiaoyi_auth_reset_v1"
 
@@ -161,6 +162,16 @@ object AggPrefs {
     fun saveAudioEnhanceLevel(context: Context, level: Int) {
         val safe = level.coerceIn(AudioEnhanceLevels.OFF, AudioEnhanceLevels.HIGH)
         sp(context).edit().putInt(KEY_AUDIO_ENHANCE, safe).apply()
+    }
+
+    /** 读取设备页视图模式（"grid"=网格每行2个（默认），"list"=列表每行1个；跨进程/重启持久化）。 */
+    fun deviceViewMode(context: Context): String =
+        if (sp(context).getString(KEY_DEVICE_VIEW_MODE, "grid") == "list") "list" else "grid"
+
+    /** 保存设备页视图模式（写入 SharedPreferences 文件，重启 APP 后仍恢复上次选择）。 */
+    fun saveDeviceViewMode(context: Context, mode: String) {
+        val safe = if (mode == "list") "list" else "grid"
+        sp(context).edit().putString(KEY_DEVICE_VIEW_MODE, safe).commit()
     }
 
     /** 读取指定摄像头的播放音量（0~1，未保存默认 1.0；按平台+设备ID 分开记忆）。 */

@@ -38,9 +38,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -70,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -147,6 +150,8 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
 
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
     var filter by rememberSaveable { mutableStateOf(AggPrefs.platformFilter(context)) }
+    // 设备页视图模式（grid=网格每行2个，list=列表每行1个；持久化到本地偏好，重启 APP 仍恢复）
+    var viewMode by remember { mutableStateOf(AggPrefs.deviceViewMode(context)) }
     var showAccounts by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var loginPlatform by remember { mutableStateOf<AggPlatform?>(null) }
@@ -476,7 +481,7 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                 }
             }
 
-            // 二级 Tab：设备 / 消息
+            // 二级 Tab：设备 / 消息（设备 Tab 右侧放网格/列表视图切换，消息 Tab 隐藏）
             Row(modifier = Modifier.fillMaxWidth()) {
                 listOf("设备", "消息").forEachIndexed { index, title ->
                     val selected = currentTab == index
@@ -510,6 +515,25 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                         )
                     }
                 }
+                if (currentTab == 0) {
+                    Spacer(Modifier.weight(1f))
+                    DeviceViewSwitch(
+                        mode = viewMode,
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .padding(end = 12.dp),
+                        onChange = { next ->
+                            if (next != viewMode) {
+                                viewMode = next
+                                AggPrefs.saveDeviceViewMode(context, next)
+                                DiagLog.i(
+                                    TAG,
+                                    "设备页视图切换：${if (next == "list") "列表模式（每行 1 个）" else "网格模式（每行 2 个）"}",
+                                )
+                            }
+                        },
+                    )
+                }
             }
 
             // 内容区
@@ -518,6 +542,7 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                     0 -> DeviceListContent(
                         context = context,
                         filter = filter,
+                        viewMode = viewMode,
                         onPlay = { dev ->
                             val displayName = AggPrefs.displayName(context, dev.platform, dev.deviceId, dev.name)
                             DiagLog.i(TAG, "点击设备卡片：${dev.platform.label} $displayName（${dev.deviceId}，在线=${dev.online}，型号=${dev.model}）")
@@ -899,6 +924,7 @@ private fun FilterChipItem(
 private fun DeviceListContent(
     context: Context,
     filter: String,
+    viewMode: String,
     onPlay: (AggDevice) -> Unit,
     onAction: (DeviceMenuAction, AggDevice) -> Unit,
     onRefreshCover: (AggDevice) -> Unit,
@@ -969,7 +995,40 @@ private fun DeviceListContent(
                     }
                 }
             }
+        } else if (viewMode == "list") {
+            // 列表模式：每行 1 个横向卡片
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                shown.forEach { p ->
+                    val list = devicesMap[p].orEmpty()
+                    if (list.isEmpty()) return@forEach
+                    item(key = "header_${p.id}") {
+                        PlatformHeader(
+                            platform = p,
+                            count = list.size,
+                            snapshot = snapshots[p],
+                            loading = p in loading,
+                        )
+                    }
+                    items(items = list, key = { "${p.id}_${it.deviceId}" }) { dev ->
+                        AggDeviceCard(
+                            context = context,
+                            device = dev,
+                            coverVersion = coverVersion,
+                            nicknameVersion = nicknameVersion,
+                            listMode = true,
+                            onClick = { onPlay(dev) },
+                            onAction = onAction,
+                            onRefreshCover = { onRefreshCover(dev) },
+                        )
+                    }
+                }
+            }
         } else {
+            // 网格模式（默认）：每行 2 个卡片
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier.fillMaxSize(),
@@ -1048,6 +1107,167 @@ private fun PlatformHeader(
  * - 单击进入实时观看，长按弹出右键菜单（刷新状态/查看封面/平台专属/设备信息/设置昵称/显示实际名称）；
  * - 封面文件变化（coverVersion 自增）或昵称变化（nicknameVersion 自增）时自动刷新。
  */
+/** 设备页视图切换：两段式分段按钮（左网格每行2个 / 右列表每行1个），选中段品牌蓝底白图标。 */
+@Composable
+private fun DeviceViewSwitch(
+    mode: String,
+    onChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                RoundedCornerShape(10.dp),
+            )
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        DeviceViewSwitchSegment(
+            icon = Icons.Filled.GridView,
+            label = "网格视图（每行 2 个）",
+            selected = mode != "list",
+            onClick = { onChange("grid") },
+        )
+        DeviceViewSwitchSegment(
+            icon = Icons.Filled.ViewList,
+            label = "列表视图（每行 1 个）",
+            selected = mode == "list",
+            onClick = { onChange("list") },
+        )
+    }
+}
+
+/** 视图切换分段项：图标按钮，选中品牌蓝底白图标。 */
+@Composable
+private fun DeviceViewSwitchSegment(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .width(34.dp)
+            .height(28.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) BrandBlue else Color.Transparent)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(17.dp),
+        )
+    }
+}
+
+/** 设备封面区域（网格/列表共用）：封面图、离线遮罩、左上刷新按钮、左下刷新时间角标。 */
+@Composable
+private fun DeviceCoverBox(
+    device: AggDevice,
+    displayName: String,
+    cover: ImageBitmap?,
+    lastMod: Long,
+    onRefreshCover: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.background(Color(0xFF10141A))) {
+        if (cover != null) {
+            Image(
+                bitmap = cover,
+                contentDescription = displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("暂无封面", color = Color(0xFF8A919F), fontSize = 12.sp)
+            }
+        }
+        // 离线遮罩：深色半透明覆盖封面 + 居中提示（一眼区分在线/离线）
+        if (!device.online) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color(0xB3000000)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "设备离线",
+                        color = Color(0xFFE6EAF0),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (device.offlineTime.isNotBlank()) {
+                        Text(
+                            "最后离线 ${device.offlineTime}",
+                            color = Color(0xFFB7C0CC),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        // 左上角刷新按钮（仅在线设备显示，与参考项目 DeviceCard.rbtn 对齐）
+        if (device.online) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x99000000))
+                    .clickable(onClick = onRefreshCover),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = "刷新封面",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        // 左下角刷新时间角标（有封面时显示：近 5 分钟为绿色「实时画面」，否则「上次画面」）
+        if (lastMod > 0) {
+            val nowMs = System.currentTimeMillis()
+            val isFresh = nowMs - lastMod < 5 * 60 * 1000L
+            val timeText = remember(lastMod, isFresh) {
+                val pattern = if (isFresh) "HH:mm:ss" else "MM-dd HH:mm:ss"
+                runCatching {
+                    java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault())
+                        .format(java.util.Date(lastMod))
+                }.getOrDefault("")
+            }
+            Text(
+                (if (isFresh) "实时画面 " else "上次画面 ") + timeText,
+                color = Color.White,
+                fontSize = 10.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+                    .background(
+                        if (isFresh) Color(0xCC1F9D55) else Color(0xAA000000),
+                        RoundedCornerShape(6.dp),
+                    )
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AggDeviceCard(
@@ -1055,6 +1275,7 @@ private fun AggDeviceCard(
     device: AggDevice,
     coverVersion: Int,
     nicknameVersion: Int,
+    listMode: Boolean = false,
     onClick: () -> Unit,
     onAction: (DeviceMenuAction, AggDevice) -> Unit,
     onRefreshCover: () -> Unit,
@@ -1084,152 +1305,134 @@ private fun AggDeviceCard(
     val shape = RoundedCornerShape(12.dp)
     val onlineColor = Color(0xFF34C77B)
     val offlineColor = Color(0xFF9AA1AC)
+    val cardModifier = Modifier
+        .clip(shape)
+        .background(
+            if (device.online) MaterialTheme.colorScheme.surfaceVariant
+            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            shape,
+        )
+        .border(
+            if (device.online) 1.5.dp else 1.dp,
+            if (device.online) onlineColor else Color(0xFFB8BFC9),
+            shape,
+        )
+        .combinedClickable(
+            onClick = onClick,
+            onLongClick = {
+                DiagLog.i(TAG, "长按设备卡片：${device.platform.label} $displayName（${device.deviceId}）")
+                menuOpen = true
+            },
+        )
     Box {
-        Column(
-            modifier = Modifier
-                .clip(shape)
-                .background(
-                    if (device.online) MaterialTheme.colorScheme.surfaceVariant
-                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    shape,
-                )
-                .border(
-                    if (device.online) 1.5.dp else 1.dp,
-                    if (device.online) onlineColor else Color(0xFFB8BFC9),
-                    shape,
-                )
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = {
-                        DiagLog.i(TAG, "长按设备卡片：${device.platform.label} $displayName（${device.deviceId}）")
-                        menuOpen = true
-                    },
-                ),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(Color(0xFF10141A)),
+        if (listMode) {
+            // 列表模式：左侧 132dp 封面 + 右侧设备信息，每行 1 个
+            Row(
+                modifier = cardModifier,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val bmp = cover
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = displayName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                DeviceCoverBox(
+                    device = device,
+                    displayName = displayName,
+                    cover = cover,
+                    lastMod = lastMod,
+                    onRefreshCover = onRefreshCover,
+                    modifier = Modifier
+                        .width(132.dp)
+                        .aspectRatio(16f / 10f),
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        displayName,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (device.online) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                } else {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("暂无封面", color = Color(0xFF8A919F), fontSize = 12.sp)
-                    }
-                }
-                // 离线遮罩：深色半透明覆盖封面 + 居中提示（一眼区分在线/离线）
-                if (!device.online) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(Color(0xB3000000)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                "设备离线",
-                                color = Color(0xFFE6EAF0),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            if (device.offlineTime.isNotBlank()) {
-                                Text(
-                                    "最后离线 ${device.offlineTime}",
-                                    color = Color(0xFFB7C0CC),
-                                    fontSize = 10.sp,
-                                )
-                            }
-                        }
-                    }
-                }
-                // 左上角刷新按钮（仅在线设备显示，与参考项目 DeviceCard.rbtn 对齐）
-                if (device.online) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x99000000))
-                            .clickable(onClick = onRefreshCover),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Refresh,
-                            contentDescription = "刷新封面",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp),
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            cardShortLabel(device.platform),
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            modifier = Modifier
+                                .background(device.platform.color, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            device.model.ifBlank { "—" },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                     }
-                }
-                // 左下角刷新时间角标（有封面时显示：近 5 分钟为绿色「实时画面」，否则「上次画面」）
-                if (lastMod > 0) {
-                    val nowMs = System.currentTimeMillis()
-                    val isFresh = nowMs - lastMod < 5 * 60 * 1000L
-                    val timeText = remember(lastMod, isFresh) {
-                        val pattern = if (isFresh) "HH:mm:ss" else "MM-dd HH:mm:ss"
-                        runCatching {
-                            java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault())
-                                .format(java.util.Date(lastMod))
-                        }.getOrDefault("")
-                    }
+                    Spacer(Modifier.height(5.dp))
                     Text(
-                        (if (isFresh) "实时画面 " else "上次画面 ") + timeText,
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp)
-                            .background(
-                                if (isFresh) Color(0xCC1F9D55) else Color(0xAA000000),
-                                RoundedCornerShape(6.dp),
-                            )
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        if (device.online) "● 在线" else "● 离线",
+                        fontSize = 11.sp,
+                        color = if (device.online) onlineColor else offlineColor,
                     )
                 }
             }
-            // 封面下方信息行：平台角标 + 昵称/原名 + 在线状态（对齐参考项目 DeviceCard 布局）
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    cardShortLabel(device.platform),
-                    color = Color.White,
-                    fontSize = 10.sp,
+        } else {
+            // 网格模式（默认）：封面在上 + 信息行在下，每行 2 个
+            Column(modifier = cardModifier) {
+                DeviceCoverBox(
+                    device = device,
+                    displayName = displayName,
+                    cover = cover,
+                    lastMod = lastMod,
+                    onRefreshCover = onRefreshCover,
                     modifier = Modifier
-                        .background(device.platform.color, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f),
                 )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    displayName,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (device.online) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    if (device.online) "● 在线" else "● 离线",
-                    fontSize = 11.sp,
-                    color = if (device.online) onlineColor else offlineColor,
-                )
+                // 封面下方信息行：平台角标 + 昵称/原名 + 在线状态（对齐参考项目 DeviceCard 布局）
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        cardShortLabel(device.platform),
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .background(device.platform.color, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        displayName,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (device.online) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (device.online) "● 在线" else "● 离线",
+                        fontSize = 11.sp,
+                        color = if (device.online) onlineColor else offlineColor,
+                    )
+                }
             }
         }
         // 卡片长按菜单（每一项之间加分隔线，对齐参考项目右键菜单）
