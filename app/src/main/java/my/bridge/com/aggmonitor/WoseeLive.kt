@@ -1057,6 +1057,9 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
     private var talkSeq = 0
     @Volatile
     private var connWallMs = System.currentTimeMillis()
+    // 云台命令发送节流（对齐参考端 0.47s：按住 500ms 心跳，吞掉过密的首条重复）
+    private val ptzLock = Any()
+    private var lastPtzAt = 0L
 
     /** 同步建立Wosee直播会话并返回本地 TS 地址。 */
     fun start(): String {
@@ -1324,6 +1327,36 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
         talkThread = null
     }
 
+    // 发送Wosee云台方向命令（4096 短命令；按住心跳，松手停发后设备自动停转）
+    fun sendPtz(h: Int, v: Int): Boolean {
+        /** 构造并发送 Wosee 4096 云台短命令
+         *
+         * :param h: 水平速度（正值向右，负值向左，界面固定 ±5）
+         * :param v: 垂直速度（正值向上，负值向下，界面固定 ±5）
+         * :return: 是否已发出（会话未就绪返回 false；节流吞掉也算已受理）
+         */
+        if (stopped) return false
+        // Wosee 协议无显式停止命令：松手停发即可（(0,0) 直接忽略）
+        if (h == 0 && v == 0) return true
+        val c = client ?: return false
+        val now = System.currentTimeMillis()
+        synchronized(ptzLock) {
+            if (now - lastPtzAt < 470) return true
+            lastPtzAt = now
+        }
+        return runCatching {
+            val payload = ByteArray(20)
+            System.arraycopy(WoseeCodec.le32(h.toLong()), 0, payload, 0, 4)
+            System.arraycopy(WoseeCodec.le32(v.toLong()), 0, payload, 4, 4)
+            synchronized(c) { c.sendIoctrl(4096, payload) }
+            DiagLog.i(TAG, "[Wosee] 已发送云台命令 4096：h=$h v=$v")
+            true
+        }.getOrElse {
+            DiagLog.w(TAG, "[Wosee] 云台命令发送失败：${it.message}")
+            false
+        }
+    }
+
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
     fun isStopped(): Boolean = stopped
 
@@ -1393,6 +1426,18 @@ object WoseeLiveManager {
          * :return: 无
          */
         synchronized(lock) { session }?.stopTalk()
+    }
+
+    // 发送当前Wosee会话的云台方向命令
+    fun sendPtz(h: Int, v: Int): Boolean {
+        /** 将云台命令转发给当前 Wosee 直播会话
+         *
+         * :param h: 水平速度（正右负左）
+         * :param v: 垂直速度（正上负下）
+         * :return: 是否已发出
+         */
+        val s = synchronized(lock) { session } ?: return false
+        return s.sendPtz(h, v)
     }
 
     /** 停止当前Wosee直播会话。 */

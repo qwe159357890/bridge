@@ -188,6 +188,33 @@ object AggPrefs {
             .apply()
     }
 
+    /** 读取云台面板记忆位置（归一化 0~1；按平台+设备+横竖屏记忆，无记录返回 null）。 */
+    fun ptzPanelPos(context: Context, platform: AggPlatform, deviceId: String, mode: String): Pair<Float, Float>? {
+        val key = "ptz_panel_pos_${platform.id}_${safeId(deviceId)}_${if (mode == "landscape") "landscape" else "portrait"}"
+        val raw = sp(context).getString(key, null) ?: return null
+        return runCatching {
+            val parts = raw.split(",")
+            val rx = parts[0].trim().toFloat()
+            val ry = parts[1].trim().toFloat()
+            if (rx.isFinite() && ry.isFinite()) rx.coerceIn(0f, 1f) to ry.coerceIn(0f, 1f) else null
+        }.getOrNull()
+    }
+
+    /** 保存云台面板位置（归一化 0~1，按平台+设备+横竖屏分别记忆，重启 APP 后恢复）。 */
+    fun savePtzPanelPos(
+        context: Context,
+        platform: AggPlatform,
+        deviceId: String,
+        mode: String,
+        rx: Float,
+        ry: Float,
+    ) {
+        val key = "ptz_panel_pos_${platform.id}_${safeId(deviceId)}_${if (mode == "landscape") "landscape" else "portrait"}"
+        sp(context).edit()
+            .putString(key, "${rx.coerceIn(0f, 1f)},${ry.coerceIn(0f, 1f)}")
+            .apply()
+    }
+
     /** 封面根目录（filesDir/aggmonitor/covers，不存在则创建）。 */
     fun coverDir(context: Context): File =
         File(context.applicationContext.filesDir, "aggmonitor/covers").apply { mkdirs() }

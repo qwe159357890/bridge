@@ -240,6 +240,18 @@ class WoseeAdapter : AggAdapter {
         WoseeLiveManager.stopTalk()
     }
 
+    /** Wosee 支持云台控制（四向圆盘，4096 短命令）。 */
+    override fun supportsPtz(context: Context, device: AggDevice): Boolean = true
+
+    /** 发送 Wosee 云台方向命令（h>0 右 / h<0 左，v>0 上 / v<0 下，(0,0) 停止忽略）。 */
+    override fun sendPtz(deviceId: String, h: Int, v: Int): Boolean {
+        val ok = WoseeLiveManager.sendPtz(h, v)
+        if (h != 0 || v != 0) {
+            DiagLog.i(TAG, "[Wosee] 云台命令（$deviceId）：h=$h v=$v 结果=$ok")
+        }
+        return ok
+    }
+
     /**
      * 获取设备连接信息（/v2/device/connection + XOR 解密，对齐 wosee_cloud.get_connection_info）。
      *

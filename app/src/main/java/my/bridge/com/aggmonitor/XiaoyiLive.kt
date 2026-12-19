@@ -1000,6 +1000,11 @@ class XiaoyiLiveSession(private val context: Context, private val device: AggDev
     private var devCands: List<Pair<String, Int>> = emptyList()
     private var mkey = ByteArray(0)
     private var miv = ByteArray(0)
+    private var xiaoyiCid = ""
+    @Volatile
+    private var ptzReady = false
+    private val ptzLock = Any()
+    private var ptzSeq = 210000
 
     private fun randomPwd(len: Int): String = XiaoyiCrypto.randomHex(len)
 
@@ -1016,6 +1021,7 @@ class XiaoyiLiveSession(private val context: Context, private val device: AggDev
             DiagLog.i(TAG, "[小翼] 开始建立直播会话：${device.name}（DID=$did）")
             val reg = XiaoyiCloud.appRegister(ehomeToken)
             val cid = reg.optString("ClientID")
+            xiaoyiCid = cid
             val clientToken = reg.optString("ClientToken")
             val skey = reg.optString("SignalingEncKey").toByteArray(Charsets.US_ASCII)
             val sload = reg.optString("SignalingEncLoad").toByteArray(Charsets.US_ASCII)
@@ -1110,6 +1116,8 @@ class XiaoyiLiveSession(private val context: Context, private val device: AggDev
                 udpSock, st, ufrag, pwd, devUfrag, devPwd, devCands, turnUser,
             )
             if (!connected) throw IllegalStateException("小翼 ICE 打洞失败（8 秒内未连通）")
+            // ICE 连通且媒体密钥/候选就绪后允许发送 3428 云台控制帧
+            ptzReady = true
 
             val enc = GstAudioEncoder(muxer)
             if (enc.start()) {
@@ -1243,6 +1251,58 @@ class XiaoyiLiveSession(private val context: Context, private val device: AggDev
     /** 相对第一帧的毫秒时间戳（供 TSMuxer 统一音视频 PTS 基准）。 */
     private fun elapsedMs(): Long = (System.nanoTime() - streamStartNs) / 1_000_000L
 
+    /** 判断会话是否属于指定设备。 */
+    fun matches(deviceId: String): Boolean = device.deviceId == deviceId
+
+    // 发送小翼云台方向命令（3428 加密帧走 TURN/直连通道）
+    fun sendPtz(h: Int, v: Int): Boolean {
+        /** 构造并发送小翼 3428 云台控制帧
+         *
+         * :param h: 水平速度（正右负左，界面固定 ±5）
+         * :param v: 垂直速度（正上负下，界面固定 ±5）
+         * :return: 是否已发出（会话未就绪返回 false）
+         */
+        if (stopped || !ptzReady) return false
+        val udpSock = udp ?: return false
+        val st = turn ?: return false
+        val cid = xiaoyiCid
+        if (cid.isBlank() || mkey.size < 16 || miv.size < 16) return false
+        val control = when {
+            h == 0 && v == 0 -> "0"
+            kotlin.math.abs(h) >= kotlin.math.abs(v) -> if (h > 0) "4" else "3"
+            else -> if (v > 0) "1" else "2"
+        }
+        val stop = control == "0"
+        val seq: Int
+        synchronized(ptzLock) {
+            ptzSeq += 1
+            seq = ptzSeq
+            val body = JSONObject().apply {
+                put("PTZType", "0")
+                put("PTZControl", control)
+                put("Speed", if (stop) "0" else "7")
+                put("Step", if (stop) "0" else "360")
+            }
+            val plain = JSONObject().apply {
+                put("METHOD", "3428")
+                put("SEQID", seq.toString())
+                put("FROM", JSONObject().put("ClientID", cid))
+                put("TO", JSONObject().put("DID", device.deviceId))
+                put("BODY", body)
+            }.toString().toByteArray(Charsets.UTF_8)
+            val enc = XiaoyiCrypto.aesEncryptPkcs7(mkey, miv, plain)
+            val frame = byteArrayOf(0x23, 0x24, 0x34, 0x28) +
+                XiaoyiCrypto.u16(enc.size) + byteArrayOf(0x31, 0x00) + enc
+            runCatching { XiaoyiPunch.sendPath(udpSock, st, devCands, frame) }
+                .onFailure {
+                    DiagLog.w(TAG, "[小翼] 云台帧 3428 发送失败：${it.message}")
+                    return false
+                }
+        }
+        DiagLog.i(TAG, "[小翼] 已发送云台帧 3428 control=$control seq=$seq")
+        return true
+    }
+
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
     fun isStopped(): Boolean = stopped
 
@@ -1250,6 +1310,7 @@ class XiaoyiLiveSession(private val context: Context, private val device: AggDev
     fun stop() {
         if (stopped) return
         stopped = true
+        ptzReady = false
         DiagLog.i(TAG, "[小翼] 停止直播会话：${device.name}（${device.deviceId}）")
         runCatching { udp?.close() }
         runCatching { sigSock?.close() }
@@ -1285,6 +1346,13 @@ object XiaoyiLiveManager {
             runCatching { s.stop() }
             throw e
         }
+    }
+
+    /** 发送当前小翼会话的云台方向命令（仅当会话对应指定设备）。 */
+    fun sendPtz(deviceId: String, h: Int, v: Int): Boolean {
+        val s = synchronized(lock) { session } ?: return false
+        if (!s.matches(deviceId)) return false
+        return s.sendPtz(h, v)
     }
 
     /** 停止当前小翼直播会话。 */

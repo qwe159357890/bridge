@@ -1,0 +1,1620 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>聚合监控 · 云台控制交互演示</title>
+<style>
+  :root {
+    --brand: #1a6ee8;
+    --brand-strong: #2f7df6;
+    --bg: #0b0f14;
+    --panel: #141b24;
+    --text: #e8eef7;
+    --muted: #93a1b3;
+    --line: rgba(255, 255, 255, 0.12);
+    --green: #34c77b;
+    --red: #e5484d;
+    --amber: #d98a1f;
+    --pad-disc: #f5f9fe;
+    --pad-arrow: #2f7df6;
+    --pad-arrow-on: #1a6ee8;
+    --pad-glow: rgba(47, 125, 246, 0.22);
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(circle at 18% 8%, #1b2635 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+
+  /* ============ 舞台布局 ============ */
+  .stage {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 22px;
+    padding: 22px;
+  }
+  .device-col { flex: 0 0 auto; }
+  .device-label {
+    color: #8ea2b8;
+    font-size: 12px;
+    margin: 0 0 8px 4px;
+    letter-spacing: 0.2px;
+  }
+
+  /* ============ 手机外框 ============ */
+  .phone {
+    --sys-top: 30px;
+    --sys-bottom: 26px;
+    position: relative;
+    width: 360px;
+    height: 740px;
+    max-height: calc(100vh - 80px);
+    background: #000;
+    border-radius: 28px;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    flex: 0 0 auto;
+    user-select: none;
+  }
+  .phone::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 88px;
+    height: 20px;
+    border-radius: 12px;
+    background: #000;
+    z-index: 22;
+    pointer-events: none;
+  }
+  .phone.landscape {
+    --sys-top: 0px;
+    --sys-bottom: 0px;
+    width: 740px;
+    height: 360px;
+    max-width: calc(100vw - 48px);
+  }
+  .phone.landscape::before { display: none; }
+  .phone.landscape .sys-bar { display: none; }
+  @media (max-width: 820px) {
+    .phone.landscape {
+      width: min(740px, 94vw);
+      height: min(360px, 56vh);
+    }
+  }
+
+  /* ============ 系统栏 ============ */
+  .sys-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 18;
+    color: rgba(255, 255, 255, 0.92);
+    background: #0a0d12;
+    pointer-events: none;
+    user-select: none;
+  }
+  .sys-top {
+    top: 0;
+    height: var(--sys-top);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .sys-time { font-variant-numeric: tabular-nums; }
+  .sys-icons { display: inline-flex; align-items: center; gap: 6px; }
+  .sys-icons svg { height: 12px; width: auto; display: block; }
+  .battery {
+    width: 23px;
+    height: 12px;
+    border: 1.5px solid rgba(255, 255, 255, 0.85);
+    border-radius: 3px;
+    padding: 1px;
+    display: inline-flex;
+    align-items: center;
+    position: relative;
+  }
+  .battery::after {
+    content: "";
+    position: absolute;
+    right: -4px;
+    top: 3px;
+    width: 2px;
+    height: 5px;
+    border-radius: 0 1px 1px 0;
+    background: rgba(255, 255, 255, 0.85);
+  }
+  .battery-level {
+    display: block;
+    width: 78%;
+    height: 100%;
+    border-radius: 1.5px;
+    background: #fff;
+  }
+  .sys-bottom {
+    bottom: 0;
+    height: var(--sys-bottom);
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    padding: 0 56px;
+  }
+  .nav-btn { display: inline-block; opacity: 0.82; }
+  .nav-back {
+    width: 0; height: 0;
+    border-top: 6px solid transparent;
+    border-bottom: 6px solid transparent;
+    border-right: 9px solid currentColor;
+  }
+  .nav-home {
+    width: 11px; height: 11px;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+  }
+  .nav-recent {
+    width: 10px; height: 10px;
+    border: 1.5px solid currentColor;
+    border-radius: 2px;
+  }
+
+  /* ============ 视频画面层 ============ */
+  .viewport {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: var(--sys-top);
+    bottom: var(--sys-bottom);
+    overflow: hidden;
+    background: #05080c;
+    touch-action: none;
+    cursor: pointer;
+  }
+  .scene {
+    position: absolute;
+    inset: -4%;
+    transform-origin: center center;
+    will-change: transform;
+  }
+  .scene svg { width: 100%; height: 100%; display: block; }
+  .scene .grain {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.14;
+    background-image: repeating-linear-gradient(0deg,
+      rgba(255, 255, 255, 0.06) 0px, rgba(255, 255, 255, 0.06) 1px,
+      transparent 1px, transparent 3px);
+    mix-blend-mode: overlay;
+  }
+  .scene .vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.38) 100%);
+  }
+  .video-stamp {
+    position: absolute;
+    left: 14px;
+    top: 54px;
+    color: rgba(255, 255, 255, 0.82);
+    font-size: 11px;
+    letter-spacing: 0.4px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+    font-variant-numeric: tabular-nums;
+  }
+  .phone.landscape .video-stamp { top: 48px; }
+  .rec-dot {
+    display: inline-block;
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: #ff3b30;
+    margin-right: 6px;
+    vertical-align: 1px;
+    animation: pulse 1.4s infinite;
+  }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  /* ============ 顶部/底部控制栏 ============ */
+  .top-bar, .bottom-panel {
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+  }
+  .top-bar {
+    top: var(--sys-top);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 8px 8px;
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0));
+  }
+  .bottom-panel {
+    bottom: var(--sys-bottom);
+    padding: 10px 12px 14px;
+    background: linear-gradient(0deg, rgba(0, 0, 0, 0.88), rgba(0, 0, 0, 0.58) 72%, rgba(0, 0, 0, 0));
+  }
+  .controls-hidden .top-bar { opacity: 0; transform: translateY(-10px); pointer-events: none; }
+  .controls-hidden .bottom-panel { opacity: 0; transform: translateY(12px); pointer-events: none; }
+
+  .icon-btn {
+    width: 38px; height: 38px;
+    border: 0; border-radius: 50%;
+    background: transparent;
+    color: #fff;
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; flex: 0 0 auto;
+  }
+  .icon-btn:hover { background: rgba(255, 255, 255, 0.12); }
+  .icon-btn:active { transform: scale(0.94); }
+  .icon-btn svg { width: 21px; height: 21px; fill: currentColor; }
+
+  .title {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  }
+  .platform-tag {
+    flex: 0 0 auto;
+    color: #fff;
+    font-size: 10px;
+    padding: 3px 7px;
+    border-radius: 7px;
+    background: #2f9bff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  }
+
+  /* 底部工具条：六键等分（新增「云台」） */
+  .bottom-controls { display: flex; flex-direction: column; gap: 6px; }
+  .control-row { display: flex; align-items: center; gap: 5px; min-height: 34px; }
+  .tools { align-items: stretch; gap: 5px; }
+  .control-label { color: rgba(255, 255, 255, 0.72); font-size: 12px; flex: 0 0 auto; }
+  .tool-btn {
+    flex: 1 1 0; min-width: 0;
+    border: 0; border-radius: 11px;
+    padding: 7px 1px 6px;
+    background: rgba(255, 255, 255, 0.10);
+    color: rgba(255, 255, 255, 0.92);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    font-size: 10.5px; line-height: 1.15;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tool-btn svg {
+    width: 20px; height: 20px;
+    fill: none; stroke: currentColor; stroke-width: 1.7;
+    stroke-linecap: round; stroke-linejoin: round;
+    display: block;
+  }
+  .tool-btn:hover { background: rgba(255, 255, 255, 0.18); }
+  .tool-btn:active { transform: scale(0.95); }
+  .tool-btn.active { background: rgba(26, 110, 232, 0.92); color: #fff; }
+  .tool-btn.locked { opacity: 0.38; cursor: not-allowed; }
+  .tool-btn.muted { background: rgba(229, 72, 77, 0.88); color: #fff; }
+  .tool-btn.talk-btn {
+    background: rgba(26, 110, 232, 0.9);
+    color: #fff;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  }
+  .tool-btn.talk-btn:hover { background: rgba(38, 124, 245, 0.98); }
+  .tool-btn.ptz-btn.open {
+    background: rgba(26, 110, 232, 0.92);
+    color: #fff;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  }
+  .tool-btn.ptz-btn.unsupported {
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.36);
+    box-shadow: none;
+  }
+  .tool-btn .icon-muted { display: none; }
+  .tool-btn.muted .icon-sound { display: none; }
+  .tool-btn.muted .icon-muted { display: block; }
+
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    height: 4px; border-radius: 2px;
+    background: rgba(255, 255, 255, 0.28);
+    outline: none; flex: 1 1 auto; min-width: 0;
+    accent-color: var(--brand); cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 15px; height: 15px; border-radius: 50%;
+    background: #fff; border: 2px solid var(--brand);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 13px; height: 13px; border-radius: 50%;
+    background: #fff; border: 2px solid var(--brand);
+  }
+  .volume-value {
+    width: 38px; text-align: right;
+    color: #fff; font-size: 12px;
+    font-variant-numeric: tabular-nums; flex: 0 0 auto;
+  }
+
+  /* 横屏：底部单行 + 压缩高度 */
+  .phone.landscape .top-bar { padding: 6px 10px; }
+  .phone.landscape .bottom-panel { padding: 7px 12px 9px; }
+  .phone.landscape .bottom-controls { flex-direction: row; align-items: center; gap: 10px; }
+  .phone.landscape .tools { flex: 1 1 auto; gap: 4px; }
+  .phone.landscape .tool-btn { padding: 4px 2px 4px; font-size: 10px; gap: 2px; border-radius: 9px; }
+  .phone.landscape .tool-btn svg { width: 17px; height: 17px; }
+  .phone.landscape .volume-row { flex: 0 0 150px; margin-top: 0; }
+
+  /* ============ 云台浮层面板（核心样式） ============ */
+  .ptz-panel {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: calc(var(--sys-bottom) + 112px);
+    z-index: 14;
+    padding: 10px 12px 11px;
+    border-radius: 18px;
+    background: rgba(10, 16, 24, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+  .phone.ptz-open .ptz-panel {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+  }
+  .phone.landscape .ptz-panel {
+    left: auto;
+    right: 12px;
+    top: calc(var(--sys-top) + 52px);
+    bottom: auto;
+    width: 252px;
+    padding: 9px 11px 10px;
+    border-radius: 16px;
+  }
+  .ptz-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+  .ptz-head.dragging { cursor: grabbing; }
+  .drag-grip {
+    flex: 0 0 auto;
+    color: #7f93a8;
+    font-size: 13px;
+    line-height: 1;
+    letter-spacing: -1px;
+    pointer-events: none;
+  }
+  .ptz-title {
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+  }
+  .ptz-sub {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: #8ea2b8;
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ptz-collapse {
+    flex: 0 0 auto;
+    border: 0;
+    border-radius: 8px;
+    padding: 4px 8px;
+    background: rgba(255, 255, 255, 0.1);
+    color: #d6e0ec;
+    font-size: 10.5px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .ptz-collapse:hover { background: rgba(255, 255, 255, 0.18); }
+  .ptz-collapse:active { transform: scale(0.95); }
+
+  .ptz-body {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .phone.landscape .ptz-body { gap: 10px; }
+
+  /* 圆形云台盘：仿官方 App 浅色大圆盘 + 四向蓝色箭头 */
+  .ptz-pad {
+    position: relative;
+    width: 138px;
+    height: 138px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 28%, #ffffff 0%, var(--pad-disc) 62%, #dfe8f4 100%);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(255, 255, 255, 0.9), inset 0 -6px 12px rgba(31, 73, 140, 0.12);
+    touch-action: none;
+  }
+  .phone.landscape .ptz-pad {
+    width: 126px;
+    height: 126px;
+  }
+  .ptz-pad::after {
+    /* 盘面内环装饰 */
+    content: "";
+    position: absolute;
+    inset: 14px;
+    border-radius: 50%;
+    border: 1px dashed rgba(47, 125, 246, 0.16);
+    pointer-events: none;
+  }
+  .pad-dir {
+    position: absolute;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--pad-arrow);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    z-index: 2;
+    transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .pad-dir svg {
+    width: 20px; height: 20px;
+    fill: currentColor;
+    display: block;
+    filter: drop-shadow(0 1px 1px rgba(31, 73, 140, 0.2));
+  }
+  .pad-dir.up { top: 8px; left: 49px; }
+  .pad-dir.down { bottom: 8px; left: 49px; }
+  .pad-dir.left { left: 8px; top: 49px; }
+  .pad-dir.right { right: 8px; top: 49px; }
+  .phone.landscape .pad-dir.up { top: 5px; left: 43px; }
+  .phone.landscape .pad-dir.down { bottom: 5px; left: 43px; }
+  .phone.landscape .pad-dir.left { left: 5px; top: 43px; }
+  .phone.landscape .pad-dir.right { right: 5px; top: 43px; }
+  .pad-dir:hover { background: rgba(47, 125, 246, 0.1); }
+  .pad-dir.pressing {
+    background: var(--pad-glow);
+    color: var(--pad-arrow-on);
+    box-shadow: 0 0 0 5px rgba(47, 125, 246, 0.12);
+    transform: scale(1.04);
+  }
+  .pad-center {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 34px; height: 34px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: linear-gradient(145deg, #ffffff, #e5edf8);
+    box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.95), 0 2px 6px rgba(31, 73, 140, 0.22), 0 0 0 1px rgba(47, 125, 246, 0.16);
+    display: flex; align-items: center; justify-content: center;
+    color: #7c9cc9;
+    font-size: 10px;
+    letter-spacing: 0.2px;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .pad-center span {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #b6cbe8;
+    box-shadow: inset 0 1px 1px rgba(31, 73, 140, 0.35);
+  }
+
+  .ptz-side {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ptz-state-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: flex-start;
+    padding: 5px 9px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #dfe8f4;
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .pad-state-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: #6b7d92;
+    box-shadow: 0 0 0 0 rgba(52, 199, 123, 0.4);
+  }
+  .ptz-active .pad-state-dot {
+    background: var(--green);
+    animation: statePulse 0.9s ease-in-out infinite;
+  }
+  @keyframes statePulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(52, 199, 123, 0.45); }
+    50% { box-shadow: 0 0 0 5px rgba(52, 199, 123, 0); }
+  }
+  .ptz-hint {
+    color: #b9c7d8;
+    font-size: 11px;
+    line-height: 1.55;
+  }
+  .ptz-hint b { color: #fff; font-weight: 600; }
+  .ptz-note {
+    color: #7f93a8;
+    font-size: 10px;
+    line-height: 1.5;
+    padding-top: 7px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.1);
+  }
+  .ptz-note b { color: #c9d6e6; font-weight: 500; }
+
+  /* 面板打开时轻提示连线（装饰） */
+  .ptz-glow-line {
+    position: absolute;
+    left: 50%;
+    top: -1px;
+    width: 46px;
+    height: 2px;
+    transform: translateX(-50%);
+    border-radius: 2px;
+    background: linear-gradient(90deg, transparent, rgba(47, 125, 246, 0.9), transparent);
+    opacity: 0.9;
+  }
+
+  /* ============ 轻提示 / 底部小状态 ============ */
+  .mini-status {
+    position: absolute;
+    left: 12px;
+    bottom: calc(var(--sys-bottom) + 10px);
+    z-index: 9;
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 11px;
+    transition: opacity 0.2s ease;
+    pointer-events: none;
+  }
+  .controls-shown .mini-status { opacity: 0; }
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--sys-bottom) + 118px);
+    transform: translate(-50%, 8px);
+    z-index: 30;
+    max-width: 84%;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.82);
+    color: #fff;
+    font-size: 11.5px;
+    line-height: 1.45;
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    white-space: normal;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .phone.landscape .toast { bottom: 72px; }
+
+  /* ============ 右侧说明面板 ============ */
+  .side {
+    flex: 1 1 390px;
+    max-width: 500px;
+    min-width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .side h1 {
+    font-size: 21px;
+    margin: 0;
+    letter-spacing: 0.2px;
+  }
+  .sub {
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.65;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 13px 14px;
+  }
+  .card h2 {
+    margin: 0 0 9px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #dfe8f4;
+  }
+  .card ul {
+    margin: 0;
+    padding-left: 17px;
+    color: #b8c5d6;
+    font-size: 12px;
+    line-height: 1.72;
+  }
+  .card li + li { margin-top: 4px; }
+  .card b { color: #eef4fb; }
+  .subline {
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.1);
+    color: #9fb0c4;
+    font-size: 11.5px;
+    line-height: 1.6;
+  }
+
+  .platform-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .plat-btn {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 7px 9px;
+    background: rgba(255, 255, 255, 0.045);
+    color: #d5e0ee;
+    font-size: 11.5px;
+    cursor: pointer;
+    text-align: left;
+    line-height: 1.35;
+    transition: background 0.15s ease, border-color 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .plat-btn:hover { background: rgba(255, 255, 255, 0.09); }
+  .plat-btn.selected {
+    border-color: rgba(47, 125, 246, 0.9);
+    background: rgba(47, 125, 246, 0.17);
+    color: #fff;
+  }
+  .plat-btn .dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+  }
+  .plat-btn small {
+    display: block;
+    color: #8fa3ba;
+    font-size: 10px;
+    margin-top: 1px;
+  }
+  .plat-btn.selected small { color: #b8d0f0; }
+
+  .cap-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    line-height: 1.55;
+  }
+  .cap-table th {
+    text-align: left;
+    color: #8ea2b8;
+    font-weight: 500;
+    padding: 5px 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  }
+  .cap-table td {
+    padding: 6px 4px;
+    vertical-align: top;
+    color: #cbd6e4;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+  }
+  .cap-table td:first-child { color: #e8eef7; white-space: nowrap; font-weight: 600; }
+  .cap-ok { color: #5fe09f !important; }
+  .cap-wait { color: #e5aa4e !important; }
+  .cap-no { color: #a8b6c8 !important; }
+
+  .demo-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 9px; }
+  .demo-btn {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.055);
+    color: #d6e1ef;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .demo-btn:hover { background: rgba(255, 255, 255, 0.11); }
+  .demo-btn.primary {
+    background: rgba(26, 110, 232, 0.9);
+    border-color: transparent;
+    color: #fff;
+  }
+  .log-box {
+    max-height: 148px;
+    overflow-y: auto;
+    border-radius: 9px;
+    background: #0a1017;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    padding: 7px 9px;
+    font-size: 11px;
+    line-height: 1.6;
+    color: #a9bfd6;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .log-box div { border-bottom: 1px dashed rgba(255, 255, 255, 0.06); padding: 1px 0; }
+  .log-box .t { color: #647a91; margin-right: 6px; }
+  .note {
+    color: #8fa3ba;
+    font-size: 11.5px;
+    line-height: 1.65;
+  }
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <div class="device-col">
+    <div class="device-label">竖屏 · 360 × 740（云台浮层在底部控制栏上方）</div>
+    <div id="portraitMount"></div>
+  </div>
+  <div class="device-col">
+    <div class="device-label">横屏 · 740 × 360（系统栏隐藏，云台浮层靠右，底部控制栏单行）</div>
+    <div id="landscapeMount"></div>
+  </div>
+
+  <aside class="side">
+    <h1>聚合监控 · 云台控制交互演示</h1>
+    <div class="sub">
+      左侧竖屏、右侧横屏同屏示意，两处均可直接点击体验。点击底部「云台」展开/收起云台面板；<b>按住圆盘方向键</b>体验转动与松手停止，画面会随方向轻微平移模拟转动。本原型仅确认显示样式与交互，底层协议不在本页范围。
+    </div>
+
+    <div class="card">
+      <h2>选择平台 / 设备形态（对照参考端能力）</h2>
+      <div class="platform-list" id="platformList"></div>
+      <div class="subline" id="platDesc"></div>
+    </div>
+
+    <div class="card">
+      <h2>云台显示样式（本轮确认重点）</h2>
+      <ul>
+        <li><b>入口</b>：底部工具栏新增第 6 键「云台」（摇杆图标，位于「静音」与「对讲」之间），六键等分。可用平台点击展开/收起面板；面板打开时按钮蓝色高亮。</li>
+        <li><b>竖屏面板</b>：深色磨砂浮层卡片（圆角 18、半透明暗底 + 细描边）悬浮在底部控制栏上方，不占用控制栏；标题行「云台控制 · 平台 · 设备名 + 收起」。</li>
+        <li><b>圆盘</b>：参考官方 App 的浅色大圆盘 + 四向蓝色箭头（直径约 138dp），中心小圆点；按住方向键该箭头放大 + 柔光高亮，右侧状态区同步显示「向右转动…」等实时状态。</li>
+        <li><b>操作提示</b>：圆盘右侧显示当前状态 + 「按住方向键转动 / 松开即停」，底部小字说明平台停止语义（Wosee 松手停发设备自停；乔安/小翼松手发显式停止命令）。</li>
+        <li><b>横屏面板</b>：同一面板缩到 252dp 宽、默认贴在画面右侧（顶部栏下方），不遮挡底部单行控制栏与主要画面。</li>
+        <li><b>自由拖动 + 按摄像头记忆</b>：按住标题栏（⠿ 拖动柄）可把面板拖到屏幕内任意位置（自动限制不出界）；松手即按「平台 + 设备 + 横竖屏」记忆位置，下次打开同一台摄像头自动恢复，换设备互不影响（本原型用 localStorage 模拟）。</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>交互与状态约定</h2>
+      <ul>
+        <li><b>按住转动</b>：按下立即发首条方向命令，按住期间按平台心跳重发（Wosee 500ms / 乔安 300ms / 小翼 500ms）；松手立即停止并复位高亮。</li>
+        <li><b>控制栏锁定</b>：云台面板打开期间控制栏保持显示、点画面不隐藏、「隐藏」按钮置灰（与对讲锁定一致），收起云台后恢复。</li>
+        <li><b>与对讲互斥</b>：云台面板打开时点击「对讲」自动收起云台面板（对讲优先）；对讲开启中点击「云台」提示先结束对讲。</li>
+        <li><b>返回键梯子</b>：先收起云台面板 → 再走原播放器返回逻辑（横屏先回竖屏 / 竖屏二次确认返回设备列表）。</li>
+        <li><b>不可用平台</b>：入口保留并置灰，点击 Toast 说明原因，不发起任何命令；乔安枪机单看（#1）入口置灰提示「枪机无云台」。</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>平台能力对照（参考 Python 客户端）</h2>
+      <table class="cap-table">
+        <thead>
+          <tr><th>平台 / 形态</th><th>参考端云台</th><th>入口与备注</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Wosee</td><td class="cap-ok">已实装</td><td>四向圆盘可用；4096 短命令按住转动、松手停发设备自停（无停止命令）；速度 ±5，500ms 心跳</td></tr>
+          <tr><td>乔安 · 球机/OVT</td><td class="cap-ok">已实装</td><td>0x11001 四向 + 显式停止（control=0）；TUTK 双镜头恒发球机通道，OVT 单镜头可用；按住 300ms 心跳</td></tr>
+          <tr><td>乔安 · 枪机单看</td><td class="cap-no">不可用</td><td>TUTK 枪机（#1）无云台；入口置灰并提示原因</td></tr>
+          <tr><td>小翼管家</td><td class="cap-ok">已收官</td><td>3428 方向码 1上/2下/3左/4右/0停止；能力位 tiltAbility=0 失准，实测上下有效；本轮 Android 移植</td></tr>
+          <tr><td>大华云联</td><td class="cap-wait">暂不可用</td><td>参考端挂起等设备、协议未实装；入口置灰提示</td></tr>
+          <tr><td>和家亲</td><td class="cap-no">不适用</td><td><b>平台下全部设备入口置灰</b>：CM2P-S / GST-G360-CM 等当前机型均无云台能力（macCap ptz=false），点击 Toast 说明原因</td></tr>
+          <tr><td>千里眼</td><td class="cap-no">当前机型无云台</td><td><b>平台下全部设备入口置灰</b>：现有设备（C4651 等）无云台能力，ptz 协议已固化待云台机型；点击 Toast 说明原因</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>演示控制与状态日志</h2>
+      <div class="demo-actions">
+        <button class="demo-btn" id="simCloseBtn">收起云台面板</button>
+        <button class="demo-btn primary" id="resetDemoBtn">重置演示</button>
+      </div>
+      <div class="log-box" id="logBox"></div>
+      <div class="note" style="margin-top:8px;">
+        提示：云台只做方向圆盘控制；本轮不包含变焦/聚焦/光圈/预置位/巡航等扩展能力（各平台参考端尚未实装）。按住圆盘方向键即可观察面板高亮、状态文案与画面平移反馈。
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const PLATFORMS = {
+    wosee: {
+      label: "Wosee",
+      short: "Wosee",
+      color: "#2F9BFF",
+      ptz: true,
+      device: "爱国者",
+      tagline: "已实装 · 四向",
+      heartbeat: 500,
+      stopMode: "implicit",
+      desc: "Wosee（爱国者）参考端已实装四向云台：4096 短命令载荷 [水平,垂直,0,0,0]，速度 ±5；按住转动、松手停发（设备自动停转，无停止命令），按住期间 500ms 心跳重发。"
+    },
+    qiaoan: {
+      label: "乔安智联 · 球机",
+      short: "乔安",
+      color: "#8B6BF2",
+      ptz: true,
+      device: "前楼-球机",
+      tagline: "已实装 · 含停止",
+      heartbeat: 300,
+      stopMode: "explicit",
+      desc: "乔安球机/OVT 单镜头支持四向云台（0x11001 控制指令）：TUTK 双镜头组观看或单看球机、OVT 单镜头均可用，云台命令恒发球机通道；按住 300ms 心跳，松手发 control=0 显式停止。"
+    },
+    qiaoan_gun: {
+      label: "乔安智联 · 枪机单看",
+      short: "乔安",
+      color: "#8B6BF2",
+      ptz: false,
+      device: "前楼-枪机",
+      reason: "乔安枪机单看（#1）无云台：云台在球机通道，请返回球机或双镜头组观看。",
+      tagline: "不可用 · 枪机无云台",
+      desc: "TUTK 双镜头设备单看枪机（#1）时无云台能力，参考端隐藏云台；Android 端入口保留置灰，点击 Toast 说明原因，不发起任何命令。"
+    },
+    xiaoyi: {
+      label: "小翼管家",
+      short: "小翼",
+      color: "#34C77B",
+      ptz: true,
+      device: "客厅",
+      tagline: "参考端已收官 · 本轮移植",
+      heartbeat: 500,
+      stopMode: "explicit",
+      desc: "小翼参考端云台协议已定案：3428 控制帧方向码 1上/2下/3左/4右/0停止，Speed=7/Step=360；能力位 tiltAbility=0 失准，实测上下转动有效；按住 500ms 心跳，松手发全零停止帧。"
+    },
+    dahua: {
+      label: "大华云联",
+      short: "大华",
+      color: "#E8833A",
+      ptz: false,
+      device: "桃园-南门",
+      reason: "大华云联云台参考端挂起等设备，协议尚未实装；本轮入口置灰提示。",
+      tagline: "暂不可用 · 等设备",
+      desc: "参考端状态：挂起等设备。云台按钮保留占位并置灰，点击给出明确原因，不发起任何请求。"
+    },
+    hejiaqin: {
+      label: "和家亲",
+      short: "和家亲",
+      color: "#00BCD4",
+      ptz: false,
+      device: "移动CM2P",
+      reason: "和家亲平台下全部设备（CM2P-S / GST-G360-CM）均无云台能力（macCap ptz=false），云台入口统一置灰。",
+      tagline: "全平台入口置灰 · 无云台",
+      desc: "和家亲平台下所有设备/机型云台入口统一置灰：参考端定案当前机型为枪机/固定机型（macCap ptz=false、support_ptz_preset=false），云台功能不适用；点击仅 Toast 说明原因，不发起任何请求。"
+    },
+    qly: {
+      label: "千里眼",
+      short: "千里眼",
+      color: "#E85A8A",
+      ptz: false,
+      device: "C4651-V10s",
+      reason: "千里眼平台下全部设备/机型云台入口统一置灰（当前 C4651 无云台能力，协议已固化待云台机型）。",
+      tagline: "全平台入口置灰 · 无云台",
+      desc: "千里眼平台下所有设备/机型云台入口统一置灰：云台协议已从 Web 端反解固化（/cmiot/v2/api/device/ptz/control），但现有 C4651 设备无云台能力；点击仅 Toast 说明原因，不发起任何命令。"
+    }
+  };
+
+  const PLATFORM_ORDER = ["wosee", "qiaoan", "qiaoan_gun", "xiaoyi", "dahua", "hejiaqin", "qly"];
+
+  const POS_STORE_KEY = "agg_ptz_panel_pos_v1";
+
+  function loadPositions() {
+    try {
+      const raw = localStorage.getItem(POS_STORE_KEY);
+      const obj = raw ? JSON.parse(raw) : {};
+      return obj && typeof obj === "object" ? obj : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function savePositions() {
+    try { localStorage.setItem(POS_STORE_KEY, JSON.stringify(state.positions)); } catch (e) {}
+  }
+
+  const state = {
+    platform: "wosee",
+    ptzOpen: true,
+    activeDir: null,
+    lastStopped: false,
+    volume: 80,
+    muted: false,
+    panX: 0,
+    panY: 0,
+    controlsVisible: true,
+    positions: loadPositions(),
+    toastTimers: new Map(),
+    heartbeatTimer: null,
+    panRaf: null,
+    panLastTs: 0
+  };
+
+  function posKey(platformId, device, mode) {
+    return `${platformId}:${device}:${mode}`;
+  }
+
+  function clampPanelPos(phone, x, y, w, h) {
+    const margin = 6;
+    const maxX = Math.max(margin, phone.clientWidth - w - margin);
+    const maxY = Math.max(margin, phone.clientHeight - h - margin);
+    return {
+      x: Math.min(maxX, Math.max(margin, x)),
+      y: Math.min(maxY, Math.max(margin, y))
+    };
+  }
+
+  // 按平台+设备+横竖屏恢复面板位置；无记忆时用默认位置（竖屏控制栏上方居中 / 横屏右侧）
+  function layoutPanel(phone, mode) {
+    const panel = phone.querySelector("[data-ptz-panel]");
+    if (!panel) return;
+    const w = mode === "landscape" ? 252 : Math.min(304, phone.clientWidth - 24);
+    panel.style.width = w + "px";
+    const h = panel.offsetHeight || (mode === "landscape" ? 170 : 190);
+    const p = currentPlatform();
+    const saved = state.positions[posKey(state.platform, p.device, mode)];
+    let x;
+    let y;
+    if (saved && Number.isFinite(saved.rx) && Number.isFinite(saved.ry)) {
+      const availX = Math.max(0, phone.clientWidth - w);
+      const availY = Math.max(0, phone.clientHeight - h);
+      x = saved.rx * availX;
+      y = saved.ry * availY;
+    } else if (mode === "landscape") {
+      x = phone.clientWidth - w - 12;
+      y = 52;
+    } else {
+      x = (phone.clientWidth - w) / 2;
+      y = phone.clientHeight - 26 - 112 - h;
+    }
+    const c = clampPanelPos(phone, x, y, w, h);
+    panel.style.left = c.x + "px";
+    panel.style.top = c.y + "px";
+    panel.style.right = "auto";
+    panel.style.bottom = "auto";
+  }
+
+  const portraitMount = document.getElementById("portraitMount");
+  const landscapeMount = document.getElementById("landscapeMount");
+  const platformList = document.getElementById("platformList");
+  const platDesc = document.getElementById("platDesc");
+  const logBox = document.getElementById("logBox");
+
+  const DIRS = {
+    up: { label: "向上", vec: "↑", dx: 0, dy: 1 },
+    down: { label: "向下", vec: "↓", dx: 0, dy: -1 },
+    left: { label: "向左", vec: "←", dx: 1, dy: 0 },
+    right: { label: "向右", vec: "→", dx: -1, dy: 0 }
+  };
+
+  function sceneSvg() {
+    return `
+      <svg viewBox="0 0 740 360" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#7fa7c9"/>
+            <stop offset="55%" stop-color="#c8d8dc"/>
+            <stop offset="100%" stop-color="#e5dcc4"/>
+          </linearGradient>
+          <linearGradient id="road" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#96958e"/>
+            <stop offset="100%" stop-color="#5e625f"/>
+          </linearGradient>
+          <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#e8e2d2"/>
+            <stop offset="100%" stop-color="#c6beab"/>
+          </linearGradient>
+        </defs>
+        <rect width="740" height="360" fill="url(#sky)"/>
+        <path d="M0 170 L110 110 L220 160 L350 92 L470 155 L600 110 L740 160 L740 230 L0 230 Z" fill="#8ca89d" opacity="0.75"/>
+        <path d="M0 200 L140 148 L270 190 L400 135 L540 188 L660 160 L740 190 L740 250 L0 250 Z" fill="#6f8f84" opacity="0.8"/>
+        <g fill="#ffffff" opacity="0.55">
+          <ellipse cx="120" cy="72" rx="46" ry="12"/>
+          <ellipse cx="158" cy="64" rx="30" ry="10"/>
+          <ellipse cx="560" cy="58" rx="50" ry="13"/>
+          <ellipse cx="602" cy="50" rx="26" ry="9"/>
+        </g>
+        <rect x="0" y="230" width="740" height="130" fill="#7f8f77"/>
+        <path d="M0 300 L740 282 L740 360 L0 360 Z" fill="url(#road)"/>
+        <rect x="0" y="236" width="260" height="62" fill="url(#wall)"/>
+        <rect x="488" y="232" width="252" height="66" fill="url(#wall)"/>
+        <rect x="0" y="232" width="740" height="7" fill="#9f9888"/>
+        <rect x="272" y="208" width="22" height="104" fill="#b9b1a0"/>
+        <rect x="446" y="208" width="22" height="104" fill="#b9b1a0"/>
+        <rect x="268" y="202" width="30" height="10" fill="#8d8575"/>
+        <rect x="442" y="202" width="30" height="10" fill="#8d8575"/>
+        <g stroke="#4c555c" stroke-width="3" fill="none">
+          <rect x="294" y="232" width="152" height="82" fill="rgba(30,40,45,0.35)"/>
+          <line x1="332" y1="232" x2="332" y2="314"/>
+          <line x1="370" y1="232" x2="370" y2="314"/>
+          <line x1="408" y1="232" x2="408" y2="314"/>
+          <line x1="294" y1="264" x2="446" y2="264"/>
+          <line x1="294" y1="288" x2="446" y2="288"/>
+        </g>
+        <polygon points="40,168 130,122 220,168" fill="#9c5f4c"/>
+        <rect x="58" y="168" width="144" height="70" fill="#d9cfbd"/>
+        <rect x="112" y="198" width="32" height="40" fill="#6f5846"/>
+        <rect x="72" y="184" width="28" height="24" fill="#86b4cf" stroke="#f0ece0" stroke-width="3"/>
+        <rect x="590" y="238" width="12" height="56" fill="#6a5441"/>
+        <circle cx="596" cy="226" r="38" fill="#52785a"/>
+        <circle cx="566" cy="242" r="24" fill="#5d8768"/>
+        <circle cx="624" cy="246" r="22" fill="#4b6f53"/>
+        <ellipse cx="70" cy="286" rx="40" ry="16" fill="#4e7355"/>
+        <ellipse cx="152" cy="292" rx="30" ry="13" fill="#587f5f"/>
+        <ellipse cx="512" cy="294" rx="34" ry="14" fill="#52775a"/>
+        <ellipse cx="682" cy="286" rx="34" ry="15" fill="#4b6f53"/>
+        <path d="M300 360 L352 312 L386 312 L442 360" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="4" stroke-dasharray="16 14"/>
+      </svg>`;
+  }
+
+  function arrowSvg(dir) {
+    const rot = { up: 0, right: 90, down: 180, left: 270 }[dir];
+    return `<svg viewBox="0 0 24 24" style="transform: rotate(${rot}deg)"><path d="M12 5.2 19 13h-4.2v5.3H9.2V13H5z"/></svg>`;
+  }
+
+  function phoneMarkup(mode) {
+    const isLandscape = mode === "landscape";
+    const p = PLATFORMS[state.platform];
+    return `
+    <div class="phone ${mode} controls-shown ptz-open" data-phone="${mode}">
+      <div class="sys-bar sys-top" aria-hidden="true">
+        <span class="sys-time">14:28</span>
+        <span class="sys-icons">
+          <svg viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="0.8"/><rect x="5" y="6" width="3" height="6" rx="0.8"/><rect x="10" y="3.5" width="3" height="8.5" rx="0.8"/><rect x="15" y="1" width="3" height="11" rx="0.8"/></svg>
+          <svg viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.2 9.2 0 0 1 13 0"/><path d="M4.2 6.8a5.6 5.6 0 0 1 7.6 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+          <span class="battery"><span class="battery-level"></span></span>
+        </span>
+      </div>
+
+      <div class="viewport" data-viewport aria-label="模拟监控视频画面">
+        <div class="scene" data-scene>
+          ${sceneSvg()}
+          <div class="grain"></div>
+          <div class="vignette"></div>
+          <div class="video-stamp"><span class="rec-dot"></span>2026-12-19 14:28:06</div>
+        </div>
+      </div>
+
+      <div class="top-bar">
+        <button class="icon-btn" data-back aria-label="返回">
+          <svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.42-1.41L7.83 13H20v-2z"/></svg>
+        </button>
+        <div class="title" data-title>${p.device}</div>
+        <button class="icon-btn" data-settings aria-label="音频增强设置">
+          <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.05.3-.07.63-.07.94 0 .33.02.64.07.94l-2.03 1.58a.48.48 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
+        </button>
+        <span class="platform-tag" data-platform-tag style="background:${p.color}">${p.short}</span>
+      </div>
+
+      <div class="ptz-panel" data-ptz-panel aria-label="云台控制面板">
+        <span class="ptz-glow-line" aria-hidden="true"></span>
+        <div class="ptz-head" data-ptz-head title="按住标题栏可拖动面板">
+          <span class="drag-grip" aria-hidden="true">⠿</span>
+          <span class="ptz-title">云台控制</span>
+          <span class="ptz-sub" data-ptz-sub>${p.label} · ${p.device}</span>
+          <button class="ptz-collapse" data-ptz-close>收起</button>
+        </div>
+        <div class="ptz-body">
+          <div class="ptz-pad" data-pad aria-label="四向云台盘">
+            <button class="pad-dir up" data-dir="up" aria-label="向上转动">${arrowSvg("up")}</button>
+            <button class="pad-dir right" data-dir="right" aria-label="向右转动">${arrowSvg("right")}</button>
+            <button class="pad-dir down" data-dir="down" aria-label="向下转动">${arrowSvg("down")}</button>
+            <button class="pad-dir left" data-dir="left" aria-label="向左转动">${arrowSvg("left")}</button>
+            <div class="pad-center" aria-hidden="true"><span></span></div>
+          </div>
+          <div class="ptz-side">
+            <div class="ptz-state-chip"><span class="pad-state-dot"></span><span data-ptz-state>待机</span></div>
+            <div class="ptz-hint"><b>按住方向键转动</b><br>松开即停</div>
+            <div class="ptz-note" data-ptz-note></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bottom-panel">
+        <div class="bottom-controls">
+          <div class="control-row tools">
+            <button class="tool-btn" data-action="reset" aria-label="复位画面">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5h4"/><path d="M4.6 9A8 8 0 1 1 5 15.5"/><circle cx="12" cy="12" r="2.2"/></svg>
+              <span>复位</span>
+            </button>
+            <button class="tool-btn" data-action="hide" aria-label="隐藏控制栏">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.4-6 9-6 9 6 9 6-3.4 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/><path d="M4 20 20 4"/></svg>
+              <span>隐藏</span>
+            </button>
+            <button class="tool-btn" data-action="rotate" aria-label="切换横竖屏">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M8 3v3M16 3v3M8 18v3M16 18v3"/></svg>
+              <span>${isLandscape ? "竖屏" : "横屏"}</span>
+            </button>
+            <button class="tool-btn" data-action="mute" aria-label="静音切换">
+              <svg class="icon-sound" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5"/><path d="M18.5 7a7 7 0 0 1 0 10"/></svg>
+              <svg class="icon-muted" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 9.5 21.5 14.5M21.5 9.5 16.5 14.5"/></svg>
+              <span data-mute-label>静音</span>
+            </button>
+            <button class="tool-btn ptz-btn" data-ptz-btn aria-label="云台控制">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.2 14.3 10h-4.6z"/><path d="M12 16.8 9.7 14h4.6z"/><path d="M7.2 12 10 9.7v4.6z"/><path d="M16.8 12 14 14.3V9.7z"/><circle cx="12" cy="12" r="1.7"/></svg>
+              <span>云台</span>
+            </button>
+            <button class="tool-btn talk-btn" data-talk-btn aria-label="云对讲">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><path d="M12 18v3M9 21h6"/></svg>
+              <span>对讲</span>
+            </button>
+          </div>
+          <div class="control-row volume-row">
+            <span class="control-label">音量</span>
+            <input type="range" data-volume min="0" max="100" step="1" value="${state.volume}" aria-label="音量">
+            <span class="volume-value" data-volume-label>${state.volume}%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="mini-status" data-mini-status>已连接 · 单击画面显示控制栏</div>
+      <div class="toast" data-toast></div>
+
+      <div class="sys-bar sys-bottom" aria-hidden="true">
+        <span class="nav-btn nav-back"></span>
+        <span class="nav-btn nav-home"></span>
+        <span class="nav-btn nav-recent"></span>
+      </div>
+    </div>`;
+  }
+
+  function phones() {
+    return Array.from(document.querySelectorAll("[data-phone]"));
+  }
+
+  function nowText() {
+    const d = new Date();
+    return [d.getHours(), d.getMinutes(), d.getSeconds()]
+      .map((v) => String(v).padStart(2, "0")).join(":");
+  }
+
+  function log(msg) {
+    const row = document.createElement("div");
+    row.innerHTML = `<span class="t">${nowText()}</span>${msg}`;
+    logBox.appendChild(row);
+    while (logBox.children.length > 40) logBox.removeChild(logBox.firstChild);
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+
+  function showToast(msg) {
+    phones().forEach((phone) => {
+      const el = phone.querySelector("[data-toast]");
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(state.toastTimers.get(phone));
+      state.toastTimers.set(phone, setTimeout(() => el.classList.remove("show"), 2400));
+    });
+  }
+
+  function stopPan() {
+    if (state.panRaf) {
+      cancelAnimationFrame(state.panRaf);
+      state.panRaf = null;
+    }
+  }
+
+  function applyPan() {
+    phones().forEach((phone) => {
+      const scene = phone.querySelector("[data-scene]");
+      if (scene) {
+        scene.style.transform = `translate(${state.panX.toFixed(1)}px, ${state.panY.toFixed(1)}px) scale(1.05)`;
+      }
+    });
+  }
+
+  function panLoop(ts) {
+    if (!state.activeDir) return;
+    const dir = DIRS[state.activeDir];
+    const dt = Math.min(40, ts - (state.panLastTs || ts));
+    state.panLastTs = ts;
+    const speed = 0.055; // px / ms
+    state.panX = Math.max(-34, Math.min(34, state.panX + dir.dx * speed * dt));
+    state.panY = Math.max(-34, Math.min(34, state.panY + dir.dy * speed * dt));
+    applyPan();
+    state.panRaf = requestAnimationFrame(panLoop);
+  }
+
+  function currentPlatform() {
+    return PLATFORMS[state.platform];
+  }
+
+  function renderPlatformUI() {
+    const p = currentPlatform();
+    phones().forEach((phone) => {
+      phone.classList.toggle("ptz-open", !!state.ptzOpen && p.ptz);
+      phone.classList.toggle("controls-hidden", !state.controlsVisible);
+      phone.classList.toggle("controls-shown", state.controlsVisible);
+      phone.querySelector("[data-title]").textContent = p.device;
+      const tag = phone.querySelector("[data-platform-tag]");
+      tag.textContent = p.short;
+      tag.style.background = p.color;
+      phone.querySelector("[data-ptz-sub]").textContent = `${p.label} · ${p.device}`;
+      const note = phone.querySelector("[data-ptz-note]");
+      note.innerHTML = p.ptz
+        ? (p.stopMode === "explicit"
+          ? `<b>松手</b>：发送显式停止命令<br><b>心跳</b>：按住每 ${p.heartbeat}ms 重发`
+          : `<b>松手</b>：停发命令，设备自动停转<br><b>心跳</b>：按住每 ${p.heartbeat}ms 重发`)
+        : "";
+      const btn = phone.querySelector("[data-ptz-btn]");
+      btn.classList.toggle("unsupported", !p.ptz);
+      btn.classList.toggle("open", !!state.ptzOpen && p.ptz);
+      // 锁定「隐藏」按钮
+      const hideBtn = phone.querySelector('[data-action="hide"]');
+      hideBtn.classList.toggle("locked", !!state.ptzOpen && p.ptz);
+      // 圆盘高亮
+      phone.querySelectorAll(".pad-dir").forEach((d) => {
+        d.classList.toggle("pressing", d.dataset.dir === state.activeDir);
+      });
+      // 状态文案
+      const stateBox = phone.querySelector(".ptz-state-chip");
+      const stateText = phone.querySelector("[data-ptz-state]");
+      const active = !!state.activeDir;
+      if (stateBox) stateBox.parentElement.parentElement.classList.toggle("ptz-active", active);
+      if (stateText) {
+        stateText.textContent = active ? `${DIRS[state.activeDir].label}转动…` : (state.lastStopped ? "已停止" : "待机");
+      }
+      // 静音按钮
+      const muteBtn = phone.querySelector('[data-action="mute"]');
+      muteBtn.classList.toggle("muted", state.muted);
+      phone.querySelector("[data-mute-label]").textContent = state.muted ? "取消静音" : "静音";
+      // 音量
+      const vol = phone.querySelector("[data-volume]");
+      if (vol) vol.value = String(state.volume);
+      phone.querySelector("[data-volume-label]").textContent = `${state.volume}%`;
+      const mini = phone.querySelector("[data-mini-status]");
+      if (mini) mini.textContent = state.controlsVisible ? "" : "已连接 · 单击画面显示控制栏";
+      layoutPanel(phone, phone.dataset.phone);
+    });
+    renderPlatformList();
+  }
+
+  function renderPlatformList() {
+    platformList.innerHTML = PLATFORM_ORDER.map((id) => {
+      const p = PLATFORMS[id];
+      const sel = id === state.platform ? "selected" : "";
+      return `<button class="plat-btn ${sel}" data-platform="${id}">
+        <span class="dot" style="background:${p.color}"></span>
+        <span>${p.label}<small>${p.tagline}</small></span>
+      </button>`;
+    }).join("");
+    const p = currentPlatform();
+    platDesc.textContent = p.desc;
+  }
+
+  function stopPtz(logRelease) {
+    if (!state.activeDir) return;
+    const dir = state.activeDir;
+    const p = currentPlatform();
+    state.activeDir = null;
+    state.lastStopped = true;
+    if (state.heartbeatTimer) {
+      clearInterval(state.heartbeatTimer);
+      state.heartbeatTimer = null;
+    }
+    stopPan();
+    if (logRelease) {
+      log(p.stopMode === "explicit"
+        ? `松开 ${DIRS[dir].vec}${DIRS[dir].label}：发送显式停止命令（control=0）`
+        : `松开 ${DIRS[dir].vec}${DIRS[dir].label}：停止发送，设备自动停转`);
+    }
+    renderPlatformUI();
+    setTimeout(() => {
+      if (!state.activeDir) {
+        state.lastStopped = false;
+        renderPlatformUI();
+      }
+    }, 1100);
+  }
+
+  function startPtz(dir) {
+    const p = currentPlatform();
+    if (!p.ptz) {
+      showToast(p.reason || "当前平台暂不支持云台");
+      return;
+    }
+    if (!state.ptzOpen) {
+      state.ptzOpen = true;
+      state.controlsVisible = true;
+    }
+    if (state.activeDir) stopPtz(false);
+    state.activeDir = dir;
+    state.lastStopped = false;
+    state.panLastTs = 0;
+    log(`按下 ${DIRS[dir].vec}${DIRS[dir].label}：发送云台方向命令（首条）`);
+    state.heartbeatTimer = setInterval(() => {
+      if (!state.activeDir) return;
+      const cur = DIRS[state.activeDir];
+      log(`心跳重发 ${cur.vec}${cur.label}（${p.heartbeat}ms）`);
+    }, p.heartbeat);
+    renderPlatformUI();
+    state.panRaf = requestAnimationFrame(panLoop);
+  }
+
+  function setPtzOpen(open, viaButton) {
+    const p = currentPlatform();
+    if (open && !p.ptz) {
+      showToast(p.reason || "当前平台暂不支持云台");
+      return;
+    }
+    if (!open) stopPtz(true);
+    state.ptzOpen = open;
+    if (open) state.controlsVisible = true;
+    renderPlatformUI();
+    if (viaButton) log(open ? "点击云台：展开云台面板（控制栏锁定显示）" : "点击云台：收起云台面板");
+  }
+
+  function switchPlatform(id) {
+    if (id === state.platform) return;
+    if (state.activeDir) stopPtz(false);
+    state.platform = id;
+    const p = currentPlatform();
+    state.lastStopped = false;
+    state.panX = 0;
+    state.panY = 0;
+    applyPan();
+    state.controlsVisible = true;
+    state.ptzOpen = !!p.ptz;
+    renderPlatformUI();
+    log(`切换平台：${p.label}（云台${p.ptz ? "可用" : "不可用 / 置灰"}）`);
+    if (!p.ptz) showToast(p.reason || "当前平台暂不支持云台");
+  }
+
+  function bindPhone(phone) {
+    const viewport = phone.querySelector("[data-viewport]");
+    viewport.addEventListener("click", () => {
+      if (state.ptzOpen && currentPlatform().ptz) {
+        showToast("云台面板打开中，控制栏保持显示");
+        log("点击画面：云台面板打开中，控制栏保持显示");
+        return;
+      }
+      state.controlsVisible = !state.controlsVisible;
+      renderPlatformUI();
+      log(state.controlsVisible ? "单击屏幕：显示控制栏" : "单击屏幕：隐藏控制栏");
+    });
+
+    phone.querySelectorAll(".pad-dir").forEach((btn) => {
+      btn.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        startPtz(btn.dataset.dir);
+      });
+      btn.addEventListener("contextmenu", (e) => e.preventDefault());
+    });
+
+    phone.querySelector("[data-ptz-close]").addEventListener("click", (e) => {
+      e.stopPropagation();
+      setPtzOpen(false);
+    });
+
+    phone.querySelector("[data-ptz-btn]").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const p = currentPlatform();
+      if (!p.ptz) {
+        showToast(p.reason || "当前平台暂不支持云台");
+        log(`点击云台：${p.label}不可用（${p.tagline}）`);
+        return;
+      }
+      setPtzOpen(!state.ptzOpen, true);
+    });
+
+    phone.querySelector("[data-talk-btn]").addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (state.ptzOpen) {
+        stopPtz(true);
+        state.ptzOpen = false;
+        renderPlatformUI();
+        log("点击对讲：自动收起云台面板（对讲优先）");
+      }
+      showToast("对讲交互见《云对讲交互演示》");
+    });
+
+    phone.querySelectorAll("[data-action]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const action = btn.dataset.action;
+        if (action === "reset") {
+          state.panX = 0;
+          state.panY = 0;
+          applyPan();
+          log("点击复位：画面缩放/平移已复位");
+        } else if (action === "hide") {
+          if (state.ptzOpen && currentPlatform().ptz) {
+            showToast("云台面板打开中，先收起云台再隐藏控制栏");
+            log("点击隐藏：云台面板打开中，按钮已置灰");
+            return;
+          }
+          state.controlsVisible = false;
+          renderPlatformUI();
+          log("点击隐藏：主动收起控制栏");
+        } else if (action === "rotate") {
+          showToast("横屏/竖屏切换仅重排云台面板位置，面板保持展开");
+          log("点击横竖屏：云台面板跟随重排（竖屏居中浮层 / 横屏靠右）");
+        } else if (action === "mute") {
+          state.muted = !state.muted;
+          if (state.muted) state.volume = 0; else state.volume = 80;
+          renderPlatformUI();
+          log(state.muted ? "点击静音：本机播放已静音" : "点击取消静音：恢复有声");
+        }
+      });
+    });
+
+    phone.querySelector("[data-volume]").addEventListener("input", (e) => {
+      state.volume = Number(e.target.value);
+      state.muted = state.volume === 0;
+      renderPlatformUI();
+    });
+    phone.querySelector("[data-back]").addEventListener("click", () => {
+      if (state.ptzOpen) {
+        setPtzOpen(false);
+        log("返回键：先收起云台面板");
+      } else {
+        log("返回键：走原播放器返回逻辑（横屏先回竖屏 / 竖屏二次确认）");
+      }
+    });
+    phone.querySelector("[data-settings]").addEventListener("click", (e) => {
+      e.stopPropagation();
+      log("点击设置：音频增强设置弹窗（与本原型无关）");
+    });
+
+    // 云台面板自由拖动：按住标题栏拖动，松手按「平台+设备+横竖屏」记忆位置
+    const head = phone.querySelector("[data-ptz-head]");
+    const panel = phone.querySelector("[data-ptz-panel]");
+    const mode = phone.dataset.phone;
+    let drag = null;
+    head.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("[data-ptz-close]")) return;
+      if (!state.ptzOpen || !currentPlatform().ptz) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const pr = panel.getBoundingClientRect();
+      drag = {
+        id: e.pointerId,
+        offX: e.clientX - pr.left,
+        offY: e.clientY - pr.top,
+        w: pr.width,
+        h: pr.height,
+        lastX: null,
+        lastY: null,
+        moved: false
+      };
+      try { head.setPointerCapture(e.pointerId); } catch (err) {}
+      head.classList.add("dragging");
+    });
+    head.addEventListener("pointermove", (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      e.preventDefault();
+      const hr = phone.getBoundingClientRect();
+      const x = e.clientX - hr.left - drag.offX;
+      const y = e.clientY - hr.top - drag.offY;
+      const c = clampPanelPos(phone, x, y, drag.w, drag.h);
+      panel.style.width = drag.w + "px";
+      panel.style.left = c.x + "px";
+      panel.style.top = c.y + "px";
+      panel.style.right = "auto";
+      panel.style.bottom = "auto";
+      if (drag.lastX === null || Math.abs(c.x - drag.lastX) > 1 || Math.abs(c.y - drag.lastY) > 1) {
+        drag.moved = true;
+      }
+      drag.lastX = c.x;
+      drag.lastY = c.y;
+    });
+    const endDrag = (e) => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      head.classList.remove("dragging");
+      try { head.releasePointerCapture(d.id); } catch (err) {}
+      if (!d.moved || d.lastX === null) return;
+      const availX = Math.max(1, phone.clientWidth - d.w);
+      const availY = Math.max(1, phone.clientHeight - d.h);
+      const rx = Math.max(0, Math.min(1, d.lastX / availX));
+      const ry = Math.max(0, Math.min(1, d.lastY / availY));
+      const p = currentPlatform();
+      state.positions[posKey(state.platform, p.device, mode)] = { rx, ry };
+      savePositions();
+      const modeName = mode === "landscape" ? "横屏" : "竖屏";
+      log(`拖动云台面板：已按摄像头记忆位置（${p.label} · ${p.device} · ${modeName}）`);
+      showToast(`已记住云台面板位置（${p.device} · ${modeName}）`);
+    };
+    head.addEventListener("pointerup", endDrag);
+    head.addEventListener("pointercancel", endDrag);
+    head.addEventListener("lostpointercapture", endDrag);
+  }
+
+  function mount() {
+    portraitMount.innerHTML = phoneMarkup("portrait");
+    landscapeMount.innerHTML = phoneMarkup("landscape");
+    phones().forEach(bindPhone);
+  }
+
+  platformList.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-platform]");
+    if (btn) switchPlatform(btn.dataset.platform);
+  });
+
+  window.addEventListener("pointerup", () => {
+    if (state.activeDir) stopPtz(true);
+  });
+  window.addEventListener("pointercancel", () => {
+    if (state.activeDir) stopPtz(true);
+  });
+  window.addEventListener("blur", () => {
+    if (state.activeDir) stopPtz(true);
+  });
+  window.addEventListener("resize", () => {
+    phones().forEach((phone) => layoutPanel(phone, phone.dataset.phone));
+  });
+
+  document.getElementById("simCloseBtn").addEventListener("click", () => setPtzOpen(false, true));
+  document.getElementById("resetDemoBtn").addEventListener("click", () => {
+    if (state.activeDir) stopPtz(false);
+    state.platform = "wosee";
+    state.ptzOpen = true;
+    state.controlsVisible = true;
+    state.muted = false;
+    state.volume = 80;
+    state.panX = 0;
+    state.panY = 0;
+    state.lastStopped = false;
+    state.positions = {};
+    savePositions();
+    applyPan();
+    logBox.innerHTML = "";
+    renderPlatformUI();
+    log("已重置演示：Wosee / 云台面板展开 / 位置恢复默认");
+  });
+
+  renderPlatformUI();
+  mount();
+  renderPlatformUI();
+  applyPan();
+  log("原型已就绪：默认 Wosee，云台面板已展开。按住圆盘方向键体验转动，松开即停；按住标题栏可拖动面板。");
+})();
+</script>
+</body>
+</html>

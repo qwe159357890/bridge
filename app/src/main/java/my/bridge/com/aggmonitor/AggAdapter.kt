@@ -73,6 +73,18 @@ interface AggAdapter {
     /** 结束云对讲（幂等，默认无操作）。 */
     fun stopTalk(deviceId: String) {}
 
+    /** 该设备是否支持云台控制（默认不支持）。 */
+    fun supportsPtz(context: Context, device: AggDevice): Boolean = false
+
+    /**
+     * 发送云台方向命令（h>0 右 / h<0 左，v>0 上 / v<0 下，(0,0) 停止）。
+     *
+     * 语义与参考端 PtzPad 一致：按住期间由界面按平台节拍心跳重发，松手由适配器决定
+     * 是否发送显式停止命令（乔安/小翼）或停发即自动停转（Wosee）。
+     * 返回是否已受理（未连接直播会话或平台不支持返回 false）。
+     */
+    fun sendPtz(deviceId: String, h: Int, v: Int): Boolean = false
+
     /**
      * 拉取告警消息（阻塞调用，需在 IO 线程执行）。
      *

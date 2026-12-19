@@ -146,6 +146,16 @@ class XiaoyiAdapter : AggAdapter {
         XiaoyiLiveManager.stop()
     }
 
+    /** 小翼支持云台控制（参考端 3428 协议已定案，本轮 Android 移植）。 */
+    override fun supportsPtz(context: Context, device: AggDevice): Boolean = true
+
+    /** 发送小翼云台方向命令（3428 加密帧，复用直播会话 TURN 通道）。 */
+    override fun sendPtz(deviceId: String, h: Int, v: Int): Boolean {
+        val ok = XiaoyiLiveManager.sendPtz(deviceId, h, v)
+        DiagLog.i(TAG, "[小翼管家] 云台命令（$deviceId）：h=$h v=$v 结果=$ok")
+        return ok
+    }
+
     /** 内部：确保有可用 accessToken（没有则按保存手机号重取）。 */
     private fun ensureToken(context: Context): String {
         synchronized(lock) { tyToken }.takeIf { it.isNotBlank() }?.let { return it }

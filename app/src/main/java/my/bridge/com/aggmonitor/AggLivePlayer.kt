@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,8 +39,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -65,7 +69,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -78,6 +86,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -109,6 +118,7 @@ import my.bridge.com.core.common.DiagLog
 import my.bridge.com.ui.BackPressPrefs
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -139,6 +149,43 @@ private fun talkUnsupportedReason(device: AggDevice): String? = when (device.pla
     AggPlatform.DAHUA -> "大华云联对讲协议尚未实装，暂不可用"
     AggPlatform.XIAOYI -> "小翼管家对讲待接入，暂不可用"
     else -> null
+}
+
+/** 返回平台/设备云台不可用的原因；空表示支持云台控制。 */
+private fun ptzUnsupportedReason(device: AggDevice): String? = when (device.platform) {
+    AggPlatform.DAHUA -> "大华云联云台参考端挂起等设备，暂不可用"
+    AggPlatform.HEJIAQIN -> "和家亲平台下全部设备无云台能力（macCap ptz=false）"
+    AggPlatform.QLY -> "千里眼平台下全部设备无云台（当前机型不支持）"
+    AggPlatform.QIAOAN -> if (device.p2pType == 0 && device.deviceId.endsWith("#1")) {
+        "乔安枪机单看（#1）无云台，云台在球机通道"
+    } else {
+        null
+    }
+    else -> null
+}
+
+/** 云台松手是否需要发送显式停止命令（乔安/小翼；Wosee 停发即自动停转）。 */
+private fun ptzStopExplicit(platform: AggPlatform): Boolean =
+    platform == AggPlatform.QIAOAN || platform == AggPlatform.XIAOYI
+
+/** 云台按住心跳间隔（毫秒）：乔安官方 300ms，Wosee/小翼 500ms。 */
+private fun ptzHeartbeatMs(platform: AggPlatform): Long =
+    if (platform == AggPlatform.QIAOAN) 300L else 500L
+
+/** 云台方向 → 统一 (h, v) 速度向量（+h 右、+v 上，幅度 ±5）。 */
+private fun ptzVector(dir: String): Pair<Int, Int> = when (dir) {
+    "up" -> 0 to 5
+    "down" -> 0 to -5
+    "left" -> -5 to 0
+    else -> 5 to 0
+}
+
+/** 云台方向中文名（日志与状态文案用）。 */
+private fun ptzDirLabel(dir: String): String = when (dir) {
+    "up" -> "向上"
+    "down" -> "向下"
+    "left" -> "向左"
+    else -> "向右"
 }
 
 /**
@@ -190,6 +237,22 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     val activity = remember(context) { context.findActivity() }
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // 云台控制状态：面板展开 / 当前按住方向 / 面板尺寸与拖动位置（像素，按摄像头+横竖屏记忆）
+    val ptzReason = remember(device) { ptzUnsupportedReason(device) }
+    var ptzOpen by remember { mutableStateOf(false) }
+    var ptzDir by remember { mutableStateOf("") }
+    var ptzStopped by remember { mutableStateOf(false) }
+    var ptzPanelSize by remember { mutableStateOf(IntSize.Zero) }
+    var playerSize by remember { mutableStateOf(IntSize.Zero) }
+    var ptzPosX by remember { mutableFloatStateOf(Float.NaN) }
+    var ptzPosY by remember { mutableFloatStateOf(Float.NaN) }
+    val ptzMode = if (isLandscape) "landscape" else "portrait"
+    val ptzExec = remember {
+        Executors.newSingleThreadExecutor { r -> Thread(r, "agg-ptz").apply { isDaemon = true } }
+    }
+    DisposableEffect(Unit) {
+        onDispose { runCatching { ptzExec.shutdownNow() } }
+    }
 
     // 播放器随组合创建，离开组合立即释放（设备单路观看流约束）
     val exoPlayer = remember {
@@ -302,6 +365,114 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         talkElapsed = 0
     }
 
+    // 云台面板位置钳制（限制在播放器内，留 6dp 边距）
+    fun clampPtzPos(x: Float, y: Float): Pair<Float, Float> {
+        val margin = 6f * context.resources.displayMetrics.density
+        val maxX = (playerSize.width - ptzPanelSize.width - margin).coerceAtLeast(margin)
+        val maxY = (playerSize.height - ptzPanelSize.height - margin).coerceAtLeast(margin)
+        return x.coerceIn(margin, maxX) to y.coerceIn(margin, maxY)
+    }
+
+    // 记忆云台面板位置（归一化 0~1，按摄像头+横竖屏分别保存）
+    fun persistPtzPanelPos() {
+        if (ptzPosX.isNaN() || ptzPosY.isNaN() || ptzPanelSize.width <= 0 || playerSize.width <= 0) return
+        val availW = (playerSize.width - ptzPanelSize.width).coerceAtLeast(1).toFloat()
+        val availH = (playerSize.height - ptzPanelSize.height).coerceAtLeast(1).toFloat()
+        AggPrefs.savePtzPanelPos(
+            context, device.platform, device.deviceId, ptzMode,
+            ptzPosX / availW, ptzPosY / availH,
+        )
+        DiagLog.i(
+            TAG,
+            "拖动云台面板：已按摄像头记忆位置（${device.platform.label} $title · ${if (isLandscape) "横屏" else "竖屏"}）",
+        )
+    }
+
+    // 串行发送云台命令（单线程保证方向/停止顺序，避免主线程做网络发送）
+    fun sendPtzAsync(h: Int, v: Int) {
+        val adapter = AggMonitorStore.adapter(device.platform)
+        val did = device.deviceId
+        ptzExec.execute {
+            val ok = runCatching { adapter.sendPtz(did, h, v) }.getOrDefault(false)
+            if (!ok) DiagLog.w(TAG, "云台命令未受理（${device.platform.label} $title）：h=$h v=$v")
+        }
+    }
+
+    // 松开/收起：停止重复发送；乔安/小翼发显式停止命令，Wosee 停发即自动停转
+    fun stopPtzDir(reason: String) {
+        val dir = ptzDir
+        if (dir.isEmpty()) return
+        ptzDir = ""
+        ptzStopped = true
+        val explicit = ptzStopExplicit(device.platform)
+        if (explicit) sendPtzAsync(0, 0)
+        DiagLog.i(
+            TAG,
+            "云台停止${ptzDirLabel(dir)}转动：${if (explicit) "已发显式停止命令" else "停发命令，设备自动停转"}，原因=$reason（${device.platform.label} $title）",
+        )
+    }
+
+    // 开始按住某方向：进入转动状态，由 LaunchedEffect 持续按平台节拍重发
+    fun startPtzDir(dir: String) {
+        if (ptzReason != null) return
+        if (talkState != "idle") {
+            Toast.makeText(context, "对讲中，请先结束对讲再控制云台", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!connected || error != null) {
+            Toast.makeText(context, "画面还没出来，等看到画面再控制云台", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (ptzDir == dir) return
+        if (ptzDir.isNotEmpty()) stopPtzDir("切换方向")
+        ptzDir = dir
+        ptzStopped = false
+        controlsVisible = true
+        controlsTick++
+        val (h, v) = ptzVector(dir)
+        DiagLog.i(
+            TAG,
+            "云台开始${ptzDirLabel(dir)}转动：h=$h v=$v（按住每 ${ptzHeartbeatMs(device.platform)}ms 重发，${device.platform.label} $title）",
+        )
+    }
+
+    // 收起云台面板
+    fun closePtzPanel(reason: String) {
+        if (ptzDir.isNotEmpty()) stopPtzDir("收起云台面板")
+        if (ptzOpen) {
+            ptzOpen = false
+            controlsTick++
+            DiagLog.i(TAG, "收起云台面板：${device.platform.label} $title（原因=$reason）")
+        }
+    }
+
+    // 点击云台按钮：支持平台展开/收起，不支持平台 Toast 说明原因
+    fun handlePtzButton() {
+        val reason = ptzReason
+        if (reason != null) {
+            Toast.makeText(context, reason, Toast.LENGTH_SHORT).show()
+            DiagLog.i(TAG, "云台不可用（${device.platform.label} $title）：$reason")
+            return
+        }
+        if (ptzOpen) {
+            closePtzPanel("点击云台按钮")
+            return
+        }
+        if (talkState != "idle") {
+            Toast.makeText(context, "对讲中，请先结束对讲再控制云台", Toast.LENGTH_SHORT).show()
+            DiagLog.i(TAG, "云台不可用（${device.platform.label} $title）：对讲进行中")
+            return
+        }
+        if (!connected || error != null) {
+            Toast.makeText(context, "画面还没出来，等看到画面再控制云台", Toast.LENGTH_SHORT).show()
+            return
+        }
+        ptzOpen = true
+        controlsVisible = true
+        controlsTick++
+        DiagLog.i(TAG, "点击云台：展开云台面板（控制栏锁定显示，${device.platform.label} $title）")
+    }
+
     // 结束对讲：立即复位界面，协议收尾放到 IO 线程（避免主线程等待握手）
     fun stopTalkFromUi(reason: String) {
         val wasActive = talkState != "idle"
@@ -317,6 +488,8 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
 
     // 真正发起对讲：切换开启中状态并调用适配器异步启动
     fun performTalkStart() {
+        // 对讲优先：若云台面板打开先收起
+        if (ptzOpen) closePtzPanel("开始对讲（对讲优先）")
         val adapter = AggMonitorStore.adapter(device.platform)
         talkLevel = 0f
         talkElapsed = 0
@@ -419,6 +592,8 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
 
     // 对讲按钮：待机→开启，开启中忽略，对讲中→结束
     fun handleTalkButton() {
+        // 对讲优先：若云台面板打开先收起
+        if (ptzOpen) closePtzPanel("点击对讲（对讲优先）")
         when (talkState) {
             "starting" -> {}
             "talking" -> stopTalkFromUi("用户点击结束")
@@ -426,11 +601,56 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         }
     }
 
-    // 控制栏自动隐藏（连接成功后 4 秒无操作隐藏；对讲模式全程锁定显示不自动隐藏）
-    LaunchedEffect(controlsVisible, controlsTick, showAudioSettings, connected, error, talkState) {
-        if (controlsVisible && connected && error == null && !showAudioSettings && talkState == "idle") {
+    // 控制栏自动隐藏（连接成功后 4 秒无操作隐藏；对讲模式/云台面板打开时锁定显示不自动隐藏）
+    LaunchedEffect(controlsVisible, controlsTick, showAudioSettings, connected, error, talkState, ptzOpen) {
+        if (controlsVisible && connected && error == null && !showAudioSettings &&
+            talkState == "idle" && !ptzOpen
+        ) {
             delay(4000)
-            if (talkState == "idle") controlsVisible = false
+            if (talkState == "idle" && !ptzOpen) controlsVisible = false
+        }
+    }
+
+    // 云台面板位置初始化/恢复：按平台+设备+横竖屏读取记忆位置，无记录时用默认位置
+    LaunchedEffect(ptzOpen, ptzMode, playerSize, ptzPanelSize, device.platform, device.deviceId) {
+        if (!ptzOpen || playerSize.width <= 0 || ptzPanelSize.width <= 0) return@LaunchedEffect
+        val density = context.resources.displayMetrics.density
+        val saved = AggPrefs.ptzPanelPos(context, device.platform, device.deviceId, ptzMode)
+        val availW = (playerSize.width - ptzPanelSize.width).coerceAtLeast(1).toFloat()
+        val availH = (playerSize.height - ptzPanelSize.height).coerceAtLeast(1).toFloat()
+        val pair = if (saved != null) {
+            saved.first * availW to saved.second * availH
+        } else if (isLandscape) {
+            (playerSize.width - ptzPanelSize.width - 12f * density) to
+                ((topBarBottom.takeIf { it > 0f } ?: (12f * density)) + 4f * density)
+        } else {
+            val anchor = bottomPanelTop.takeIf { it > 0f && it < playerSize.height }
+                ?: (playerSize.height - 138f * density)
+            ((playerSize.width - ptzPanelSize.width) / 2f) to (anchor - ptzPanelSize.height - 10f * density)
+        }
+        val c = clampPtzPos(pair.first, pair.second)
+        ptzPosX = c.first
+        ptzPosY = c.second
+    }
+
+    // 云台按住心跳：持续按平台节拍重发当前方向（松开置空或切换方向后停止）
+    LaunchedEffect(ptzDir) {
+        val dir = ptzDir
+        if (dir.isEmpty()) return@LaunchedEffect
+        val (h, v) = ptzVector(dir)
+        val interval = ptzHeartbeatMs(device.platform)
+        while (true) {
+            if (ptzDir != dir) break
+            sendPtzAsync(h, v)
+            delay(interval)
+        }
+    }
+
+    // 云台停止后短暂显示“已停止”再回到待机
+    LaunchedEffect(ptzStopped, ptzDir) {
+        if (ptzStopped && ptzDir.isEmpty()) {
+            delay(1100)
+            if (ptzDir.isEmpty()) ptzStopped = false
         }
     }
 
@@ -460,18 +680,28 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         }
     }
 
-    // 直播断开/出错时自动结束对讲，避免残留上行
+    // 直播断开/出错时自动结束对讲与云台，避免残留上行/面板悬挂
     LaunchedEffect(connected, error) {
-        if ((!connected || error != null) && talkState != "idle") {
-            resetTalkState()
-            val adapter = AggMonitorStore.adapter(device.platform)
-            liveCleanupScope.launch { runCatching { adapter.stopTalk(device.deviceId) } }
-            DiagLog.w(TAG, "直播断开或错误，自动结束云对讲（${device.platform.label} $title）")
+        if (!connected || error != null) {
+            if (ptzOpen || ptzDir.isNotEmpty()) {
+                closePtzPanel("直播断开或错误")
+                if (ptzDir.isNotEmpty()) stopPtzDir("直播断开或错误")
+            }
+            if (talkState != "idle") {
+                resetTalkState()
+                val adapter = AggMonitorStore.adapter(device.platform)
+                liveCleanupScope.launch { runCatching { adapter.stopTalk(device.deviceId) } }
+                DiagLog.w(TAG, "直播断开或错误，自动结束云对讲（${device.platform.label} $title）")
+            }
         }
     }
 
-    // 返回键/左上角返回：横屏先退回竖屏 → 放大时复位缩放 → 竖屏需窗口内双击才关闭播放器
+    // 返回键/左上角返回：云台面板打开先收起 → 横屏先退回竖屏 → 放大时复位缩放 → 竖屏需窗口内双击才关闭播放器
     fun handleBackAction() {
+        if (ptzOpen || ptzDir.isNotEmpty()) {
+            closePtzPanel("返回键")
+            return
+        }
         if (isLandscape) {
             DiagLog.i(TAG, "横屏返回：先切回竖屏（${device.platform.label} $title）")
             toggleLandscape()
@@ -623,7 +853,12 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onSizeChanged { playerSize = it },
+    ) {
         // 视频画面（TextureView 便于首帧抓取位图存封面），支持数字缩放/平移
         AndroidView(
             modifier = Modifier
@@ -673,15 +908,19 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                     var pressOnControls = false
                     detectTapGestures(
                         onPress = { pos ->
-                            pressOnControls = controlsVisible && (
+                            val onPtzPanel = ptzOpen && !ptzPosX.isNaN() && !ptzPosY.isNaN() &&
+                                ptzPanelSize.width > 0 &&
+                                pos.x >= ptzPosX && pos.x <= ptzPosX + ptzPanelSize.width &&
+                                pos.y >= ptzPosY && pos.y <= ptzPosY + ptzPanelSize.height
+                            pressOnControls = onPtzPanel || (controlsVisible && (
                                 pos.y <= topBarBottom ||
                                     (connected && error == null && pos.y >= bottomPanelTop)
-                                )
+                                ))
                         },
                         onTap = {
                             if (!pressOnControls) {
-                                if (talkState != "idle") {
-                                    // 对讲模式禁止隐藏：点屏只保持显示
+                                if (talkState != "idle" || ptzOpen) {
+                                    // 对讲/云台面板打开时禁止隐藏：点屏只保持显示
                                     controlsVisible = true
                                     controlsTick++
                                 } else {
@@ -828,7 +1067,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             )
         }
         val err = error
-        // 底部控制栏：复位 / 隐藏 / 横屏 / 静音 / 对讲 + 音量滑块（连接成功且控制栏显示时出现）
+        // 底部控制栏：复位 / 隐藏 / 横屏 / 静音 / 云台 / 对讲 + 音量滑块（连接成功且控制栏显示时出现）
         if (controlsVisible && connected && err == null) {
             Column(
                 modifier = Modifier
@@ -840,7 +1079,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PlayerToolButton(
@@ -856,9 +1095,9 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                         modifier = Modifier.weight(1f),
                         icon = Icons.Filled.VisibilityOff,
                         label = "隐藏",
-                        enabled = talkState == "idle",
+                        enabled = talkState == "idle" && !ptzOpen,
                     ) {
-                        if (talkState == "idle") {
+                        if (talkState == "idle" && !ptzOpen) {
                             controlsVisible = false
                             DiagLog.i(TAG, "点击隐藏按钮：主动收起控制栏（${device.platform.label} $title）")
                         }
@@ -890,6 +1129,17 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                             TAG,
                             "音量切换：${if (volume <= 0.001f) "静音" else "有声"}（${device.platform.label} $title，已按摄像头记忆 ${(volume * 100).roundToInt()}%）",
                         )
+                    }
+                    // 云台按钮：可用平台展开/收起面板；不可用平台保留入口置灰，点击 Toast 说明原因
+                    PlayerToolButton(
+                        modifier = Modifier
+                            .weight(1f)
+                            .alpha(if (ptzReason != null) 0.45f else 1f),
+                        icon = Icons.Filled.OpenWith,
+                        label = "云台",
+                        active = ptzOpen && ptzReason == null,
+                    ) {
+                        handlePtzButton()
                     }
                     val talkReason = talkUnsupportedReason(device)
                     PlayerToolButton(
@@ -942,6 +1192,58 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                 }
             }
         }
+        // 云台控制浮层面板：可按标题栏自由拖动，位置按摄像头+横竖屏记忆；打开时锁定控制栏
+        if (ptzOpen && ptzReason == null && err == null) {
+            val ptzWidth = if (isLandscape) {
+                252.dp
+            } else {
+                ((configuration.screenWidthDp - 24).coerceIn(240, 304)).dp
+            }
+            val headerDragModifier = Modifier.pointerInput(ptzPanelSize, playerSize) {
+                detectDragGestures(
+                    onDragEnd = { persistPtzPanelPos() },
+                    onDragCancel = { persistPtzPanelPos() },
+                ) { change, dragAmount ->
+                    change.consume()
+                    if (!ptzPosX.isNaN() && !ptzPosY.isNaN()) {
+                        val c = clampPtzPos(ptzPosX + dragAmount.x, ptzPosY + dragAmount.y)
+                        ptzPosX = c.first
+                        ptzPosY = c.second
+                    }
+                }
+            }
+            AggPtzPanel(
+                device = device,
+                title = title,
+                isLandscape = isLandscape,
+                activeDir = ptzDir,
+                stopped = ptzStopped,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset {
+                        IntOffset(
+                            if (ptzPosX.isFinite()) ptzPosX.roundToInt() else -20000,
+                            if (ptzPosY.isFinite()) ptzPosY.roundToInt() else -20000,
+                        )
+                    }
+                    .width(ptzWidth)
+                    .onSizeChanged { ptzPanelSize = it }
+                    .background(Color(0xDC0A1018), RoundedCornerShape(18.dp))
+                    .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(18.dp))
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { if (!it.isConsumed) it.consume() }
+                            }
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                headerDragModifier = headerDragModifier,
+                onClose = { closePtzPanel("点击收起") },
+                onPressDir = { dir -> startPtzDir(dir) },
+                onReleaseDir = { dir -> if (ptzDir == dir) stopPtzDir("松开方向键") },
+            )
+        }
         // 中央状态 / 错误提示
         if (err != null) {
             Column(
@@ -980,8 +1282,207 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
 }
 
 /**
- * 播放器底部工具按钮（复位 / 隐藏 / 横屏 / 静音 / 对讲）：竖排图标在上、文字在下，
- * 五位等分更省横向空间；生效态蓝色高亮、静音红色、对讲中绿色、开启中琥珀色。
+ * 云台控制浮层面板（对齐已确认原型）：深色磨砂卡片 + 浅色圆形云台盘 + 四向蓝色箭头。
+ *
+ * 圆盘按住方向键转动（界面按平台节拍心跳重发），松手即停；标题栏可拖动（位置记忆由外层处理）。
+ */
+@Composable
+private fun AggPtzPanel(
+    device: AggDevice,
+    title: String,
+    isLandscape: Boolean,
+    activeDir: String,
+    stopped: Boolean,
+    modifier: Modifier = Modifier,
+    headerDragModifier: Modifier = Modifier,
+    onClose: () -> Unit,
+    onPressDir: (String) -> Unit,
+    onReleaseDir: (String) -> Unit,
+) {
+    val padSize = if (isLandscape) 126.dp else 138.dp
+    val explicit = ptzStopExplicit(device.platform)
+    val heartbeat = ptzHeartbeatMs(device.platform)
+    Column(modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().then(headerDragModifier),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("⠿", color = Color(0xFF7F93A8), fontSize = 13.sp)
+            Spacer(Modifier.width(4.dp))
+            Text("云台控制", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "${device.platform.label} · $title",
+                color = Color(0xFF8EA2B8),
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "收起",
+                color = Color(0xFFD6E0EC),
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .background(Color(0x1AFFFFFF), RoundedCornerShape(8.dp))
+                    .clickable { onClose() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // 浅色圆形云台盘（参考官方 App 白色大圆盘 + 四向蓝色箭头）
+            Box(
+                modifier = Modifier
+                    .size(padSize)
+                    .shadow(8.dp, CircleShape, clip = false)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(Color.White, Color(0xFFF5F9FE), Color(0xFFDFE8F4)),
+                        ),
+                        CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                PtzDirButton(
+                    dir = "up",
+                    active = activeDir == "up",
+                    onPress = { onPressDir("up") },
+                    onRelease = { onReleaseDir("up") },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 7.dp),
+                )
+                PtzDirButton(
+                    dir = "down",
+                    active = activeDir == "down",
+                    onPress = { onPressDir("down") },
+                    onRelease = { onReleaseDir("down") },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp),
+                )
+                PtzDirButton(
+                    dir = "left",
+                    active = activeDir == "left",
+                    onPress = { onPressDir("left") },
+                    onRelease = { onReleaseDir("left") },
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 7.dp),
+                )
+                PtzDirButton(
+                    dir = "right",
+                    active = activeDir == "right",
+                    onPress = { onPressDir("right") },
+                    onRelease = { onReleaseDir("right") },
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 7.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(Color(0xFFE7EEF8), CircleShape)
+                        .border(1.dp, Color(0x292F7DF6), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(8.dp).background(Color(0xFFB6CBE8), CircleShape))
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .background(Color(0x14FFFFFF), RoundedCornerShape(9.dp))
+                        .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(9.dp))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(7.dp).background(
+                            if (activeDir.isNotEmpty()) Color(0xFF34C77B) else Color(0xFF6B7D92),
+                            CircleShape,
+                        ),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        when {
+                            activeDir.isNotEmpty() -> "${ptzDirLabel(activeDir)}转动…"
+                            stopped -> "已停止"
+                            else -> "待机"
+                        },
+                        color = Color(0xFFDFE8F4),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Text(
+                    "按住方向键转动\n松开即停",
+                    color = Color(0xFFB9C7D8),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                )
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1AFFFFFF)))
+                Text(
+                    if (explicit) {
+                        "松手：发送显式停止命令\n心跳：按住每 ${heartbeat}ms 重发"
+                    } else {
+                        "松手：停发命令，设备自动停转\n心跳：按住每 ${heartbeat}ms 重发"
+                    },
+                    color = Color(0xFF7F93A8),
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp,
+                )
+            }
+        }
+    }
+}
+
+/** 云台盘方向键：按住开始/持续转动，松手结束（方向键本体 40dp 圆形热区）。 */
+@Composable
+private fun PtzDirButton(
+    dir: String,
+    active: Boolean,
+    onPress: () -> Unit,
+    onRelease: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val rotation = when (dir) {
+        "up" -> 0f
+        "right" -> 90f
+        "down" -> 180f
+        else -> 270f
+    }
+    val desc = when (dir) {
+        "up" -> "向上转动"
+        "down" -> "向下转动"
+        "left" -> "向左转动"
+        else -> "向右转动"
+    }
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(if (active) Color(0x382F7DF6) else Color.Transparent)
+            .pointerInput(dir) {
+                detectTapGestures(
+                    onPress = {
+                        onPress()
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            onRelease()
+                        }
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.KeyboardArrowUp,
+            contentDescription = desc,
+            tint = if (active) Color(0xFF1A6EE8) else Color(0xFF2F7DF6),
+            modifier = Modifier.size(24.dp).rotate(rotation),
+        )
+    }
+}
+
+/**
+ * 播放器底部工具按钮（复位 / 隐藏 / 横屏 / 静音 / 云台 / 对讲）：竖排图标在上、文字在下，
+ * 六位等分更省横向空间；生效态蓝色高亮、静音红色、对讲中绿色、开启中琥珀色。
  */
 @Composable
 private fun PlayerToolButton(

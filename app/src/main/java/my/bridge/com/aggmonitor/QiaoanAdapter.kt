@@ -690,6 +690,19 @@ class QiaoanAdapter : AggAdapter {
         QiaoanLiveManager.stopTalk()
     }
 
+    /** 乔安支持云台（球机/OVT；TUTK 单看枪机 #1 无云台）。 */
+    override fun supportsPtz(context: Context, device: AggDevice): Boolean {
+        if (device.p2pType == 0 && device.deviceId.endsWith("#1")) return false
+        return true
+    }
+
+    /** 发送乔安云台方向命令（0x11001，TUTK 发球机 ch0，OVT 走 SDK）。 */
+    override fun sendPtz(deviceId: String, h: Int, v: Int): Boolean {
+        val ok = QiaoanLiveManager.sendPtz(deviceId, h, v)
+        DiagLog.i(TAG, "[乔安智联] 云台命令（$deviceId）：h=$h v=$v 结果=$ok")
+        return ok
+    }
+
     /**
      * 获取设备直播参数：优先用列表缓存；缺失时重新拉取设备行补齐（UID/密码/P2P 类型）。
      */

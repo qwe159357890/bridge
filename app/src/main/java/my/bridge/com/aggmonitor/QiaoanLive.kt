@@ -1129,6 +1129,38 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     }
 
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
+    // 发送乔安云台方向命令（0x11001，TUTK/OVT 同码同构；payload=[control,1,0,0]）
+    fun sendPtz(h: Int, v: Int): Boolean {
+        /** 发送乔安 0x11001 云台控制命令
+         *
+         * :param h: 水平速度（正右负左，界面固定 ±5）
+         * :param v: 垂直速度（正上负下，界面固定 ±5）
+         * :return: 是否已受理（会话未就绪返回 false）
+         */
+        if (stopped) return false
+        val control = when {
+            h == 0 && v == 0 -> 0
+            kotlin.math.abs(h) >= kotlin.math.abs(v) -> if (h > 0) 3 else 6
+            else -> if (v > 0) 2 else 1
+        }
+        val payload = byteArrayOf(control.toByte(), 1, 0, 0)
+        // OVT 与 TUTK 用各自句柄发送；OVT 单镜头/球机恒走 handle，TUTK 双镜头云台恒发球机 ch0
+        val handle = ovtHandle
+        if (handle >= 0) {
+            val ret = runCatching {
+                QiaoanNative.ovtSendUserData(handle, ovtPackCmd(0x11001, payload))
+            }.getOrDefault(-1)
+            DiagLog.i(TAG, "[乔安] OVT 云台命令 0x11001 control=$control ret=$ret")
+            return ret >= 0
+        }
+        val ai = ais[0] ?: return false
+        val ret = runCatching {
+            QiaoanNative.tutkSendIoctrl(ai, 0x11001, payload)
+        }.getOrDefault(-1)
+        DiagLog.i(TAG, "[乔安] TUTK 云台命令 0x11001 control=$control ai=$ai ret=$ret")
+        return ret >= 0
+    }
+
     fun isStopped(): Boolean = stopped
 
     /** 停止直播会话并释放全部资源（幂等）。 */
@@ -1232,6 +1264,13 @@ object QiaoanLiveManager {
          * :return: 无
          */
         synchronized(lock) { session }?.stopTalk()
+    }
+
+    /** 发送当前乔安会话的云台方向命令（仅当会话对应指定设备）。 */
+    fun sendPtz(deviceId: String, h: Int, v: Int): Boolean {
+        val s = synchronized(lock) { session } ?: return false
+        if (!s.matches(deviceId)) return false
+        return s.sendPtz(h, v)
     }
 
     /** 停止当前乔安直播会话。 */
