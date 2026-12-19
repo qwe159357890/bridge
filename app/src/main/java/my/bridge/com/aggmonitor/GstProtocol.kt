@@ -212,6 +212,9 @@ object GstRelay {
         String.format("ANDRC_%012x", random.nextLong() and 0xFFFFFFFFFFFFL)
     }
 
+    /** 生成一个新的独立 ANDRC 标识（对讲独立 relay 会话必须与直播使用不同 cid，避免互相踢线）。 */
+    fun newCid(): String = String.format("ANDRC_%012x", random.nextLong() and 0xFFFFFFFFFFFFL)
+
     /** 构造带 4 字节大端长度前缀的 relay 帧。 */
     private fun frame(msg: ByteArray): ByteArray {
         val len = msg.size

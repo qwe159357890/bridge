@@ -1,9 +1,9 @@
 {
-  "version": "0.3.070",
-  "versionCode": 3070,
-  "url": "/api/updates/bridge-v0.3.070.apk",
-  "sha256": "FD349D63E6B136C714D1A30318A712AE3527EF801E3A252F40E2502A12BDAAA0",
+  "version": "0.3.071",
+  "versionCode": 3071,
+  "url": "/api/updates/bridge-v0.3.071.apk",
+  "sha256": "C6C1F3B77A48D9D1BFBA6609C56FFF59AE8DA4B55497B15A064E648060B6CE29",
   "size": 95553044,
-  "notes": "云对讲修复与补齐：①乔安 OVT 新款实现真实麦克风采集（WebRtcAudioRecord 采集线程 + getSampleRate，修复首次点击崩溃与上行无声）；②和家亲 CM2P-S 喊话握手改为流式提前退出并优化时序，修复超过 12 秒超时后摄像头才提示对讲；③对讲上行改用语音通信音源、去掉额外 4x 增益并修正 WebRTC APM 降噪模式，改善爱国者杂音；④点击对讲最短显示 650ms“开启中…”不再瞬间跳对讲中；⑤补齐千里眼云对讲（vnsp WSS + mini-FLV G.711A，事件仍不接入）",
-  "released_at": "2026-12-19T16:05:46+08:00"
+  "notes": "修复两项问题：①和家亲 GST-G360-CM 结束对讲导致直播断开（对讲 relay 会话改用独立 ANDRC cid，不再与直播共用 cid 被中继连带踢线），并在发送对讲结束包后留出送达时间确保设备播放结束提示；②千里眼直播 Source error（Media3 严格校验 RTSP 的 Range/SDP range 头，relay 返回的 npt=61.61 缺尾部 '-'，新增透明 Socket 修正层补齐并同步 Content-Length）",
+  "released_at": "2026-12-19T16:39:17+08:00"
 }

@@ -591,6 +591,10 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             val source = when (src.kind) {
                 AggLiveKind.RTSP -> RtspMediaSource.Factory()
                     .setForceUseRtpTcp(true)
+                    .apply {
+                        // 千里眼 relay SDP 的 a=range:npt=61.61 缺尾部 '-'，Media3 严格校验会报 Source error
+                        if (device.platform == AggPlatform.QLY) setSocketFactory(QlySdpFixSocketFactory())
+                    }
                     .createMediaSource(MediaItem.fromUri(src.url))
                 AggLiveKind.MPEG_TS -> {
                     // 和家亲直播券为 HTTP MPEG-TS 流；云接口证书校验关闭，沿用信任客户端
@@ -1107,6 +1111,9 @@ fun AggCoverRefresher(device: AggDevice, title: String, onDone: () -> Unit) {
             val source = when (src.kind) {
                 AggLiveKind.RTSP -> RtspMediaSource.Factory()
                     .setForceUseRtpTcp(true)
+                    .apply {
+                        if (device.platform == AggPlatform.QLY) setSocketFactory(QlySdpFixSocketFactory())
+                    }
                     .createMediaSource(MediaItem.fromUri(src.url))
                 AggLiveKind.MPEG_TS -> {
                     val dsFactory = OkHttpDataSource.Factory(AggHttp.trustAllClient)

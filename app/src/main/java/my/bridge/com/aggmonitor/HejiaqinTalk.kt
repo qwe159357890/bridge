@@ -178,7 +178,8 @@ private class GstTalkSession(
         var seq = 0
         try {
             val token = GstCloud.getToken(context)
-            val cid = GstRelay.localCid
+            // 对讲独立 relay 连接必须使用独立 cid：与直播共用 cid 时，对讲断开会被中继连带踢掉直播
+            val cid = GstRelay.newCid()
             val relay = GstRelay.pickRelay(token)
             DiagLog.i(HJQ_TALK_TAG, "[GST对讲] 连接 relay=${relay.ip}:${relay.port} channel=${relay.channel} cid=$cid")
             val s = GstRelay.openTls(relay.ip, relay.port)
@@ -303,6 +304,8 @@ private class GstTalkSession(
                 if (started) {
                     runCatching {
                         GstRelay.send(s, buildMediaFrame(1, seq, 0, 0, ByteArray(0)))
+                        // 给结束包留出送达时间，避免立刻关闭 TLS 导致设备未收到结束提示
+                        Thread.sleep(120)
                     }
                 }
                 runCatching { s.close() }

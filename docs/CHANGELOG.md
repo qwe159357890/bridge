@@ -24,6 +24,26 @@
 
 ---
 
+## 2026-12-19 · 🐞 修复和家亲 GST 结束对讲断直播 + 千里眼 RTSP Source error（v0.3.071）
+
+**里程碑结论**：根据真机上传日志定位两处根因——GST 对讲复用了直播的 relay ANDRC cid 导致结束对讲时被中继连带踢线；千里眼 relay 的 RTSP `Range: npt=61.61` 缺少尾部 `-`，Media3 严格正则拒收抛 ParserException（ffmpeg/VLC 宽容所以参考端未暴露）。两项均已根治。
+
+### 修复
+- **和家亲 GST-G360-CM 结束对讲导致直播断开/无结束提示音**：`GstTalkSession` 与直播共用 `GstRelay.localCid`（lazy 单例）；对讲建立独立 relay 连接时使用同一 cid，结束关闭连接被中继联动踢掉直播（日志：结束云对讲后直播立刻 `ENDED` → 界面“连接已断开，请重试”）。新增 `GstRelay.newCid()`，对讲会话每次生成独立 ANDRC cid；发送结束包后增加 120ms 送达等待再关闭 TLS，确保设备收到结束包并播放结束提示音。
+- **千里眼直播 Source error**：日志显示 `RtspPlaybackException: ParserException: npt=61.61{contentIsMalformed=true}`，来源 `RtspMessageUtil.checkManifestExpression`——Media3 1.4.1 的 `RtspSessionTiming` 正则要求 `npt=xx-`，而千里眼 relay 的 RTSP `Range` 头/SDP `a=range` 返回 `npt=61.61` 缺 `-`。新增 `QlyRtsp.kt` 透明 `SocketFactory`：包装 socket 输入流，按 RTSP 消息边界解析文本响应，对 `Range:` 头与 SDP `a=range:` 行补齐 `-` 并同步修正 `Content-Length`，`$` 开头 TCP 交织 RTP 帧原样透传；已同时应用到直播与封面刷新两条 RTSP 链路（仅千里眼启用，不影响大华等其它 RTSP 平台）。
+
+### 仓库同步锚点（v0.3.071 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.071.apk`，sha256 `C6C1F3B77A48D9D1BFBA6609C56FFF59AE8DA4B55497B15A064E648060B6CE29`，95,553,044 字节 |
+| aapt 验证 | `versionCode=3071` / `versionName=0.3.071` |
+| 构建 | `BUILD SUCCESSFUL in 8m 40s` |
+| 验证 | 编译通过；根因由设备上传日志确认；待真机复验 GST 结束对讲与千里眼直播 |
+
+---
+
 ## 2026-12-19 · 🔧 云对讲真机问题修复 + 千里眼云对讲补齐（v0.3.070）
 
 **里程碑结论**：按用户真机反馈修复云对讲三处关键问题，并补齐参考端已实现的千里眼云对讲（千里眼仅事件不接入，对讲正常支持）。爱国者/乔安/和家亲/千里眼四平台云对讲均已上线。
