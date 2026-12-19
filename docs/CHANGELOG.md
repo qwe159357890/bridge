@@ -24,6 +24,34 @@
 
 ---
 
+## 2026-12-19 · 🧪 GST 缩略图 HEVC 解码改 ByteBuffer 输出（彻底去掉 Surface/ImageReader）（v0.3.074）
+
+**0.3.073 复测结论**：拉取 0.3.073 日志，仍在新 GST 事件缩略图 HEVC 解码后进程消失（无 Java Crash）：
+- 17:49:31 解码器启动 → 17:49:31.693 跳过第 30 帧 → 17:49:37.4 重启；
+- 17:49:52 解码器启动 → 17:50:00.3 重启。
+说明 0.3.073 的“仅目标帧渲染 + 收尾等待/清队列”仍未避开该机型 `MediaCodec + Surface/ImageReader` 收尾原生崩溃。
+
+### 修复
+- **废弃 Surface + ImageReader + HandlerThread 解码链路**：`GstSdThumbnail.decodeHevcToJpeg` 改为 `MediaCodec.configure(fmt, null, null, 0)` **ByteBuffer 输出模式**：
+  - 优先尝试系统软件 HEVC 解码器（`*.android.hevc.decoder` / `*.google.hevc.decoder`，避开该机型硬件解码器收尾崩溃），失败再回退默认解码器；
+  - 同一线程内 `dequeueInputBuffer` / `dequeueOutputBuffer` 边送边泵出输出，输入缓冲不足时先泵输出释放缓冲并重试，不再大段丢帧；
+  - 命中目标帧（`presentationTimeUs >= targetPts-20ms`）时直接 `getOutputImage(outIdx)` 转 JPEG；若解码器只给原始缓冲，支持 NV12（`COLOR_FormatYUV420SemiPlanar`）按 stride/slice-height 转 NV21→JPEG 兜底；
+  - 输出格式/解码器名称/失败原因写入日志；
+  - 收尾不再有 ImageReader、Surface、回调线程或跨线程释放，只同步 `codec.stop()/release()`。
+- 保留 0.3.073 的 SD 回放独立 cid 修复。
+
+### 仓库同步锚点（v0.3.074 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.074.apk`，sha256 `F69546074AA29EF7F5C509ED53A3B64E5F53577B630A1C9660648F863102F013`，95,585,812 字节 |
+| aapt 验证 | `versionCode=3074` / `versionName=0.3.074` |
+| 构建 | `BUILD SUCCESSFUL`（assembleDebug 通过） |
+| 验证 | 0.3.073 日志确认仍崩在 Surface/ImageReader 收尾；本版已移除该链路；待真机复验不崩溃且缩略图生成成功 |
+
+---
+
 ## 2026-12-19 · 🧵 修复 GST SD 缩略图 HEVC 解码原生崩溃（v0.3.073）
 
 **日志定位结论**：并非 v0.3.072 三项改动直接导致；通过服务端下发 `upload_log` 拉取 0.3.072 运行日志，发现设备在 17:20~17:22 反复启动/连接，每次崩溃都紧随 GST 事件 `3631238844820922597_296975976`（17:19:01 新产生）的后台缩略图链路：`[GST] HEVC 解码器已启动 → HEVC 解码输入缓冲不足，跳过第 X 帧` 后约 4~6 秒进程消失，且无 Crash 日志（属 MediaCodec/ImageReader 原生崩溃）。每次重启消息缓存都重试同一条未成功事件，形成重启循环，看起来像“多次进入后崩溃”。0.3.071 未触发是因为该事件当时尚未产生/未被后台重试。

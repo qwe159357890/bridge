@@ -1,9 +1,9 @@
 {
-  "version": "0.3.073",
-  "versionCode": 3073,
-  "url": "/api/updates/bridge-v0.3.073.apk",
-  "sha256": "A24F53AADE4107AA015C0E401306F856B1B8F2D34544F672AF33E1AE9D61F9AA",
-  "size": 96376371,
-  "notes": "修复 GST 告警缩略图 HEVC 解码反复导致 APP 原生崩溃/重启：decodeHevcToJpeg 仅将目标帧渲染到 ImageReader（其余帧 render=false），避免逐帧 YUV→JPEG 堵塞队列与输入缓冲耗尽；收尾严格串行化（先停回调并等待 HandlerThread 退出→清空 Image→释放 MediaCodec→再关 ImageReader），消除 MediaCodec/ImageReader 并发原生崩溃；GST SD 回放/缩略图 relay 会话改用独立 cid，避免与直播互相踢线",
-  "released_at": "2026-12-19T17:42:28+08:00"
+  "version": "0.3.074",
+  "versionCode": 3074,
+  "sha256": "F69546074AA29EF7F5C509ED53A3B64E5F53577B630A1C9660648F863102F013",
+  "size": 95585812,
+  "url": "/api/updates/bridge-v0.3.074.apk",
+  "notes": "彻底修复 GST 告警缩略图 HEVC 解码原生崩溃：0.3.073 日志显示崩溃仍在 MediaCodec/Surface 收尾阶段；本版废弃 Surface+ImageReader+HandlerThread 方案，改为 ByteBuffer 输出模式在本线程同步解码取目标帧（优先系统软件 HEVC 解码器，失败回退默认解码器，并支持 NV12 原始缓冲兜底转 JPEG），不再创建 ImageReader/回调线程，收尾仅同步 release 解码器",
+  "released_at": "2026-12-19T18:05:10+08:00"
 }
