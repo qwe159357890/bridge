@@ -1,9 +1,9 @@
 {
-  "version": "0.3.069",
-  "versionCode": 3069,
-  "url": "/api/updates/bridge-v0.3.069.apk",
-  "sha256": "8676E640AF570321BEFC86E170BAB853DA8B14BCAA663132855FFA9F0B63F7D8",
-  "size": 95536660,
-  "notes": "新增云对讲：播放器底部新增对讲按钮与顶部对讲横幅（计时、实时电平波形、结束），爱国者/乔安（TUTK+OVT）/和家亲（GST-G360-CM+CM2P-S）支持采集手机麦克风经 WebRTC APM 降噪后上送摄像头播放；大华/小翼/千里眼入口置灰并提示暂不可用",
-  "released_at": "2026-12-19T15:27:46+08:00"
+  "version": "0.3.070",
+  "versionCode": 3070,
+  "url": "/api/updates/bridge-v0.3.070.apk",
+  "sha256": "FD349D63E6B136C714D1A30318A712AE3527EF801E3A252F40E2502A12BDAAA0",
+  "size": 95553044,
+  "notes": "云对讲修复与补齐：①乔安 OVT 新款实现真实麦克风采集（WebRtcAudioRecord 采集线程 + getSampleRate，修复首次点击崩溃与上行无声）；②和家亲 CM2P-S 喊话握手改为流式提前退出并优化时序，修复超过 12 秒超时后摄像头才提示对讲；③对讲上行改用语音通信音源、去掉额外 4x 增益并修正 WebRTC APM 降噪模式，改善爱国者杂音；④点击对讲最短显示 650ms“开启中…”不再瞬间跳对讲中；⑤补齐千里眼云对讲（vnsp WSS + mini-FLV G.711A，事件仍不接入）",
+  "released_at": "2026-12-19T16:05:46+08:00"
 }

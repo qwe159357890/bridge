@@ -249,7 +249,7 @@ private class GstTalkSession(
             val m = TalkMic(
                 context = context,
                 frameSamples = 320,
-                gain = 4f,
+                gain = 1f,
                 onFrame = { f -> queue.poll(); queue.offer(f) },
                 onLevel = onLevel,
                 onError = { msg -> onEvent(false, msg) },
@@ -412,58 +412,109 @@ private class CmccTalkSession(
         s.getOutputStream().flush()
     }
 
-    // 在 durationMs 内接收并解析 CMCC 帧
-    private fun recvFrames(s: Socket, durationMs: Long): List<Pair<Int, ByteArray>> {
-        /** 固定时长内收集并解析 CMCC 帧（跳过无法解析的字节）
-         *
-         * :param s: TCP socket
-         * :param durationMs: 接收时长（毫秒）
-         * :return: (消息码, 明文载荷) 列表
-         */
-        val buf = ByteArrayOutputStream()
-        s.soTimeout = 200
-        val deadline = System.currentTimeMillis() + durationMs
-        val tmp = ByteArray(8192)
-        try {
-            while (System.currentTimeMillis() < deadline) {
-                val n = try {
-                    s.getInputStream().read(tmp)
+    // CMCC 流式收包器：边收边解析，满足条件立刻返回（避免固定等待导致握手超过 UI 12s 超时）
+    private class CmccRx(private val s: Socket) {
+        private var buf = ByteArray(16384)
+        private var len = 0
+        private var off = 0
+        private val tmp = ByteArray(8192)
+        private val input = s.getInputStream()
+
+        // 等待满足条件的帧，超时返回 false
+        fun waitFor(maxMs: Long, onFrame: (Int, ByteArray) -> Unit, done: () -> Boolean): Boolean {
+            /** 在 maxMs 内持续接收并解析帧，命中 done 立即返回
+             *
+             * :param maxMs: 最大等待毫秒
+             * :param onFrame: 每收到一帧的回调 (消息码, 明文载荷)
+             * :param done: 提前结束判定
+             * :return: 是否因 done 条件满足而结束
+             */
+            val deadline = System.currentTimeMillis() + maxMs
+            while (true) {
+                parse(onFrame)
+                if (done()) return true
+                val now = System.currentTimeMillis()
+                if (now >= deadline) return false
+                s.soTimeout = minOf(100L, (deadline - now).coerceAtLeast(1L)).toInt()
+                try {
+                    val n = input.read(tmp)
+                    if (n < 0) return false
+                    if (n > 0) append(tmp, n)
                 } catch (e: SocketTimeoutException) {
-                    continue
-                }
-                if (n < 0) break
-                if (n > 0) buf.write(tmp, 0, n)
-            }
-        } catch (e: Exception) {
-            // 连接关闭时返回已收部分
-        }
-        val data = buf.toByteArray()
-        val out = mutableListOf<Pair<Int, ByteArray>>()
-        var i = 0
-        while (i <= data.size - 16) {
-            val magicOk = data[i] == 'C'.code.toByte() && data[i + 1] == 'M'.code.toByte() &&
-                data[i + 2] == 'C'.code.toByte() && data[i + 3] == 'C'.code.toByte()
-            val verOk = data[i + 4] == 0.toByte() && data[i + 5] == 0.toByte() &&
-                data[i + 6] == 0.toByte() && data[i + 7] == 2.toByte()
-            if (magicOk && verOk) {
-                val ln = ((data[i + 8].toInt() and 0xFF) shl 24) or
-                    ((data[i + 9].toInt() and 0xFF) shl 16) or
-                    ((data[i + 10].toInt() and 0xFF) shl 8) or
-                    (data[i + 11].toInt() and 0xFF)
-                val code = ((data[i + 12].toInt() and 0xFF) shl 24) or
-                    ((data[i + 13].toInt() and 0xFF) shl 16) or
-                    ((data[i + 14].toInt() and 0xFF) shl 8) or
-                    (data[i + 15].toInt() and 0xFF)
-                if (ln in 0..8192 && i + 16 + ln <= data.size) {
-                    val payload = ByteArray(ln) { k -> (data[i + 16 + k].toInt() xor xorKey).toByte() }
-                    out.add(code to payload)
-                    i += 16 + ln
-                    continue
+                    // 等待下一批数据
+                } catch (e: Exception) {
+                    return false
                 }
             }
-            i++
         }
-        return out
+
+        // 追加原始字节（自动扩容/整理偏移）
+        private fun append(data: ByteArray, n: Int) {
+            /** 将新收到的字节追加到缓冲尾部
+             *
+             * :param data: 新数据
+             * :param n: 有效长度
+             * :return: 无
+             */
+            if (len + n > buf.size) {
+                if (off > 0) {
+                    val remain = len - off
+                    if (remain > 0) System.arraycopy(buf, off, buf, 0, remain)
+                    len = remain
+                    off = 0
+                }
+                if (len + n > buf.size) {
+                    buf = buf.copyOf(maxOf(buf.size * 2, len + n))
+                }
+            }
+            System.arraycopy(data, 0, buf, len, n)
+            len += n
+        }
+
+        // 解析缓冲中所有完整 CMCC 帧
+        private fun parse(onFrame: (Int, ByteArray) -> Unit) {
+            /** 从当前缓冲解析所有完整帧并推进偏移
+             *
+             * :param onFrame: 帧回调
+             * :return: 无
+             */
+            while (true) {
+                if (len - off < 16) break
+                val magicOk = buf[off] == 'C'.code.toByte() && buf[off + 1] == 'M'.code.toByte() &&
+                    buf[off + 2] == 'C'.code.toByte() && buf[off + 3] == 'C'.code.toByte()
+                val verOk = buf[off + 4] == 0.toByte() && buf[off + 5] == 0.toByte() &&
+                    buf[off + 6] == 0.toByte() && buf[off + 7] == 2.toByte()
+                if (!magicOk || !verOk) {
+                    off++
+                    continue
+                }
+                val ln = ((buf[off + 8].toInt() and 0xFF) shl 24) or
+                    ((buf[off + 9].toInt() and 0xFF) shl 16) or
+                    ((buf[off + 10].toInt() and 0xFF) shl 8) or
+                    (buf[off + 11].toInt() and 0xFF)
+                val code = ((buf[off + 12].toInt() and 0xFF) shl 24) or
+                    ((buf[off + 13].toInt() and 0xFF) shl 16) or
+                    ((buf[off + 14].toInt() and 0xFF) shl 8) or
+                    (buf[off + 15].toInt() and 0xFF)
+                if (ln !in 0..8192) {
+                    off++
+                    continue
+                }
+                if (len - off < 16 + ln) break
+                val payload = ByteArray(ln) { k -> (buf[off + 16 + k].toInt() xor 0x7B).toByte() }
+                off += 16 + ln
+                onFrame(code, payload)
+            }
+            if (off == len) {
+                off = 0
+                len = 0
+            } else if (off > 4096) {
+                val remain = len - off
+                System.arraycopy(buf, off, buf, 0, remain)
+                len = remain
+                off = 0
+            }
+        }
     }
 
     // protobuf varint 编码
@@ -726,11 +777,15 @@ private class CmccTalkSession(
          * :return: 无
          */
         var udpSock: DatagramSocket? = null
+        var rxSock: CmccRx? = null
         var started = false
+        var ackSent = false
         try {
             val socket = Socket()
             socket.connect(InetSocketAddress(serverHost, serverPort), 10000)
             sock = socket
+            val rx = CmccRx(socket)
+            rxSock = rx
             val localIp = socket.localAddress?.hostAddress ?: "192.168.1.5"
             val r1 = randHex(8)
             val r2 = randHex(8)
@@ -747,15 +802,16 @@ private class CmccTalkSession(
             )
             sendFrame(socket, 0x3e8, login1)
             var nonce = ""
-            for ((code, payload) in recvFrames(socket, 3000)) {
-                if (code != 0x3e8) continue
-                for (f in pbWalk(payload)) {
-                    if (f.field == 7 && f.wire == 2 && f.data != null) {
-                        val txt = String(f.data, Charsets.UTF_8)
-                        if (Regex("^[0-9a-f]{24}$").matches(txt)) nonce = txt
+            rx.waitFor(3000, { code, payload ->
+                if (code == 0x3e8) {
+                    for (f in pbWalk(payload)) {
+                        if (f.field == 7 && f.wire == 2 && f.data != null) {
+                            val txt = String(f.data, Charsets.UTF_8)
+                            if (Regex("^[0-9a-f]{24}$").matches(txt)) nonce = txt
+                        }
                     }
                 }
-            }
+            }, { nonce.isNotEmpty() })
             if (nonce.isEmpty()) throw IllegalStateException("登录① 未拿到 Nonce")
             // 登录②（带 ExtraParam 绑定）
             val pwd = makePassword(nonce)
@@ -774,17 +830,19 @@ private class CmccTalkSession(
                 pbStr(500, "0"),
             )
             sendFrame(socket, 0x3e8, login2)
-            val frames2 = recvFrames(socket, 4000)
-            val loginOk = frames2.any { (code, payload) ->
-                code == 0x3e8 && pbWalk(payload).any { f ->
-                    f.field == 6 && f.wire == 2 && f.data != null &&
-                        String(f.data, Charsets.UTF_8).contains("200")
+            var loginOk = false
+            rx.waitFor(4000, { code, payload ->
+                if (code == 0x3e8) {
+                    val hit = pbWalk(payload).any { f ->
+                        f.field == 6 && f.wire == 2 && f.data != null &&
+                            String(f.data, Charsets.UTF_8).contains("200")
+                    }
+                    if (hit) loginOk = true
                 }
-            }
+            }, { loginOk })
             if (!loginOk) throw IllegalStateException("登录② 未通过")
             // 心跳 + 构造 INVITE（每次换新 CallId/密钥）
             sendFrame(socket, 0x1f40, ByteArray(0))
-            recvFrames(socket, 1000)
             val newCallId = "${randHex(8)}-${randHex(8)}-${System.currentTimeMillis() / 1000}-${randDigits(6)}-$user@$localIp"
             fun rand8Upper(): String {
                 /** 生成 8 位大写十六进制密钥串
@@ -799,22 +857,19 @@ private class CmccTalkSession(
             val invite = buildInvite(newCallId, keys)
             val clientKey = keys.substring(2, 10).toLong(16)
             sendFrame(socket, 0x7d0, invite)
-            // 收 200OK 并解析音频媒体块（收到 0xfa0 后续等 3 秒）
+            // 收 200OK 并解析音频媒体块（解析到音频块立即继续，不再额外等待 3 秒）
             val allFa0 = mutableListOf<ByteArray>()
-            var deadline = System.currentTimeMillis() + 10000
-            while (System.currentTimeMillis() < deadline) {
-                for ((code, payload) in recvFrames(socket, 1000)) {
-                    if (code == 0xfa0) {
-                        allFa0.add(payload)
-                        deadline = System.currentTimeMillis() + 3000
+            var mediaFound: MediaResult? = null
+            rx.waitFor(10000, { code, payload ->
+                if (code == 0xfa0) {
+                    allFa0.add(payload)
+                    if (mediaFound == null) {
+                        val m = MediaResult()
+                        if (findAudioMedia(payload, 0, m)) mediaFound = m
                     }
                 }
-            }
-            val media = MediaResult()
-            for (p in allFa0) {
-                if (findAudioMedia(p, 0, media)) break
-            }
-            if (media.ip.isEmpty()) throw IllegalStateException("200OK 未解析出音频媒体块")
+            }, { mediaFound != null })
+            val media = mediaFound ?: throw IllegalStateException("200OK 未解析出音频媒体块")
             DiagLog.i(HJQ_TALK_TAG, "[喊话] 音频媒体块：${media.ip}:${media.port}")
             // ACK（不发则停留未确认态，摄像头喇叭不开）
             var ackResult = 0L
@@ -832,6 +887,8 @@ private class CmccTalkSession(
             )
             val ackPayload = concatBytes(pbVarint(1, ackResult), pbStr(2, ackCallInfo), pbStr(127, proxy))
             sendFrame(socket, 0x2710, ackPayload)
+            ackSent = true
+            DiagLog.i(HJQ_TALK_TAG, "[喊话] ACK 已发送，准备麦克风上行")
             // 麦克风 + UDP 推流（G.711A PT=8，160B/20ms）
             val audioUdp = DatagramSocket()
             udpSock = audioUdp
@@ -840,7 +897,7 @@ private class CmccTalkSession(
             val m = TalkMic(
                 context = context,
                 frameSamples = 160,
-                gain = 4f,
+                gain = 1f,
                 onFrame = { f -> queue.poll(); queue.offer(f) },
                 onLevel = onLevel,
                 onError = { msg -> onEvent(false, msg) },
@@ -914,14 +971,14 @@ private class CmccTalkSession(
             val socket = sock
             sock = null
             if (socket != null) {
-                if (started) {
+                if (started || ackSent) {
                     runCatching {
                         val callInfo = concatBytes(
                             pbStr(1, user), pbStr(2, user), pbStr(3, oppNumber),
                             pbStr(4, activeCallId), pbStr(502, "0"),
                         )
                         sendFrame(socket, 0x1388, concatBytes(pbStr(1, callInfo), pbStr(2, pbStr(3, "bye"))))
-                        recvFrames(socket, 2000)
+                        rxSock?.waitFor(800, { _, _ -> }, { false })
                     }
                 }
                 runCatching { socket.close() }

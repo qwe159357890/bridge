@@ -138,7 +138,6 @@ private val liveCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private fun talkUnsupportedReason(device: AggDevice): String? = when (device.platform) {
     AggPlatform.DAHUA -> "大华云联对讲协议尚未实装，暂不可用"
     AggPlatform.XIAOYI -> "小翼管家对讲待接入，暂不可用"
-    AggPlatform.QLY -> "千里眼对讲本轮未接入"
     else -> null
 }
 
@@ -184,6 +183,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     var talkState by remember { mutableStateOf("idle") }
     var talkLevel by remember { mutableFloatStateOf(0f) }
     var talkT0 by remember { mutableLongStateOf(0L) }
+    var talkStartAt by remember { mutableLongStateOf(0L) }
     var talkElapsed by remember { mutableIntStateOf(0) }
     var wavePhase by remember { mutableFloatStateOf(0f) }
     // 横屏播放状态：以实际屏幕方向为准（点击底部横屏/竖屏按钮切换，退出直播恢复自动旋转）
@@ -321,6 +321,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         talkLevel = 0f
         talkElapsed = 0
         talkT0 = 0L
+        talkStartAt = SystemClock.elapsedRealtime()
         talkState = "starting"
         controlsTick++
         DiagLog.i(TAG, "点击云对讲：进入开启中（${device.platform.label} $title）")
@@ -332,6 +333,11 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                     { active, msg ->
                         scope.launch(Dispatchers.Main.immediate) {
                             if (active) {
+                                if (talkState == "starting") {
+                                    // 协议预热最短 650ms：保证用户能看到“开启中…”过程，不瞬间跳到对讲中
+                                    val waitMs = 650L - (SystemClock.elapsedRealtime() - talkStartAt)
+                                    if (waitMs > 0) delay(waitMs)
+                                }
                                 if (talkState != "starting") {
                                     // 超时/断开后迟到的成功回调：立即反向结束，避免残留上行
                                     DiagLog.w(TAG, "云对讲成功回调滞后，已反向结束（${device.platform.label} $title）")

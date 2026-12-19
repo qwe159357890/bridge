@@ -887,7 +887,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
             onEvent(false, "直播会话已结束")
             return false
         }
-        if (talkActive) {
+        if (talkActive || talkThread?.isAlive == true) {
             onEvent(false, "对讲已在进行中")
             return false
         }
@@ -916,7 +916,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         val mic = TalkMic(
             context = context,
             frameSamples = 160,
-            gain = 4f,
+            gain = 1f,
             onFrame = { frame -> queue.poll(); queue.offer(frame) },
             onLevel = onLevel,
             onError = { msg -> onEvent(false, msg) },
@@ -993,6 +993,27 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         return true
     }
 
+    // 对讲线程可中断等待（每 50ms 检查停止位，避免停止后仍操作已释放的 SDK 句柄）
+    private fun sleepTalk(stop: AtomicBoolean, ms: Long): Boolean {
+        /** 分段休眠并在停止时尽快返回
+         *
+         * :param stop: 对讲停止标志
+         * :param ms: 等待毫秒
+         * :return: 正常等待完成且未停止返回 true
+         */
+        val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) {
+            if (stop.get() || stopped) return false
+            val left = end - System.currentTimeMillis()
+            try {
+                Thread.sleep(minOf(50L, left.coerceAtLeast(1L)))
+            } catch (e: InterruptedException) {
+                return false
+            }
+        }
+        return !stop.get() && !stopped
+    }
+
     // OVT 新款对讲：848 + EnableMicrophone(1)；SDK 引擎采集上行，848 每 8s 保活
     private fun startOvtTalk(onEvent: (Boolean, String) -> Unit): Boolean {
         /** 启动 OVT 对讲控制线程
@@ -1014,7 +1035,9 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
             var started = false
             try {
                 val gap = System.currentTimeMillis() - lastTalkStopAt
-                if (lastTalkStopAt > 0 && gap in 1 until 1500) Thread.sleep(1500 - gap)
+                if (lastTalkStopAt > 0 && gap in 1 until 1500) {
+                    if (!sleepTalk(stop, 1500 - gap)) return@Thread
+                }
                 val r1 = QiaoanNative.ovtSendUserData(h, ovtPackCmd(848, ByteArray(0)))
                 val r2 = QiaoanNative.ovtEnableMic(h, true)
                 DiagLog.i(TAG, "[乔安] OVT 对讲开讲：848 ret=$r1 EnableMicrophone(1) ret=$r2")
@@ -1032,10 +1055,14 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                 // 848 保活线程：设备对讲会话约 10s 超时，每 8s 重发防停播
                 Thread({
                     while (!stopped && !kaStop.get()) {
-                        try {
-                            Thread.sleep(8000)
-                        } catch (e: InterruptedException) {
-                            break
+                        var waited = 0L
+                        while (waited < 8000L && !stopped && !kaStop.get()) {
+                            try {
+                                Thread.sleep(100)
+                            } catch (e: InterruptedException) {
+                                return@Thread
+                            }
+                            waited += 100L
                         }
                         if (kaStop.get() || stopped) break
                         val r = QiaoanNative.ovtSendUserData(h, ovtPackCmd(848, ByteArray(0)))
@@ -1046,20 +1073,10 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                     start()
                 }
                 // 补发 EnableSpeaker：SDK 开关麦克风时会联动把下行输出置 0，保持现场声照常播放
-                try {
-                    Thread.sleep(1500)
-                    if (!stop.get() && !stopped) QiaoanNative.ovtEnableSpeaker(h, true)
-                    Thread.sleep(2500)
-                    if (!stop.get() && !stopped) QiaoanNative.ovtEnableSpeaker(h, true)
-                } catch (e: InterruptedException) {
-                    // 停止流程打断
-                }
+                if (sleepTalk(stop, 1500)) QiaoanNative.ovtEnableSpeaker(h, true)
+                if (sleepTalk(stop, 2500)) QiaoanNative.ovtEnableSpeaker(h, true)
                 while (!stop.get() && !stopped) {
-                    try {
-                        Thread.sleep(100)
-                    } catch (e: InterruptedException) {
-                        break
-                    }
+                    if (!sleepTalk(stop, 100)) break
                 }
             } catch (e: Exception) {
                 if (!stopped && !stop.get()) {
@@ -1075,9 +1092,12 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                     val rm = runCatching { QiaoanNative.ovtEnableMic(h, false) }.getOrDefault(-1)
                     val rc = runCatching { QiaoanNative.ovtSendUserData(h, ovtPackCmd(849, ByteArray(0))) }.getOrDefault(-1)
                     DiagLog.i(TAG, "[乔安] OVT 对讲停讲：EnableMicrophone(0) ret=$rm 849 ret=$rc")
-                    runCatching {
-                        Thread.sleep(1000)
-                        if (!stopped) QiaoanNative.ovtEnableSpeaker(h, true)
+                    // 会话仍在且未立即退出时补发 EnableSpeaker 恢复下行（会话销毁中则跳过，避免操作已释放句柄）
+                    if (!stopped) {
+                        runCatching {
+                            Thread.sleep(1000)
+                            if (!stopped) QiaoanNative.ovtEnableSpeaker(h, true)
+                        }
                     }
                 }
                 lastTalkStopAt = System.currentTimeMillis()
@@ -1101,9 +1121,11 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         talkStop?.set(true)
         val t = talkThread
         if (t != null && t !== Thread.currentThread()) {
-            runCatching { t.join(1500) }
+            runCatching { t.join(2500) }
         }
-        talkThread = null
+        if (talkThread !== Thread.currentThread()) {
+            talkThread = null
+        }
     }
 
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */

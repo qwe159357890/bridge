@@ -24,6 +24,29 @@
 
 ---
 
+## 2026-12-19 · 🔧 云对讲真机问题修复 + 千里眼云对讲补齐（v0.3.070）
+
+**里程碑结论**：按用户真机反馈修复云对讲三处关键问题，并补齐参考端已实现的千里眼云对讲（千里眼仅事件不接入，对讲正常支持）。爱国者/乔安/和家亲/千里眼四平台云对讲均已上线。
+
+### 修复与新增
+- **乔安 OVT 新款崩溃 + 无上行**：根因是 `org.webrtc.audio.WebRtcAudioRecord` 仅占位实现（`startRecording` 直接返回 true 不采集，且缺少 JNI 必需的 `getSampleRate` 导致 RTCFATAL 崩溃）。改为完整真实采集：VOICE_COMMUNICATION（回退 MIC）创建 AudioRecord → 采集线程读 10ms PCM → `nativeDataIsRecorded` 送入 SDK；补齐 `getSampleRate`；OVT 对讲线程所有等待改为可中断分段等待，停止/销毁时不再操作已释放句柄，消除退出崩溃。
+- **和家亲 CM2P-S 握手超时**：原实现登录①固定等 3 秒、登录②固定等 4 秒、心跳固定等 1 秒、收到 200OK 再固定等 3 秒，累计超过 UI 12 秒超时导致摄像头刚提示对讲即被 BYE 结束。改为 `CmccRx` 流式收包器：收到 Nonce/登录通过/200OK 音频媒体块立即进入下一步，心跳不再空等，ACK 后立即开始上行；总握手缩短到约 1~2 秒。
+- **爱国者杂音大、静音无效**：静音只影响本机下行播放，杂音来自摄像头上行的麦克风声音。改进 `TalkMic`：优先 `VOICE_COMMUNICATION` 音源（系统预处理，失败回退 MIC）；去掉额外 4x 增益（WebRTC APM 已有 AGC，叠加放大导致削波）；对讲上行改用不带 AEC 的 APM 降噪/AGC 处理链（高通+NS+AGC，避免无参考信号时 AEC 异常）；新增每 5 秒 APM 统计日志便于核对降噪生效。
+- **对讲“开启中…”瞬间跳过**：`AggLivePlayer` 增加最短 650ms 预热展示，协议受理再快也会先显示“开启中…”，随后进入对讲中。
+- **千里眼云对讲（`QlyTalk.kt` + `QlyAdapter`）**：移植参考端 `client/qly/talk.py`：vnplayer BFF 取 `wss/address` → OkHttp WebSocket 登录(vnspType=media) → playLiveStart → talkStart → 麦克风经 TalkMic 降噪转 8k A-law → mini-FLV 首帧(157+640)/后续帧(16+640) 80ms 上行（首帧 onMetaData 模板及封帧与 Python 逐字节一致）→ talkStop；15 秒 JSON ping 保活。千里眼对讲入口解除置灰；原型同步更新。
+
+### 仓库同步锚点（v0.3.070 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.070.apk`，sha256 `FD349D63E6B136C714D1A30318A712AE3527EF801E3A252F40E2502A12BDAAA0`，95,553,044 字节 |
+| aapt 验证 | `versionCode=3070` / `versionName=0.3.070` |
+| 构建 | `BUILD SUCCESSFUL in 6m 48s` |
+| 验证 | Kotlin+Java 编译通过；千里眼 mini-FLV 封帧与 Python 逐字节一致；待真机复验乔安 OVT/和家亲/爱国者降噪/千里眼对讲 |
+
+---
+
 ## 2026-12-19 · 🎙️ 云对讲上线：爱国者/乔安/和家亲三平台实装（v0.3.069）
 
 **里程碑结论**：按“简单纯粹”定案实现云对讲——对讲只做一件事：采集手机麦克风 → WebRTC APM 降噪/AGC → 发送给摄像头播放；不做本地监听、不自动暂停摄像头下行声音，用户如需安静可手动点底部「静音」（仅影响本机播放）。爱国者、乔安（TUTK+OVT）、和家亲（GST-G360-CM+CM2P-S）已接入，大华/小翼/千里眼入口置灰并提示原因。

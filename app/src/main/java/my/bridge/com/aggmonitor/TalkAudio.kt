@@ -4,9 +4,11 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -83,7 +85,7 @@ object G711Alaw {
 class TalkMic(
     private val context: Context,
     private val frameSamples: Int,
-    private val gain: Float = 4f,
+    private val gain: Float = 1f,
     private val onFrame: (ByteArray) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onError: (String) -> Unit,
@@ -107,33 +109,42 @@ class TalkMic(
             AudioFormat.ENCODING_PCM_16BIT,
         )
         val bufBytes = maxOf(minBuf * 2, MIC_CHUNK_SAMPLES * 2 * 8)
-        val rec = runCatching {
-            AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.MIC)
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(MIC_SAMPLE_RATE)
-                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                        .build(),
-                )
-                .setBufferSizeInBytes(bufBytes)
-                .build()
-        }.getOrElse { e ->
-            running.set(false)
-            throw IllegalStateException("麦克风初始化失败：${e.message ?: "未知错误"}")
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(MIC_SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .build()
+        // 优先语音通信源（系统级降噪/增益预处理），不可用时回退普通麦克风
+        var rec: AudioRecord? = null
+        for (source in intArrayOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.MIC,
+        )) {
+            val candidate = runCatching {
+                AudioRecord.Builder()
+                    .setAudioSource(source)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(bufBytes)
+                    .build()
+            }.getOrNull()
+            if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                rec = candidate
+                DiagLog.i(TALK_TAG, "[对讲] 麦克风音源：${if (source == MediaRecorder.AudioSource.VOICE_COMMUNICATION) "VOICE_COMMUNICATION" else "MIC"}")
+                break
+            }
+            if (candidate != null) runCatching { candidate.release() }
         }
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            runCatching { rec.release() }
+        val chosen = rec ?: run {
             running.set(false)
             throw IllegalStateException("麦克风不可用（请检查录音权限或是否被占用）")
         }
-        record = rec
-        // 采集模式 WebRTC APM：启用噪声抑制/AGC（不接回放参考，仅做上行降噪）
+        record = chosen
+        // WebRTC APM 噪声抑制 + AGC（对麦克风 PCM 复用播放模式的处理链：高通+NS+AGC，
+        // 不启用需要回放参考信号的 AEC，避免无参考时产生异常抑制）
         val level = AggPrefs.audioEnhanceLevel(context)
         if (WebRtcApm.loaded && level > AudioEnhanceLevels.OFF) {
             val h = runCatching {
-                WebRtcApm.nativeCreate(MIC_SAMPLE_RATE, 1, 1, level)
+                WebRtcApm.nativeCreate(MIC_SAMPLE_RATE, 1, 0, level)
             }.getOrDefault(0L)
             if (h != 0L) {
                 apmHandle = h
@@ -145,7 +156,7 @@ class TalkMic(
             DiagLog.i(TALK_TAG, "[对讲] 音频增强关闭或原生库不可用，麦克风原样上行")
         }
         DiagLog.i(TALK_TAG, "[对讲] 麦克风已打开：48kHz 单声道，增益 ${gain}x，帧长 $frameSamples 样本")
-        val t = Thread({ loop(rec) }, "agg-talk-mic").apply {
+        val t = Thread({ loop(chosen) }, "agg-talk-mic").apply {
             isDaemon = true
             start()
         }
@@ -165,6 +176,7 @@ class TalkMic(
         val pcm8k = ByteArray(8192)
         var pcm8kLen = 0
         var levelCounter = 0
+        var lastStatAt = 0L
         val framePcmBytes = frameSamples * 2
         try {
             rec.startRecording()
@@ -210,6 +222,22 @@ class TalkMic(
                 if (levelCounter % 2 == 0 && processedSamples > 0) {
                     val rms = sqrt(sq / processedSamples)
                     onLevel(min(1f, (rms / 8000.0).toFloat()))
+                }
+                // 每 5 秒输出一次 APM 处理统计，便于核对降噪是否真正生效
+                if (h != 0L && SystemClock.elapsedRealtime() - lastStatAt >= 5000) {
+                    lastStatAt = SystemClock.elapsedRealtime()
+                    val stats = DoubleArray(8)
+                    val ok = runCatching { WebRtcApm.nativeGetStats(h, stats) }.isSuccess
+                    if (ok) {
+                        DiagLog.i(
+                            TALK_TAG,
+                            String.format(
+                                Locale.US,
+                                "[对讲] APM统计：帧=%.0f 错误=%.0f 末错误=%d 输入平方和=%.0f 输出平方和=%.0f 残余=%d",
+                                stats[0], stats[1], stats[2].toInt(), stats[3], stats[4], stats[7].toInt(),
+                            ),
+                        )
+                    }
                 }
                 // 48kHz → 8kHz：6 个样本取均值（简单抗混叠抽取）
                 var i = 0

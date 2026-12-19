@@ -83,6 +83,7 @@ class QlyAdapter : AggAdapter {
 
     /** 退出登录：丢弃会话（保留账号名与密码供下次自动登录，与参考实现一致）。 */
     override fun logout(context: Context) {
+        QlyTalkManager.stop()
         synchronized(lock) { client = null }
         state = AggAccountState.NONE
         message = "未登录"
@@ -140,6 +141,35 @@ class QlyAdapter : AggAdapter {
     /** 取直播源（RTSP）。 */
     override fun liveSource(context: Context, device: AggDevice): AggLiveSource? =
         liveUrl(context, device)?.let { AggLiveSource(AggLiveKind.RTSP, it) }
+
+    /** 千里眼支持云对讲（vnsp WSS mini-FLV G.711A，对齐参考端）。 */
+    override fun supportsTalk(context: Context, device: AggDevice): Boolean = true
+
+    /** 开始千里眼云对讲：取设备 token 后启动 WSS 对讲会话。 */
+    override fun startTalk(
+        context: Context,
+        device: AggDevice,
+        onEvent: (Boolean, String) -> Unit,
+        onLevel: (Float) -> Unit,
+    ): Boolean {
+        DiagLog.i(TAG, "[千里眼] 请求开始云对讲：${device.name}（SN=${device.deviceId}）")
+        var token = device.deviceToken
+        if (token.isBlank()) {
+            val raw = AggPrefs.loadCred(context, platform)["device_tokens"].orEmpty()
+            token = runCatching { JSONObject(raw).optString(device.deviceId) }.getOrDefault("")
+        }
+        if (token.isBlank()) {
+            onEvent(false, "设备 token 缺失，请刷新设备列表")
+            return false
+        }
+        return QlyTalkManager.start(context, device.deviceId, token, onEvent, onLevel)
+    }
+
+    /** 结束千里眼云对讲。 */
+    override fun stopTalk(deviceId: String) {
+        DiagLog.i(TAG, "[千里眼] 请求结束云对讲：$deviceId")
+        QlyTalkManager.stop()
+    }
 
     /** 取设备直播地址：优先用设备对象携带的 token，缺失时回退凭据里的 device_tokens 映射。 */
     override fun liveUrl(context: Context, device: AggDevice): String? {

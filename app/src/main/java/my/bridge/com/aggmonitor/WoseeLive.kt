@@ -1243,7 +1243,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
         val mic = TalkMic(
             context = context,
             frameSamples = 352,
-            gain = 4f,
+            gain = 1f,
             onFrame = { frame -> queue.poll(); queue.offer(frame) },
             onLevel = onLevel,
             onError = { msg -> onEvent(false, msg) },

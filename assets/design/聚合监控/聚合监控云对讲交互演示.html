@@ -652,7 +652,7 @@
           <tr><td>和家亲</td><td class="cap-ok">已实装</td><td>老款 CM2P-S 双向；GST-G360-CM 单向上行（手机→摄像头）</td></tr>
           <tr><td>大华云联</td><td class="cap-wait">暂不可用</td><td>参考端挂起等设备，对讲协议未实装；入口保留置灰</td></tr>
           <tr><td>小翼管家</td><td class="cap-wait">暂不可用</td><td>参考端对讲待攻坚；入口保留置灰</td></tr>
-          <tr><td>千里眼</td><td class="cap-skip">按约定跳过</td><td>参考端 WSS mini-FLV 对讲已实测；按本轮约定先跳过，可后置复用同一 UI</td></tr>
+          <tr><td>千里眼</td><td class="cap-ok">已实装</td><td>vnsp WSS 长链 + mini-FLV 包裹 G.711A，8kHz/640B（80ms）实时上行；麦克风同样经降噪处理后发送</td></tr>
         </tbody>
       </table>
     </div>
@@ -723,10 +723,9 @@
       label: "千里眼",
       short: "千里眼",
       color: "#6b7280",
-      supported: false,
-      reason: "千里眼 WSS mini-FLV 对讲参考端已实测；按项目约定本轮先跳过，可后置直接复用同一套 UI。",
-      tagline: "按约定跳过 · 参考已通",
-      desc: "参考端状态：WSS mini-FLV G.711A 对讲已实测。按本轮约定先跳过（与告警一致按免费原则评估）；后续如需纳入，直接复用本套 UI 与状态机。"
+      supported: true,
+      tagline: "已实装 · WSS mini-FLV",
+      desc: "参考端与 Android 端均已实装：取 vnplayer BFF 对讲 WSS 地址 → 登录 → playLiveStart → talkStart → mini-FLV 包裹 G.711A 80ms/640B 上行 → talkStop。仅事件不接入，云对讲正常支持。"
     }
   };
 
