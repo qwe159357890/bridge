@@ -911,35 +911,42 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
 object QiaoanLiveManager {
 
     private val lock = Any()
+    // 串行化 start/stop 全生命周期：避免旧会话的 ovtTerminate 与新会话的 RtcForappInitiate
+    // 并发执行触发 OVT 原生 SIGABRT（v0.3.063 横竖屏快速进出时复现的崩溃根因）
+    private val lifecycleLock = Any()
     private var session: QiaoanLiveSession? = null
 
     /** 启动某设备的乔安直播会话并返回本地 TS URL。 */
     fun start(context: Context, device: AggDevice): String {
-        val s = QiaoanLiveSession(context.applicationContext, device)
-        val old: QiaoanLiveSession?
-        synchronized(lock) {
-            old = session
-            session = s
-        }
-        runCatching { old?.stop() }
-        return try {
-            val url = s.start()
-            if (s.isStopped()) throw IllegalStateException("已取消")
-            url
-        } catch (e: Exception) {
-            synchronized(lock) { if (session === s) session = null }
-            runCatching { s.stop() }
-            throw e
+        synchronized(lifecycleLock) {
+            val s = QiaoanLiveSession(context.applicationContext, device)
+            val old: QiaoanLiveSession?
+            synchronized(lock) {
+                old = session
+                session = s
+            }
+            runCatching { old?.stop() }
+            return try {
+                val url = s.start()
+                if (s.isStopped()) throw IllegalStateException("已取消")
+                url
+            } catch (e: Exception) {
+                synchronized(lock) { if (session === s) session = null }
+                runCatching { s.stop() }
+                throw e
+            }
         }
     }
 
     /** 停止当前乔安直播会话。 */
     fun stop() {
-        val s = synchronized(lock) {
-            val cur = session
-            session = null
-            cur
+        synchronized(lifecycleLock) {
+            val s = synchronized(lock) {
+                val cur = session
+                session = null
+                cur
+            }
+            runCatching { s?.stop() }
         }
-        runCatching { s?.stop() }
     }
 }

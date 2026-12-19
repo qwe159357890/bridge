@@ -203,8 +203,17 @@ android {
         //      顶栏移除横屏按钮，仅保留返回/标题/音频设置/平台标签；
         //   ② 横屏播放时隐藏系统状态栏与底部导航栏（WindowInsetsControllerCompat + 手势呼出），
         //      MainScreen 取消系统栏 padding 让窗口铺满全屏；竖屏/退出直播恢复系统栏和自动旋转。
-        versionCode = 3063
-        versionName = "0.3.063"
+        // v0.3.064：修复 v0.3.063 直播播放器体验与崩溃问题：
+        //   ① 底部四按钮改为「图标在左+文字在右」单行高度 38dp，避免文字被裁剪；
+        //   ② 横屏时左上角返回键/系统返回先切回竖屏，再按才关闭播放器；
+        //   ③ 横竖屏/系统栏切换后主动 requestApplyInsets + onConfigurationChanged 重发 inset，
+        //      修复回竖屏右侧白色边、底部 APP 工具栏与系统导航栏重叠；
+        //   ④ 点击隐藏按钮/控制栏不再穿透到画面手势层（记录按下点是否在控制栏区域），
+        //      修复“点击后控制栏先隐藏又立刻显示”；
+        //   ⑤ QiaoanLiveManager 用 lifecycleLock 串行 start/stop，修复快速关闭重开时
+        //      OVT 原生 RtcForappInitiate 与旧会话 ovtTerminate 并发导致 SIGABRT 崩溃。
+        versionCode = 3064
+        versionName = "0.3.064"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

@@ -59,6 +59,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -77,6 +79,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -144,6 +147,9 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    // 顶部栏/底部控制栏在播放器内的边界：用于避免点击控制栏时空透到画面手势层导致“隐藏后又显示”
+    var topBarBottom by remember { mutableFloatStateOf(0f) }
+    var bottomPanelTop by remember { mutableFloatStateOf(Float.MAX_VALUE) }
     // 应用内音量（0~1，映射 ExoPlayer.setVolume；按平台+设备ID 分开持久化记忆）
     val initialVolume = remember(device.deviceId) {
         AggPrefs.playerVolume(context, device.platform, device.deviceId)
@@ -187,6 +193,15 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         )
     }
 
+    // 请求系统重新分发 WindowInsets（横竖屏切换/系统栏显隐后避免 Compose 残留旧方向 inset）
+    fun refreshWindowInsets() {
+        val decor = activity?.window?.decorView ?: return
+        decor.post {
+            ViewCompat.requestApplyInsets(decor)
+            decor.requestLayout()
+        }
+    }
+
     // 显示/隐藏系统状态栏与导航栏（横屏沉浸全屏时隐藏，竖屏/退出时恢复）
     fun applySystemBarsHidden(hidden: Boolean) {
         val act = activity ?: return
@@ -199,6 +214,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
+        refreshWindowInsets()
     }
 
     // 切换横屏/竖屏播放并应用到 Activity（退出直播时恢复系统默认方向）
@@ -220,6 +236,11 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     LaunchedEffect(isLandscape) {
         applySystemBarsHidden(isLandscape)
         AggMonitorUiState.fullscreenLandscape = isLandscape
+        // 旋转后系统 inset 更新有延迟，补一次刷新，避免带回横屏时的右侧导航栏 inset
+        if (!isLandscape) {
+            delay(120)
+            refreshWindowInsets()
+        }
         DiagLog.i(
             TAG,
             "直播系统栏：${if (isLandscape) "横屏隐藏系统状态栏/导航栏，窗口扩展全屏" else "竖屏恢复系统状态栏/导航栏"}（${device.platform.label} $title）",
@@ -232,6 +253,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             applySystemBarsHidden(false)
             AggMonitorUiState.fullscreenLandscape = false
+            refreshWindowInsets()
         }
     }
 
@@ -248,8 +270,13 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         }
     }
 
-    // 返回键：放大时先复位缩放，否则关闭播放器
-    BackHandler {
+    // 返回键/左上角返回：横屏时先退回竖屏 → 放大时复位缩放 → 否则关闭播放器
+    fun handleBackAction() {
+        if (isLandscape) {
+            DiagLog.i(TAG, "横屏返回：先切回竖屏（${device.platform.label} $title）")
+            toggleLandscape()
+            return
+        }
         if (scale > MIN_SCALE + 0.01f) {
             resetTransform()
             DiagLog.i(TAG, "返回：复位画面缩放（${device.platform.label} $title）")
@@ -257,6 +284,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             onClose()
         }
     }
+    BackHandler { handleBackAction() }
 
     // 释放播放器与适配器直播会话（GST 本地 TS 转发需显式停止 relay/编码器）
     DisposableEffect(Unit) {
@@ -425,18 +453,35 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                     }
                 }
                 .pointerInput(Unit) {
+                    // 记录按下时是否落在顶部/底部控制栏区域：避免点隐藏按钮等控制操作
+                    // 透传到画面手势层后延迟触发 onTap，造成“控制栏刚隐藏又立刻显示”
+                    var pressOnControls = false
                     detectTapGestures(
+                        onPress = { pos ->
+                            pressOnControls = controlsVisible && (
+                                pos.y <= topBarBottom ||
+                                    (connected && error == null && pos.y >= bottomPanelTop)
+                                )
+                        },
                         onTap = {
-                            controlsVisible = !controlsVisible
-                            controlsTick++
+                            if (!pressOnControls) {
+                                controlsVisible = !controlsVisible
+                                controlsTick++
+                                DiagLog.i(
+                                    TAG,
+                                    "点屏切换控制栏：${if (controlsVisible) "显示" else "隐藏"}（${device.platform.label} $title）",
+                                )
+                            }
                         },
                         onDoubleTap = {
-                            if (scale > MIN_SCALE + 0.01f) {
-                                resetTransform()
-                                DiagLog.i(TAG, "双击复位画面缩放（${device.platform.label} $title）")
-                            } else {
-                                applyZoom(2f)
-                                DiagLog.i(TAG, "双击放大画面至 2.0x（${device.platform.label} $title）")
+                            if (!pressOnControls) {
+                                if (scale > MIN_SCALE + 0.01f) {
+                                    resetTransform()
+                                    DiagLog.i(TAG, "双击复位画面缩放（${device.platform.label} $title）")
+                                } else {
+                                    applyZoom(2f)
+                                    DiagLog.i(TAG, "双击放大画面至 2.0x（${device.platform.label} $title）")
+                                }
                             }
                         },
                     )
@@ -448,11 +493,12 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
+                    .onGloballyPositioned { topBarBottom = it.boundsInParent().bottom }
                     .background(Color(0x66000000))
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onClose) {
+                IconButton(onClick = { handleBackAction() }) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "返回",
@@ -506,6 +552,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .onGloballyPositioned { bottomPanelTop = it.boundsInParent().top }
                     .background(Color(0xAA000000))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
@@ -649,27 +696,28 @@ private fun PlayerToolButton(
         active -> Color(0xE01A6EE8)
         else -> Color(0x1AFFFFFF)
     }
-    Column(
+    Row(
         modifier = modifier
-            .height(52.dp)
+            .height(38.dp)
             .background(bg, RoundedCornerShape(12.dp))
             .clickable { onClick() }
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
         Icon(
             icon,
             contentDescription = label,
             tint = Color.White,
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(18.dp),
         )
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.width(4.dp))
         Text(
             label,
             color = Color.White,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }

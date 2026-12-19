@@ -22,6 +22,29 @@
 
 ---
 
+## 2026-12-19 · 🛠 直播播放器交互/Insets 修复 + 乔安 OVT 快速重开原生崩溃修复（v0.3.064）
+
+针对 v0.3.063 真机反馈的 6 项问题：
+
+- **底部按钮样式**：`PlayerToolButton` 改为图标在左、文字在右单行布局（高度 38dp，`maxLines=1 / softWrap=false`），不再占两行/文字被裁剪；顺序仍为 复位 / 隐藏 / 横屏 / 静音，状态高亮不变。
+- **横屏返回先退竖屏**：新增 `handleBackAction()`，横屏时左上角返回箭头与系统返回键先 `toggleLandscape()` 回竖屏；之后才按「放大→复位，否则关闭」处理。
+- **回竖屏右侧白边 / APP 底部工具栏与系统导航栏重叠**：
+  - 根因：横竖屏/系统栏显隐后 Compose 仍保留横屏方向的 WindowInsets（右侧导航栏 inset），导致右侧白边且底部缺少导航栏 padding；
+  - 修复：`applySystemBarsHidden()` 后 `ViewCompat.requestApplyInsets + requestLayout`；回竖屏延迟 120ms 再补一次；退出释放也刷新；`MainActivity.onConfigurationChanged` 主动重新分发 insets；回竖屏/退出时复位 `fullscreenLandscape=false`。
+- **点击控制栏先隐藏再显示**：`detectTapGestures` 增加 `onPress`，按下时根据 `onGloballyPositioned` 记录的顶部栏/底部控制栏边界判断是否落在控制栏区域；落在控制栏则忽略 `onTap/onDoubleTap`，避免点击隐藏按钮/控制栏穿透到画面手势层延迟触发 `onTap` 又切回显示。现在显示时点画面隐藏、隐藏时点画面显示、点隐藏按钮立即收起。
+- **崩溃日志核查与修复**：云端日志 `上次 OVT 原生诊断：CRASH sig=6` 发生在 `RtcForappInitiate` 阶段，且前后有旧会话 stop/release 与约 1 秒后重新打开；根因是 `QiaoanLiveManager.stop()` 锁外停止旧会话，新 `start()` 与旧 `ovtTerminate` 并发调用 `RtcForappInitiate` 触发 OVT 原生 SIGABRT。已在 `QiaoanLiveManager` 增加 `lifecycleLock`，将 `start/stop` 全生命周期串行化，确保旧会话完全结束后再初始化新会话。
+
+### 仓库同步锚点（v0.3.064 定档）
+
+| 项 | 值 |
+|---|---|
+| 更新通道产物（mbh） | `bridge-v0.3.064.apk`，sha256 `B37463A6152AE84CAAE11EBF52377BEC638AA8ADFD06C911248D69FB07B913B6`，95,289,802 字节 |
+| aapt 验证 | `versionCode=3064` / `versionName=0.3.064` |
+| 构建 | `BUILD SUCCESSFUL in 4m 59s` |
+| 待办验证 | 用户真机验证 6 项修复：底部四按钮单行、横屏返回退竖屏、右侧白边/底部重叠、点屏控制栏显隐、横屏切换及快速重开不崩溃 |
+
+---
+
 ## 2026-12-19 · 🎛 直播播放器底部工具条优化 + 横屏系统栏沉浸（v0.3.063）
 
 按用户确认的 HTML 原型（`assets/design/聚合监控/聚合监控直播播放器交互演示.html`）同步修改：

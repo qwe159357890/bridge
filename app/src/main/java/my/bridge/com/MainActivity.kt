@@ -3,6 +3,7 @@ package my.bridge.com
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -10,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import dagger.hilt.android.AndroidEntryPoint
 import my.bridge.com.core.ui.theme.BridgeTheme
 import my.bridge.com.keepalive.KeepAlivePrefs
@@ -126,6 +128,15 @@ class MainActivity : ComponentActivity() {
      * `startForegroundService` 不会撞 Android 12+ 后台启动限制；同时每个实例只试一次。
      * 具体守卫（记忆 / VPN 授权 / 失败不重试）见 [VntAutoStart.tryStart]。
      */
+    // 横竖屏/系统栏变化后主动请求重发 WindowInsets，避免 Compose 残留旧方向的导航栏 inset
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        window?.decorView?.post {
+            ViewCompat.requestApplyInsets(window.decorView)
+            window.decorView.requestLayout()
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         if (!vntAutoStartAttempted) {
