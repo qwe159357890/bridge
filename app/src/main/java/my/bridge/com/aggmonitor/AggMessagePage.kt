@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -130,6 +131,7 @@ internal fun MessagesPageContent(context: Context, platformFilter: String) {
     var devFilter by rememberSaveable { mutableStateOf(AggPrefs.messageFilterDev(context)) }
     var typeFilter by rememberSaveable { mutableStateOf(AggPrefs.messageFilterType(context)) }
     var shownCount by rememberSaveable { mutableIntStateOf(MSG_PAGE_SIZE) }
+    val listState = rememberLazyListState()
     var detailMsg by remember { mutableStateOf<AggMessage?>(null) }
     var warmStats by remember { mutableStateOf(AggMessageWarmer.stats()) }
 
@@ -236,6 +238,8 @@ internal fun MessagesPageContent(context: Context, platformFilter: String) {
         shownCount = MSG_PAGE_SIZE
         prevFilterKey = filterKey
         prevCount = filtered.size
+        // 切换设备/类型筛选后回到列表最顶部，避免保留上一次的滚动位置
+        runCatching { listState.scrollToItem(0) }
     }
     LaunchedEffect(filterKey, filtered.size) {
         if (prevFilterKey == filterKey) {
@@ -378,6 +382,7 @@ internal fun MessagesPageContent(context: Context, platformFilter: String) {
                 }
                 else -> {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -9,6 +9,7 @@ import android.graphics.SurfaceTexture
 import android.view.LayoutInflater
 import android.view.Surface
 import android.view.TextureView
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,6 +96,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import my.bridge.com.R
 import my.bridge.com.core.common.DiagLog
+import my.bridge.com.ui.BackPressPrefs
 import java.io.FileOutputStream
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -217,8 +220,12 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         refreshWindowInsets()
     }
 
+    // 竖屏返回双击确认状态（第一次提示，窗口内第二次才关闭播放器）
+    var lastBackAt by remember { mutableLongStateOf(0L) }
+
     // 切换横屏/竖屏播放并应用到 Activity（退出直播时恢复系统默认方向）
     fun toggleLandscape() {
+        lastBackAt = 0L
         val next = !isLandscape
         activity?.requestedOrientation = if (next) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -270,7 +277,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         }
     }
 
-    // 返回键/左上角返回：横屏时先退回竖屏 → 放大时复位缩放 → 否则关闭播放器
+    // 返回键/左上角返回：横屏先退回竖屏 → 放大时复位缩放 → 竖屏需窗口内双击才关闭播放器
     fun handleBackAction() {
         if (isLandscape) {
             DiagLog.i(TAG, "横屏返回：先切回竖屏（${device.platform.label} $title）")
@@ -280,8 +287,17 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         if (scale > MIN_SCALE + 0.01f) {
             resetTransform()
             DiagLog.i(TAG, "返回：复位画面缩放（${device.platform.label} $title）")
-        } else {
+        }
+        val window = BackPressPrefs.homeWindowMs(context)
+        val now = System.currentTimeMillis()
+        if (now - lastBackAt < window) {
+            lastBackAt = 0L
+            DiagLog.i(TAG, "竖屏双击返回：关闭直播返回设备列表（${device.platform.label} $title）")
             onClose()
+        } else {
+            lastBackAt = now
+            Toast.makeText(context, "再按一次返回设备列表", Toast.LENGTH_SHORT).show()
+            DiagLog.i(TAG, "竖屏返回第一次：提示再按一次返回设备列表（${device.platform.label} $title）")
         }
     }
     BackHandler { handleBackAction() }
