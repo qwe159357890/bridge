@@ -168,18 +168,20 @@ object GstSdThumbnail {
         var codec: MediaCodec? = null
         var ht: HandlerThread? = null
         val lastJpeg = AtomicReference<ByteArray?>(null)
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
         try {
             reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 3)
             ht = HandlerThread("gst-hevc-decode").apply { start() }
             reader.setOnImageAvailableListener({ r ->
-                val img = r.acquireNextImage() ?: return@setOnImageAvailableListener
+                if (released.get()) return@setOnImageAvailableListener
+                val img = runCatching { r.acquireNextImage() }.getOrNull() ?: return@setOnImageAvailableListener
                 try {
                     val jpg = imageToJpeg(img)
                     if (jpg != null && jpg.isNotEmpty()) lastJpeg.set(jpg)
                 } catch (e: Exception) {
                     DiagLog.w(TAG, "[GST] HEVC 解码图像转 JPEG 失败：${e.message}")
                 } finally {
-                    img.close()
+                    runCatching { img.close() }
                 }
             }, Handler(ht.looper))
 
@@ -192,6 +194,9 @@ object GstSdThumbnail {
 
             val info = MediaCodec.BufferInfo()
             var lastPtsUs = 0L
+            val targetPtsUs = frames.getOrNull(idx)?.ts?.times(1000L) ?: 0L
+            // 仅把目标帧渲染到 ImageReader Surface，其余帧只解码不渲染：
+            // 避免逐帧 YUV→JPEG 转换堵塞 ImageReader 队列，导致输入缓冲耗尽与收尾竞态
             for (i in 0..idx) {
                 val frame = frames[i]
                 val ptsUs = frame.ts * 1000L
@@ -210,7 +215,7 @@ object GstSdThumbnail {
                 }
                 ib.put(frame.payload)
                 c.queueInputBuffer(inIdx, 0, frame.payload.size, ptsUs, 0)
-                // 边送边排空输出，避免 Surface 队列堵住
+                // 边送边排空输出，避免解码器缓冲区堵住
                 while (true) {
                     val outIdx = c.dequeueOutputBuffer(info, 0)
                     if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) break
@@ -219,13 +224,14 @@ object GstSdThumbnail {
                         continue
                     }
                     if (outIdx >= 0) {
-                        c.releaseOutputBuffer(outIdx, true)
+                        val render = info.presentationTimeUs >= targetPtsUs - 20_000L
+                        c.releaseOutputBuffer(outIdx, render)
                     } else {
                         break
                     }
                 }
             }
-            // 送 EOS 冲刷解码器，确保最后一帧输出到 ImageReader
+            // 送 EOS 冲刷解码器，确保目标帧输出到 ImageReader
             val eosIdx = c.dequeueInputBuffer(10000)
             if (eosIdx >= 0) {
                 c.queueInputBuffer(eosIdx, 0, 0, lastPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -240,7 +246,8 @@ object GstSdThumbnail {
                         DiagLog.i(TAG, "[GST] HEVC 解码输出格式变化：${c.outputFormat}")
                     }
                     outIdx >= 0 -> {
-                        c.releaseOutputBuffer(outIdx, true)
+                        val render = info.presentationTimeUs >= targetPtsUs - 20_000L
+                        c.releaseOutputBuffer(outIdx, render)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) gotEos = true
                     }
                 }
@@ -260,11 +267,37 @@ object GstSdThumbnail {
             DiagLog.e(TAG, "[GST] HEVC 解码缩略图异常：${e.message}", e)
             return null
         } finally {
+            // 严格串行收尾，避免 MediaCodec / ImageReader 跨线程并发释放触发原生崩溃：
+            // ① 停止回调并等待处理线程完全退出（回调内可能仍在读 Image 平面）
+            released.set(true)
+            runCatching { reader?.setOnImageAvailableListener(null, null) }
+            val thread = ht
+            runCatching { thread?.quitSafely() }
+            if (thread != null && thread !== Thread.currentThread()) {
+                runCatching { thread.join(3000) }
+            }
+            // ② 先释放队列里未消费的 Image，给解码器腾出输出缓冲
+            drainImages(reader)
+            // ③ 解码器仍在 ImageReader 的 Surface 有效期内停止并释放
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
-            runCatching { reader?.setOnImageAvailableListener(null, null) }
+            // ④ 再清一次残留 Image 后关闭 ImageReader
+            drainImages(reader)
             runCatching { reader?.close() }
-            runCatching { ht?.quitSafely() }
+        }
+    }
+
+    /** 清空并关闭 ImageReader 队列中尚未消费的 Image，避免关闭时仍有缓冲区被原生持有。 */
+    private fun drainImages(reader: ImageReader?) {
+        /** 逐个取出并关闭未消费的 Image（最多防死循环 8 张）
+         *
+         * :param reader: ImageReader 实例（可为空）
+         * :return: 无
+         */
+        val r = reader ?: return
+        for (i in 0 until 8) {
+            val img = runCatching { r.acquireNextImage() }.getOrNull() ?: break
+            runCatching { img.close() }
         }
     }
 

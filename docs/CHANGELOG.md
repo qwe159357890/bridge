@@ -24,6 +24,30 @@
 
 ---
 
+## 2026-12-19 · 🧵 修复 GST SD 缩略图 HEVC 解码原生崩溃（v0.3.073）
+
+**日志定位结论**：并非 v0.3.072 三项改动直接导致；通过服务端下发 `upload_log` 拉取 0.3.072 运行日志，发现设备在 17:20~17:22 反复启动/连接，每次崩溃都紧随 GST 事件 `3631238844820922597_296975976`（17:19:01 新产生）的后台缩略图链路：`[GST] HEVC 解码器已启动 → HEVC 解码输入缓冲不足，跳过第 X 帧` 后约 4~6 秒进程消失，且无 Crash 日志（属 MediaCodec/ImageReader 原生崩溃）。每次重启消息缓存都重试同一条未成功事件，形成重启循环，看起来像“多次进入后崩溃”。0.3.071 未触发是因为该事件当时尚未产生/未被后台重试。
+
+### 修复
+- **GstSdThumbnail 解码性能与收尾竞态**：
+  - 原逻辑把 0~idx 每帧都 `releaseOutputBuffer(..., true)` 渲染到 ImageReader 并由单线程逐帧做 2304×1296 YUV→NV21→JPEG，转换慢导致 ImageReader 缓冲占满、解码器输入缓冲耗尽（日志“跳过第 X 帧”），EOS 5 秒超时进入 finally 时 HandlerThread 仍在处理图像，与 `codec.stop/release`、`reader.close` 并发触发原生崩溃。
+  - 改为**仅目标帧渲染**：根据输出 `presentationTimeUs >= targetPts - 20ms` 才 `render=true`，其余帧 `render=false` 只解码输出，不再每帧转 JPEG；输入缓冲不再耗尽，EOS 快速返回。
+  - 收尾严格串行：置 released → 移除监听 → `quitSafely` 并等待 HandlerThread 退出 → `drainImages` 关闭残留 Image → `codec.stop/release` → 再清残留 Image → `reader.close`；避免任何跨线程并发释放。
+  - 回调内 `acquireNextImage/img.close` 加 released 判定与 runCatching 保护。
+- **GST SD 回放/缩略图独立 cid**：日志发现 SD 回放与直播共用 `GstRelay.localCid` 导致同一 cid 双连接；`openRelaySocket` 改用 `newCid()`，每次 SD 回放/缩略图/事件录像使用独立 ANDRC cid，避免互相踢线。
+
+### 仓库同步锚点（v0.3.073 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.073.apk`，sha256 `A24F53AADE4107AA015C0E401306F856B1B8F2D34544F672AF33E1AE9D61F9AA`，96,376,371 字节 |
+| aapt 验证 | `versionCode=3073` / `versionName=0.3.073` |
+| 构建 | `BUILD SUCCESSFUL in 3m 26s` |
+| 验证 | 设备日志定位 6 次重启均命中 GST 缩略图解码收尾；更新接口 206 校验文件名/大小；待真机复验不再崩溃且该 GST 事件缩略图成功缓存 |
+
+---
+
 ## 2026-12-19 · 🎛️ GST 结束对讲 3 秒收尾 + 对讲锁定控制栏 + 设备页网格/列表模式（v0.3.072）
 
 **里程碑结论**：按真机反馈完成三项体验改进：GST 结束对讲不再截断设备提示音；对讲模式全程锁定控制栏；设备页新增网格/列表双视图并跨进程持久化记忆。

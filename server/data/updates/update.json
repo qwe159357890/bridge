@@ -1,9 +1,9 @@
 {
-  "version": "0.3.072",
-  "versionCode": 3072,
-  "url": "/api/updates/bridge-v0.3.072.apk",
-  "sha256": "32B5AB9779E2332AB41220E091C251A04DD061A4CC1C79E8714686F5F868BC66",
-  "size": 95569428,
-  "notes": "三项改进：①和家亲 GST-G360-CM 结束对讲后保持 relay 连接 3 秒再关闭，让摄像头完整播完“结束对讲”提示音；②对讲模式（开启中/对讲中）全程锁定控制栏：不自动隐藏、点屏不隐藏、隐藏按钮置灰不可用，结束对讲后恢复；③设备页新增加网格/列表模式切换（二级 Tab 行右侧两段式图标按钮，网格每行 2 个、列表每行 1 个横向卡片），模式写入本地偏好文件，退出页面或重启 APP 均自动恢复上次选择",
-  "released_at": "2026-12-19T17:17:32+08:00"
+  "version": "0.3.073",
+  "versionCode": 3073,
+  "url": "/api/updates/bridge-v0.3.073.apk",
+  "sha256": "A24F53AADE4107AA015C0E401306F856B1B8F2D34544F672AF33E1AE9D61F9AA",
+  "size": 96376371,
+  "notes": "修复 GST 告警缩略图 HEVC 解码反复导致 APP 原生崩溃/重启：decodeHevcToJpeg 仅将目标帧渲染到 ImageReader（其余帧 render=false），避免逐帧 YUV→JPEG 堵塞队列与输入缓冲耗尽；收尾严格串行化（先停回调并等待 HandlerThread 退出→清空 Image→释放 MediaCodec→再关 ImageReader），消除 MediaCodec/ImageReader 并发原生崩溃；GST SD 回放/缩略图 relay 会话改用独立 cid，避免与直播互相踢线",
+  "released_at": "2026-12-19T17:42:28+08:00"
 }

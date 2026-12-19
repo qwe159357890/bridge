@@ -353,7 +353,8 @@ object GstRelay {
 
     /** 登录 relay：建 TLS → 发登录帧 → 读响应（不发送 StartLive/回放命令）。 */
     fun openRelaySocket(token: String): Pair<SSLSocket, String> {
-        val cid = localCid
+        // SD 回放/缩略图独立连接必须用独立 cid，避免与直播共用 cid 被中继连带踢线
+        val cid = newCid()
         val relay = pickRelay(token)
         DiagLog.i(TAG, "[GST] 连接 relay=${relay.ip}:${relay.port} channel=${relay.channel} cid=$cid")
         val sock = openTls(relay.ip, relay.port)
