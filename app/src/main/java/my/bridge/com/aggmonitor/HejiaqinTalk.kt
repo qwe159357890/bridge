@@ -1,0 +1,933 @@
+package my.bridge.com.aggmonitor
+
+import android.content.Context
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.security.MessageDigest
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLSocket
+import kotlin.math.floor
+import kotlin.random.Random
+import my.bridge.com.core.common.DiagLog
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val HJQ_TALK_TAG = "聚合监控[和家亲对讲]"
+
+/** 和家亲对讲会话统一停止接口。 */
+private interface HejiaqinTalkSession {
+    fun stop()
+}
+
+/** 和家亲云对讲管理器：按机型分发 GST-G360-CM（relay 对讲）与 CM2P-S（8887 喊话）。 */
+object HejiaqinTalkManager {
+
+    private val lock = Any()
+    private var active: HejiaqinTalkSession? = null
+
+    // 启动 GST-G360-CM 对讲
+    fun startGst(
+        context: Context,
+        device: AggDevice,
+        onEvent: (Boolean, String) -> Unit,
+        onLevel: (Float) -> Unit,
+    ): Boolean {
+        /** 启动 GST-G360-CM 对讲（独立 relay 连接，40ms A-law 上行）
+         *
+         * :param context: 应用上下文
+         * :param device: 目标设备
+         * :param onEvent: 状态回调（true=已开始，false=失败/结束）
+         * :param onLevel: 麦克风电平回调
+         * :return: 是否受理
+         */
+        val s = GstTalkSession(context.applicationContext, device, onEvent, onLevel)
+        val old = synchronized(lock) {
+            val cur = active
+            active = s
+            cur
+        }
+        runCatching { old?.stop() }
+        return s.start()
+    }
+
+    // 启动老款 CM2P-S 对讲
+    fun startCmcc(
+        context: Context,
+        device: AggDevice,
+        onEvent: (Boolean, String) -> Unit,
+        onLevel: (Float) -> Unit,
+    ): Boolean {
+        /** 启动 CM2P-S 喊话（8887 CMCC 链路 + RTP 推流）
+         *
+         * :param context: 应用上下文
+         * :param device: 目标设备
+         * :param onEvent: 状态回调
+         * :param onLevel: 麦克风电平回调
+         * :return: 是否受理
+         */
+        val s = CmccTalkSession(context.applicationContext, device, onEvent, onLevel)
+        val old = synchronized(lock) {
+            val cur = active
+            active = s
+            cur
+        }
+        runCatching { old?.stop() }
+        return s.start()
+    }
+
+    // 结束当前和家亲对讲
+    fun stop() {
+        /** 停止当前和家亲对讲话 talk 会话并清理引用
+         *
+         * :return: 无
+         */
+        val s = synchronized(lock) {
+            val cur = active
+            active = null
+            cur
+        }
+        runCatching { s?.stop() }
+    }
+}
+
+/**
+ * GST-G360-CM 对讲：独立 relay TLS 会话（登录 → StartLive → BeginAudioTalk →
+ * 40ms/320B A-law 上行 + 15s Ping；结束时发空载荷结束包）。
+ */
+private class GstTalkSession(
+    private val context: Context,
+    private val device: AggDevice,
+    private val onEvent: (Boolean, String) -> Unit,
+    private val onLevel: (Float) -> Unit,
+) : HejiaqinTalkSession {
+
+    private val stopFlag = AtomicBoolean(false)
+    private var thread: Thread? = null
+    @Volatile private var sock: SSLSocket? = null
+    private var mic: TalkMic? = null
+
+    // 构造对讲开始/音频/结束 MediaPackage 帧（对齐 gst_talk.build_media_package）
+    private fun buildMediaFrame(
+        mpType: Int,
+        seq: Int,
+        startMs: Long,
+        durationMs: Long,
+        payload: ByteArray,
+    ): ByteArray {
+        /** 构造带 4 字节长度前缀的 relay 对讲上行帧
+         *
+         * :param mpType: MediaPackage f1（3=BeginAudioTalk，1=音频/结束）
+         * :param seq: 包序号
+         * :param startMs: 音频起始相对毫秒
+         * :param durationMs: 音频时长毫秒
+         * :param payload: A-law 载荷
+         * :return: 完整帧字节
+         */
+        val mp = concatBytes(
+            GstPb.uint(1, mpType.toLong()),
+            GstPb.uint(2, 0),
+            GstPb.uint(3, 0),
+            GstPb.uint(4, durationMs),
+            GstPb.uint(5, payload.size.toLong()),
+            GstPb.uint(6, startMs),
+            GstPb.uint(7, seq.toLong()),
+            GstPb.bytes(8, payload),
+            GstPb.str(9, GstRelay.NHE_DEVICE_ID),
+        )
+        val msg = concatBytes(GstPb.uint(1, 4), GstPb.msg(5, mp))
+        return concatBytes(intToBe4(msg.size), msg)
+    }
+
+    // 构造 BeginAudioTalk 的 10 字节编码描述
+    private fun buildTalkDesc(): ByteArray {
+        /** 构造 G.711A 8kHz 对讲开始描述（00000000 + "a117" + 05 88）
+         *
+         * :return: 10 字节编码描述
+         */
+        return concatBytes(byteArrayOf(0, 0, 0, 0), intToLe4(0x37313161L), byteArrayOf(5, 0x88.toByte()))
+    }
+
+    // 启动对讲线程
+    fun start(): Boolean {
+        /** 异步启动 GST 对讲（建立独立 relay 连接并开始上行）
+         *
+         * :return: 是否受理
+         */
+        if (stopFlag.get()) return false
+        val t = Thread({ run() }, "gst-talk").apply {
+            isDaemon = true
+            start()
+        }
+        thread = t
+        return true
+    }
+
+    // 对讲主流程：建链 → 麦克风 → BeginAudioTalk → 40ms 定拍发送
+    private fun run() {
+        /** GST 对讲全流程（后台线程执行）
+         *
+         * :return: 无
+         */
+        var started = false
+        var seq = 0
+        try {
+            val token = GstCloud.getToken(context)
+            val cid = GstRelay.localCid
+            val relay = GstRelay.pickRelay(token)
+            DiagLog.i(HJQ_TALK_TAG, "[GST对讲] 连接 relay=${relay.ip}:${relay.port} channel=${relay.channel} cid=$cid")
+            val s = GstRelay.openTls(relay.ip, relay.port)
+            sock = s
+            GstRelay.send(s, GstRelay.buildLoginFrame(token, cid, relay.channel))
+            val resp = GstRelay.readFrame(s, 8000)
+                ?: throw IllegalStateException("relay 登录无响应")
+            DiagLog.i(HJQ_TALK_TAG, "[GST对讲] relay 登录响应 ${resp.size} 字节，发送 StartLive")
+            GstRelay.send(s, GstRelay.buildStartLiveFrame())
+            val input = s.getInputStream()
+            s.soTimeout = 20
+            val rxBuf = ByteArray(128 * 1024)
+            var rxLen = 0
+            // 缓冲读取并拆分 4 字节大端长度帧；返回本次解出的帧体列表
+            fun pollBodies(maxWaitMs: Long = 20): List<ByteArray> {
+                /** 读取一批 relay 帧体（保留半包数据避免丢帧）
+                 *
+                 * :param maxWaitMs: 单次等待超时
+                 * :return: 完整帧体列表
+                 */
+                val bodies = mutableListOf<ByteArray>()
+                val t0 = System.currentTimeMillis()
+                while (System.currentTimeMillis() - t0 < maxWaitMs && rxLen < rxBuf.size) {
+                    try {
+                        val n = input.read(rxBuf, rxLen, rxBuf.size - rxLen)
+                        if (n < 0) throw IllegalStateException("relay 连接已断开")
+                        rxLen += n
+                        if (n > 0) break
+                    } catch (e: SocketTimeoutException) {
+                        break
+                    }
+                }
+                var off = 0
+                while (rxLen - off >= 4) {
+                    val ln = ((rxBuf[off].toInt() and 0xFF) shl 24) or
+                        ((rxBuf[off + 1].toInt() and 0xFF) shl 16) or
+                        ((rxBuf[off + 2].toInt() and 0xFF) shl 8) or
+                        (rxBuf[off + 3].toInt() and 0xFF)
+                    if (ln <= 0 || ln > (1 shl 23)) {
+                        off = rxLen
+                        break
+                    }
+                    if (rxLen - off < 4 + ln) break
+                    bodies.add(rxBuf.copyOfRange(off + 4, off + 4 + ln))
+                    off += 4 + ln
+                }
+                if (off > 0) {
+                    val remain = rxLen - off
+                    if (remain > 0) System.arraycopy(rxBuf, off, rxBuf, 0, remain)
+                    rxLen = remain
+                }
+                return bodies
+            }
+            // 等待直播会话建立（收到首个 MediaPackage 或最多 3 秒）
+            val waitT0 = System.currentTimeMillis()
+            var liveStarted = false
+            while (System.currentTimeMillis() - waitT0 < 3000 && !stopFlag.get()) {
+                for (body in pollBodies(200)) {
+                    if (GstRelay.extractMediaPackage(body) != null) {
+                        liveStarted = true
+                        break
+                    }
+                }
+                if (liveStarted) break
+            }
+            DiagLog.i(HJQ_TALK_TAG, "[GST对讲] 直播会话${if (liveStarted) "已建立" else "等待超时仍继续"}")
+            val queue = LinkedBlockingQueue<ByteArray>(8)
+            val m = TalkMic(
+                context = context,
+                frameSamples = 320,
+                gain = 4f,
+                onFrame = { f -> queue.poll(); queue.offer(f) },
+                onLevel = onLevel,
+                onError = { msg -> onEvent(false, msg) },
+            )
+            m.start()
+            mic = m
+            // BeginAudioTalk：MediaPackage f1=3 + 10B 编码描述
+            GstRelay.send(s, buildMediaFrame(3, seq, 0, 0, buildTalkDesc()))
+            seq++
+            Thread.sleep(100)
+            started = true
+            DiagLog.i(HJQ_TALK_TAG, "[GST对讲] 对讲已开始：40ms/320B A-law 上行（${device.name}）")
+            onEvent(true, "")
+            val silence = ByteArray(320) { 0xD5.toByte() }
+            var cumMs = 0L
+            var nextSend = System.currentTimeMillis()
+            var lastPing = System.currentTimeMillis()
+            while (!stopFlag.get()) {
+                val now = System.currentTimeMillis()
+                // 持续收下行帧维持直播连接（媒体内容丢弃）
+                for (body in pollBodies(10)) {
+                    GstRelay.extractMediaPackage(body)
+                }
+                if (now - lastPing >= 15000) {
+                    lastPing = now
+                    runCatching { GstRelay.send(s, GstRelay.buildPingFrame()) }
+                }
+                if (now >= nextSend) {
+                    val payload = queue.poll() ?: silence
+                    cumMs += 40
+                    GstRelay.send(s, buildMediaFrame(1, seq, cumMs, 40, payload))
+                    seq++
+                    nextSend += 40
+                    if (System.currentTimeMillis() - nextSend > 200) nextSend = System.currentTimeMillis()
+                }
+                Thread.sleep(5)
+            }
+        } catch (e: InterruptedException) {
+            // 停止流程打断
+        } catch (e: Exception) {
+            if (!stopFlag.get()) {
+                DiagLog.w(HJQ_TALK_TAG, "[GST对讲] 异常：${e.message}")
+                onEvent(false, if (started) "对讲已中断：${e.message}" else "对讲建立失败：${e.message ?: "未知错误"}")
+            }
+        } finally {
+            runCatching { mic?.stop() }
+            mic = null
+            val s = sock
+            sock = null
+            if (s != null) {
+                if (started) {
+                    runCatching {
+                        GstRelay.send(s, buildMediaFrame(1, seq, 0, 0, ByteArray(0)))
+                    }
+                }
+                runCatching { s.close() }
+            }
+            DiagLog.i(HJQ_TALK_TAG, "[GST对讲] 会话已关闭")
+            onEvent(false, "")
+        }
+    }
+
+    // 停止对讲并等待线程收尾
+    override fun stop() {
+        /** 置停止位并等待发送线程释放资源
+         *
+         * :return: 无
+         */
+        if (!stopFlag.getAndSet(true)) {
+            val t = thread
+            if (t != null && t !== Thread.currentThread()) runCatching { t.join(1800) }
+            thread = null
+        }
+    }
+}
+
+/**
+ * 老款 CM2P-S 喊话：8887 CMCC 链路（登录①→Nonce→登录②→心跳→INVITE→200OK 解析音频块→ACK→
+ * RTP PT=8 PCMA 160B/20ms 推流→BYE）。下行音频直接丢弃，对讲只做本机麦克风上行。
+ */
+private class CmccTalkSession(
+    private val context: Context,
+    private val device: AggDevice,
+    private val onEvent: (Boolean, String) -> Unit,
+    private val onLevel: (Float) -> Unit,
+) : HejiaqinTalkSession {
+
+    private val stopFlag = AtomicBoolean(false)
+    private var thread: Thread? = null
+    @Volatile private var sock: Socket? = null
+    @Volatile private var udp: DatagramSocket? = null
+    private var mic: TalkMic? = null
+    @Volatile private var activeCallId: String = ""
+
+    private val serverHost = "36.137.109.225"
+    private val serverPort = 8887
+    private val xorKey = 0x7B
+    private val user = "H13355009078120147"
+    private val version = "Common|1.30.0|1.30.0.0.1233|APP|HJQ|Android|||"
+    private val sessionId = "N4XDsIjVSftv2v7VgP/u8qtWIbwK3oUq3kVY/fQoz/u/d6QFXrmaQg8O+GdwuJo3"
+    private val passIdB64 = "yaq6ZKkCH6BfHs/fm+kkXQ=="
+    private val oppNumber = "1457243908464898048_ims_Talk"
+
+    // 启动喊话线程
+    fun start(): Boolean {
+        /** 异步启动 CM2P-S 喊话全链
+         *
+         * :return: 是否受理
+         */
+        if (stopFlag.get()) return false
+        val t = Thread({ run() }, "cmcc-talk").apply {
+            isDaemon = true
+            start()
+        }
+        thread = t
+        return true
+    }
+
+    // 停止喊话
+    override fun stop() {
+        /** 置停止位并等待主线程退出
+         *
+         * :return: 无
+         */
+        if (!stopFlag.getAndSet(true)) {
+            val t = thread
+            if (t != null && t !== Thread.currentThread()) runCatching { t.join(2500) }
+            thread = null
+        }
+    }
+
+    // 构造 CMCC 帧（payload 逐字节 XOR 0x7B）
+    private fun buildFrame(code: Int, payload: ByteArray): ByteArray {
+        /** 封装一帧 8887 CMCC 协议帧
+         *
+         * :param code: 消息码
+         * :param payload: 明文字节
+         * :return: 完整帧字节
+         */
+        val xored = ByteArray(payload.size) { i -> (payload[i].toInt() xor xorKey).toByte() }
+        return concatBytes(
+            "CMCC".toByteArray(Charsets.US_ASCII),
+            intToBe4(2),
+            intToBe4(xored.size),
+            intToBe4(code),
+            xored,
+        )
+    }
+
+    // 发送一帧 CMCC 消息
+    private fun sendFrame(s: Socket, code: Int, payload: ByteArray) {
+        /** 向 8887 连接发送 CMCC 帧
+         *
+         * :param s: TCP socket
+         * :param code: 消息码
+         * :param payload: 明文载荷
+         * :return: 无
+         */
+        s.getOutputStream().write(buildFrame(code, payload))
+        s.getOutputStream().flush()
+    }
+
+    // 在 durationMs 内接收并解析 CMCC 帧
+    private fun recvFrames(s: Socket, durationMs: Long): List<Pair<Int, ByteArray>> {
+        /** 固定时长内收集并解析 CMCC 帧（跳过无法解析的字节）
+         *
+         * :param s: TCP socket
+         * :param durationMs: 接收时长（毫秒）
+         * :return: (消息码, 明文载荷) 列表
+         */
+        val buf = ByteArrayOutputStream()
+        s.soTimeout = 200
+        val deadline = System.currentTimeMillis() + durationMs
+        val tmp = ByteArray(8192)
+        try {
+            while (System.currentTimeMillis() < deadline) {
+                val n = try {
+                    s.getInputStream().read(tmp)
+                } catch (e: SocketTimeoutException) {
+                    continue
+                }
+                if (n < 0) break
+                if (n > 0) buf.write(tmp, 0, n)
+            }
+        } catch (e: Exception) {
+            // 连接关闭时返回已收部分
+        }
+        val data = buf.toByteArray()
+        val out = mutableListOf<Pair<Int, ByteArray>>()
+        var i = 0
+        while (i <= data.size - 16) {
+            val magicOk = data[i] == 'C'.code.toByte() && data[i + 1] == 'M'.code.toByte() &&
+                data[i + 2] == 'C'.code.toByte() && data[i + 3] == 'C'.code.toByte()
+            val verOk = data[i + 4] == 0.toByte() && data[i + 5] == 0.toByte() &&
+                data[i + 6] == 0.toByte() && data[i + 7] == 2.toByte()
+            if (magicOk && verOk) {
+                val ln = ((data[i + 8].toInt() and 0xFF) shl 24) or
+                    ((data[i + 9].toInt() and 0xFF) shl 16) or
+                    ((data[i + 10].toInt() and 0xFF) shl 8) or
+                    (data[i + 11].toInt() and 0xFF)
+                val code = ((data[i + 12].toInt() and 0xFF) shl 24) or
+                    ((data[i + 13].toInt() and 0xFF) shl 16) or
+                    ((data[i + 14].toInt() and 0xFF) shl 8) or
+                    (data[i + 15].toInt() and 0xFF)
+                if (ln in 0..8192 && i + 16 + ln <= data.size) {
+                    val payload = ByteArray(ln) { k -> (data[i + 16 + k].toInt() xor xorKey).toByte() }
+                    out.add(code to payload)
+                    i += 16 + ln
+                    continue
+                }
+            }
+            i++
+        }
+        return out
+    }
+
+    // protobuf varint 编码
+    private fun pbVarintRaw(v0: Long): ByteArray {
+        /** 编码无符号 varint
+         *
+         * :param v0: 非负整数
+         * :return: varint 字节
+         */
+        var v = v0
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val b = (v and 0x7F).toInt()
+            v = v ushr 7
+            if (v != 0L) {
+                out.write(b or 0x80)
+            } else {
+                out.write(b)
+                break
+            }
+        }
+        return out.toByteArray()
+    }
+
+    // protobuf varint 字段
+    private fun pbVarint(field: Int, v: Long): ByteArray =
+        concatBytes(pbVarintRaw(((field shl 3) or 0).toLong()), pbVarintRaw(v))
+
+    // protobuf 长度字段
+    private fun pbStr(field: Int, valIn: Any): ByteArray {
+        /** 编码 protobuf 长度前缀字段（字符串或字节串）
+         *
+         * :param field: 字段号
+         * :param valIn: 字符串或字节数组
+         * :return: 编码字节
+         */
+        val bytes = when (valIn) {
+            is ByteArray -> valIn
+            is String -> valIn.toByteArray(Charsets.UTF_8)
+            else -> valIn.toString().toByteArray(Charsets.UTF_8)
+        }
+        return concatBytes(
+            pbVarintRaw(((field shl 3) or 2).toLong()),
+            pbVarintRaw(bytes.size.toLong()),
+            bytes,
+        )
+    }
+
+    // protobuf 单层字段解析结果
+    private data class PbField(val field: Int, val wire: Int, val intVal: Long = 0, val data: ByteArray? = null)
+
+    // 遍历 protobuf 顶层字段
+    private fun pbWalk(d: ByteArray): List<PbField> {
+        /** 解析一层 protobuf 字段（未知 wire 停止）
+         *
+         * :param d: 序列化字节
+         * :return: 字段列表
+         */
+        val out = mutableListOf<PbField>()
+        var i = 0
+        val n = d.size
+        while (i < n) {
+            var v = 0L
+            var sh = 0
+            while (true) {
+                if (i >= n) return out
+                val b = d[i].toInt() and 0xFF
+                i++
+                v = v or ((b and 0x7F).toLong() shl sh)
+                sh += 7
+                if ((b and 0x80) == 0) break
+            }
+            val field = (v ushr 3).toInt()
+            val wire = (v and 7L).toInt()
+            when (wire) {
+                0 -> {
+                    var x = 0L
+                    sh = 0
+                    while (true) {
+                        if (i >= n) return out
+                        val b = d[i].toInt() and 0xFF
+                        i++
+                        x = x or ((b and 0x7F).toLong() shl sh)
+                        sh += 7
+                        if ((b and 0x80) == 0) break
+                    }
+                    out.add(PbField(field, 0, x))
+                }
+                2 -> {
+                    var ln = 0L
+                    sh = 0
+                    while (true) {
+                        if (i >= n) return out
+                        val b = d[i].toInt() and 0xFF
+                        i++
+                        ln = ln or ((b and 0x7F).toLong() shl sh)
+                        sh += 7
+                        if ((b and 0x80) == 0) break
+                    }
+                    val len = ln.toInt().coerceAtMost(maxOf(0, n - i))
+                    out.add(PbField(field, 2, 0, d.copyOfRange(i, i + len)))
+                    i += len
+                }
+                5 -> {
+                    if (i + 4 > n) return out
+                    out.add(PbField(field, 5, 0, d.copyOfRange(i, i + 4)))
+                    i += 4
+                }
+                1 -> {
+                    if (i + 8 > n) return out
+                    out.add(PbField(field, 1, 0, d.copyOfRange(i, i + 8)))
+                    i += 8
+                }
+                else -> return out
+            }
+        }
+        return out
+    }
+
+    // 三层 MD5 生成登录密码
+    private fun makePassword(nonce: String): String {
+        /** 按和家亲 IMS 规则计算三层 MD5 密码
+         *
+         * :param nonce: 登录①返回的 24 位十六进制 Nonce
+         * :return: 32 位十六进制密码
+         */
+        val md5 = MessageDigest.getInstance("MD5")
+        fun hex(s: String): String = md5.digest(s.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        val hex1 = hex("$user:sip_reg:a7a35f76")
+        val hex2 = hex("REGISTER:sip:sip_reg")
+        return hex("$hex1:$nonce:$hex2")
+    }
+
+    // 从资产读取 INVITE 模板并注入动态 CallId/密钥
+    private fun buildInvite(callId: String, keys: String): ByteArray {
+        /** 构造 INVITE payload（模板树来自 assets/hejiaqin_invite_tree.json）
+         *
+         * :param callId: 新 CallId
+         * :param keys: 新 f506 密钥对
+         * :return: protobuf 明文 payload
+         */
+        val text = context.assets.open("hejiaqin_invite_tree.json")
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val tree = JSONArray(text)
+        val reCallId = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{8}-\\d{10}-\\d{6}-H13355009078120147@[\\d.]+$")
+        val reKeys = Regex("^a:[0-9A-F]{8},v:[0-9A-F]{8}$")
+
+        fun serializeNode(node: JSONArray): ByteArray {
+            /** 递归序列化 INVITE 字段树并替换变量叶子
+             *
+             * :param node: 当前层字段节点数组
+             * :return: 序列化字节
+             */
+            val out = ByteArrayOutputStream()
+            for (idx in 0 until node.length()) {
+                val entry = node.getJSONArray(idx)
+                val f = entry.getInt(0)
+                val wt = entry.getInt(1)
+                out.write(pbVarintRaw(((f shl 3) or wt).toLong()))
+                if (wt == 0) {
+                    out.write(pbVarintRaw(entry.getLong(2)))
+                    continue
+                }
+                if (wt == 1 || wt == 5) {
+                    // 定长 64/32 位叶子：直接写原始字节，不加长度前缀
+                    val raw = entry.get(2)
+                    if (raw is JSONObject) out.write(Base64.decode(raw.getString("b"), Base64.NO_WRAP))
+                    continue
+                }
+                val v = entry.get(2)
+                val body: ByteArray = when (v) {
+                    is JSONObject -> {
+                        val raw = Base64.decode(v.getString("b"), Base64.NO_WRAP)
+                        val txt = String(raw, Charsets.ISO_8859_1)
+                        when {
+                            reCallId.matches(txt) -> callId.toByteArray(Charsets.UTF_8)
+                            reKeys.matches(txt) -> keys.toByteArray(Charsets.UTF_8)
+                            else -> raw
+                        }
+                    }
+                    is JSONArray -> serializeNode(v)
+                    is String -> v.toByteArray(Charsets.UTF_8)
+                    else -> ByteArray(0)
+                }
+                out.write(pbVarintRaw(body.size.toLong()))
+                out.write(body)
+            }
+            return out.toByteArray()
+        }
+        return serializeNode(tree)
+    }
+
+    // 解析 200OK 中的音频媒体块
+    private fun findAudioMedia(d: ByteArray, depth: Int, result: MediaResult): Boolean {
+        /** 递归查找 200OK 中带 PT=8 的音频媒体 IP/端口
+         *
+         * :param d: protobuf 字节
+         * :param depth: 当前递归深度
+         * :param result: 输出结果（ip/port）
+         * :return: 是否找到
+         */
+        if (depth > 5 || result.ip.isNotEmpty()) return result.ip.isNotEmpty()
+        val fields = pbWalk(d)
+        val ipRegex = Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")
+        for (idx in fields.indices) {
+            val f = fields[idx]
+            if (f.wire != 2 || f.data == null) continue
+            val txt = String(f.data, Charsets.UTF_8)
+            if (ipRegex.matches(txt)) {
+                val nxt = fields.getOrNull(idx + 1)
+                val nxt2 = fields.getOrNull(idx + 2)
+                if (nxt != null && nxt.wire == 0 && nxt.intVal in 1024..65535) {
+                    val pt = if (nxt2 != null && nxt2.wire == 2 && nxt2.data != null) nxt2.data else ByteArray(0)
+                    if (pt.take(6).any { it == '8'.code.toByte() }) {
+                        result.ip = txt
+                        result.port = nxt.intVal.toInt()
+                        return true
+                    }
+                }
+            }
+            if (f.data.size > 8) {
+                if (findAudioMedia(f.data, depth + 1, result)) return true
+            }
+        }
+        return false
+    }
+
+    // 保存音频媒体解析结果
+    private class MediaResult {
+        var ip: String = ""
+        var port: Int = 0
+    }
+
+    // 生成指定长度随机十六进制串
+    private fun randHex(len: Int): String {
+        /** 生成小写随机十六进制串
+         *
+         * :param len: 字符数
+         * :return: 随机串
+         */
+        val chars = "0123456789abcdef"
+        return (0 until len).map { chars[Random.nextInt(chars.length)] }.joinToString("")
+    }
+
+    // 生成指定长度随机数字串
+    private fun randDigits(len: Int): String {
+        /** 生成纯数字随机串
+         *
+         * :param len: 字符数
+         * :return: 随机数字串
+         */
+        return (0 until len).map { ('0' + Random.nextInt(10)) }.joinToString("")
+    }
+
+    // 自动流程主函数
+    private fun run() {
+        /** CM2P-S 喊话全链（后台线程执行）
+         *
+         * :return: 无
+         */
+        var udpSock: DatagramSocket? = null
+        var started = false
+        try {
+            val socket = Socket()
+            socket.connect(InetSocketAddress(serverHost, serverPort), 10000)
+            sock = socket
+            val localIp = socket.localAddress?.hostAddress ?: "192.168.1.5"
+            val r1 = randHex(8)
+            val r2 = randHex(8)
+            val r3 = randDigits(6)
+            val callId = "$r1-$r2-${System.currentTimeMillis() / 1000}-$r3-$user@$localIp"
+            // 登录①
+            val login1 = concatBytes(
+                pbStr(2, user),
+                pbStr(7, version),
+                pbStr(8, (100000000 + Random.nextInt(900000000)).toString()),
+                pbVarint(10, 37),
+                pbStr(11, callId),
+                pbStr(500, "0"),
+            )
+            sendFrame(socket, 0x3e8, login1)
+            var nonce = ""
+            for ((code, payload) in recvFrames(socket, 3000)) {
+                if (code != 0x3e8) continue
+                for (f in pbWalk(payload)) {
+                    if (f.field == 7 && f.wire == 2 && f.data != null) {
+                        val txt = String(f.data, Charsets.UTF_8)
+                        if (Regex("^[0-9a-f]{24}$").matches(txt)) nonce = txt
+                    }
+                }
+            }
+            if (nonce.isEmpty()) throw IllegalStateException("登录① 未拿到 Nonce")
+            // 登录②（带 ExtraParam 绑定）
+            val pwd = makePassword(nonce)
+            val extra1 = concatBytes(pbStr(1, "sessionID"), pbStr(2, sessionId))
+            val extra2 = concatBytes(pbStr(1, "passID"), pbStr(2, passIdB64))
+            val login2 = concatBytes(
+                pbStr(2, user),
+                pbStr(3, pwd),
+                pbStr(5, nonce),
+                pbStr(7, version),
+                pbStr(8, (100000000 + Random.nextInt(900000000)).toString()),
+                pbVarint(10, 37),
+                pbStr(11, callId),
+                pbStr(116, extra1),
+                pbStr(116, extra2),
+                pbStr(500, "0"),
+            )
+            sendFrame(socket, 0x3e8, login2)
+            val frames2 = recvFrames(socket, 4000)
+            val loginOk = frames2.any { (code, payload) ->
+                code == 0x3e8 && pbWalk(payload).any { f ->
+                    f.field == 6 && f.wire == 2 && f.data != null &&
+                        String(f.data, Charsets.UTF_8).contains("200")
+                }
+            }
+            if (!loginOk) throw IllegalStateException("登录② 未通过")
+            // 心跳 + 构造 INVITE（每次换新 CallId/密钥）
+            sendFrame(socket, 0x1f40, ByteArray(0))
+            recvFrames(socket, 1000)
+            val newCallId = "${randHex(8)}-${randHex(8)}-${System.currentTimeMillis() / 1000}-${randDigits(6)}-$user@$localIp"
+            fun rand8Upper(): String {
+                /** 生成 8 位大写十六进制密钥串
+                 *
+                 * :return: 8 位大写十六进制
+                 */
+                val chars = "0123456789ABCDEF"
+                return (0 until 8).map { chars[Random.nextInt(chars.length)] }.joinToString("")
+            }
+            activeCallId = newCallId
+            val keys = "a:${rand8Upper()},v:${rand8Upper()}"
+            val invite = buildInvite(newCallId, keys)
+            val clientKey = keys.substring(2, 10).toLong(16)
+            sendFrame(socket, 0x7d0, invite)
+            // 收 200OK 并解析音频媒体块（收到 0xfa0 后续等 3 秒）
+            val allFa0 = mutableListOf<ByteArray>()
+            var deadline = System.currentTimeMillis() + 10000
+            while (System.currentTimeMillis() < deadline) {
+                for ((code, payload) in recvFrames(socket, 1000)) {
+                    if (code == 0xfa0) {
+                        allFa0.add(payload)
+                        deadline = System.currentTimeMillis() + 3000
+                    }
+                }
+            }
+            val media = MediaResult()
+            for (p in allFa0) {
+                if (findAudioMedia(p, 0, media)) break
+            }
+            if (media.ip.isEmpty()) throw IllegalStateException("200OK 未解析出音频媒体块")
+            DiagLog.i(HJQ_TALK_TAG, "[喊话] 音频媒体块：${media.ip}:${media.port}")
+            // ACK（不发则停留未确认态，摄像头喇叭不开）
+            var ackResult = 0L
+            var ackProxy: ByteArray? = null
+            if (allFa0.isNotEmpty()) {
+                for (f in pbWalk(allFa0[0])) {
+                    if (f.field == 1 && f.wire == 0) ackResult = f.intVal
+                    if (f.field == 127 && f.wire == 2) ackProxy = f.data
+                }
+            }
+            val proxy = ackProxy ?: concatBytes(pbStr(1, user), pbStr(2, oppNumber))
+            val ackCallInfo = concatBytes(
+                pbStr(1, user), pbStr(2, user), pbStr(3, oppNumber),
+                pbStr(4, newCallId), pbStr(502, "0"),
+            )
+            val ackPayload = concatBytes(pbVarint(1, ackResult), pbStr(2, ackCallInfo), pbStr(127, proxy))
+            sendFrame(socket, 0x2710, ackPayload)
+            // 麦克风 + UDP 推流（G.711A PT=8，160B/20ms）
+            val audioUdp = DatagramSocket()
+            udpSock = audioUdp
+            udp = audioUdp
+            val queue = LinkedBlockingQueue<ByteArray>(16)
+            val m = TalkMic(
+                context = context,
+                frameSamples = 160,
+                gain = 4f,
+                onFrame = { f -> queue.poll(); queue.offer(f) },
+                onLevel = onLevel,
+                onError = { msg -> onEvent(false, msg) },
+            )
+            m.start()
+            mic = m
+            val target = InetSocketAddress(media.ip, media.port)
+            val rtcpTarget = InetSocketAddress(media.ip, media.port + 1)
+            var seq = Random.nextInt(0, 30001)
+            var ts = Random.nextInt(0, 60001).toLong()
+            var frameN = 0
+            var lastHb = 0L
+            started = true
+            DiagLog.i(HJQ_TALK_TAG, "[喊话] 对讲已开始：RTP 推流 → ${media.ip}:${media.port}（${device.name}）")
+            onEvent(true, "")
+            while (!stopFlag.get()) {
+                val now = System.currentTimeMillis()
+                if (now - lastHb >= 1000) {
+                    lastHb = now
+                    runCatching { sendFrame(socket, 0x1f40, ByteArray(0)) }
+                    runCatching {
+                        val ntp = now / 1000.0 + 2208988800.0
+                        val ntpS = floor(ntp).toLong()
+                        val ntpF = ((ntp - ntpS) * 4294967296.0).toLong()
+                        val sr = concatBytes(
+                            byteArrayOf(0x80.toByte(), 200.toByte(), 0x00, 0x06),
+                            intToBe4(clientKey.toInt()),
+                            intToBe4(ntpS.toInt()),
+                            intToBe4(ntpF.toInt()),
+                            intToBe4(ts.toInt()),
+                            intToBe4(frameN),
+                            intToBe4(frameN * 160),
+                        )
+                        val sdes = concatBytes(
+                            byteArrayOf(0x81.toByte(), 202.toByte(), 0x00, 0x02),
+                            intToBe4(clientKey.toInt()),
+                            byteArrayOf(0x01, 0x00, 0x00, 0x00),
+                        )
+                        val pkt = concatBytes(sr, sdes)
+                        audioUdp.send(DatagramPacket(pkt, pkt.size, rtcpTarget))
+                    }
+                }
+                val frame = queue.poll()
+                if (frame != null) {
+                    val hdr = concatBytes(
+                        byteArrayOf(0x80.toByte(), 8, ((seq shr 8) and 0xFF).toByte(), (seq and 0xFF).toByte()),
+                        intToBe4(ts.toInt()),
+                        intToBe4(clientKey.toInt()),
+                    )
+                    val rtp = concatBytes(hdr, frame)
+                    runCatching { audioUdp.send(DatagramPacket(rtp, rtp.size, target)) }
+                    seq = (seq + 1) and 0xFFFF
+                    ts = (ts + 160) and 0xFFFFFFFFL
+                    frameN++
+                } else {
+                    Thread.sleep(5)
+                }
+            }
+        } catch (e: InterruptedException) {
+            // 停止流程打断
+        } catch (e: Exception) {
+            if (!stopFlag.get()) {
+                DiagLog.w(HJQ_TALK_TAG, "[喊话] 异常：${e.message}")
+                onEvent(false, if (started) "对讲已中断：${e.message}" else "对讲建立失败：${e.message ?: "未知错误"}")
+            }
+        } finally {
+            runCatching { mic?.stop() }
+            mic = null
+            runCatching { udp?.close() }
+            udp = null
+            val socket = sock
+            sock = null
+            if (socket != null) {
+                if (started) {
+                    runCatching {
+                        val callInfo = concatBytes(
+                            pbStr(1, user), pbStr(2, user), pbStr(3, oppNumber),
+                            pbStr(4, activeCallId), pbStr(502, "0"),
+                        )
+                        sendFrame(socket, 0x1388, concatBytes(pbStr(1, callInfo), pbStr(2, pbStr(3, "bye"))))
+                        recvFrames(socket, 2000)
+                    }
+                }
+                runCatching { socket.close() }
+            }
+            DiagLog.i(HJQ_TALK_TAG, "[喊话] 会话已关闭")
+            onEvent(false, "")
+        }
+    }
+}

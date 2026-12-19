@@ -8,6 +8,8 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "聚合监控[爱国者]"
 
@@ -699,7 +701,7 @@ private class WoseeUdpClient(
     }
 
     /** 构造 DRW ch0 IOCTRL 命令帧。 */
-    private fun sendIoctrl(cmd: Int, payload: ByteArray = ByteArray(0)) {
+    fun sendIoctrl(cmd: Int, payload: ByteArray = ByteArray(0)) {
         val p = peer ?: return
         val full = ByteArray(12 + payload.size)
         full[0] = WoseeCfg.DRW_MAGIC.toByte()
@@ -761,6 +763,31 @@ private class WoseeUdpClient(
             val b = body.toByteArray()
             send(WoseeCodec.header(WoseeCfg.MSG_DRW_ACK, b.size) + b, p)
         }
+    }
+
+    /** 发送对讲上行 ch5 DRW 帧（a-law 8kHz，与验证脚本字节级一致）。 */
+    fun sendTalkFrame(seq: Int, alaw: ByteArray, tsMs: Long) {
+        /** 封装并发送一帧 ch5 对讲上行音频
+         *
+         * :param seq: ch5 帧序号（会话内延续，不回零）
+         * :param alaw: G.711 A-law 音频帧（352 字节 = 44ms）
+         * :param tsMs: 会话相对毫秒时间戳
+         * :return: 无
+         */
+        val p = peer ?: return
+        val hdr = concatBytes(
+            byteArrayOf(0x8A.toByte(), 0x00, 0x02, 0x05),
+            intToLe4(0),
+            intToLe4(alaw.size.toLong()),
+            intToLe4(tsMs),
+        )
+        val body = concatBytes(
+            byteArrayOf(WoseeCfg.DRW_MAGIC.toByte(), 0x05),
+            intToBe2(seq),
+            hdr,
+            alaw,
+        )
+        send(WoseeCodec.header(WoseeCfg.MSG_DRW, body.size) + body, p)
     }
 
     /** 关闭会话并向设备发送 CLOSE。 */
@@ -1020,6 +1047,16 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
     @Volatile
     private var stopped = false
     private var streamThread: Thread? = null
+    @Volatile
+    private var firstVideoSeen = false
+    @Volatile
+    private var talkActive = false
+    private var talkMic: TalkMic? = null
+    private var talkThread: Thread? = null
+    private var talkStop: AtomicBoolean? = null
+    private var talkSeq = 0
+    @Volatile
+    private var connWallMs = System.currentTimeMillis()
 
     /** 同步建立爱国者直播会话并返回本地 TS 地址。 */
     fun start(): String {
@@ -1132,6 +1169,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
                             videoPkts++
                             if (firstVideo == 0L) {
                                 firstVideo = lastRx
+                                firstVideoSeen = true
                                 DiagLog.i(TAG, "[爱国者] 收到首个视频包，开始收流")
                             }
                             for (frame in framer.feed(seq, payload, lastRx)) {
@@ -1146,6 +1184,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
                             loginStatus = WoseeCodec.readLe32(payload, 8)
                             DiagLog.i(TAG, "[爱国者] 设备登录应答 status=$loginStatus")
                             if (loginStatus == 0L) {
+                                connWallMs = System.currentTimeMillis()
                                 c.sendStartAudio()
                                 c.sendStartVideo()
                             } else {
@@ -1165,12 +1204,124 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
         } catch (e: Exception) {
             if (!stopped) DiagLog.e(TAG, "[爱国者] 直播流异常：${e.message}", e)
         } finally {
+            runCatching { stopTalk() }
             runCatching { c.close() }
             DiagLog.i(TAG, "[爱国者] 直播流结束：视频包 $videoPkts 音频包 $audioPkts ack包 $ackPkts")
             buffer.close()
             runCatching { encoder?.stop() }
             runCatching { server.stop() }
         }
+    }
+
+    /** 开始云对讲：818 启流 → 48k 采集降噪转 8k A-law → ch5 44ms 定拍上行。 */
+    fun startTalk(onEvent: (Boolean, String) -> Unit, onLevel: (Float) -> Unit): Boolean {
+        /** 启动爱国者对讲上行线程
+         *
+         * :param onEvent: 对讲状态回调（true=已开始，false=失败/结束）
+         * :param onLevel: 麦克风电平回调（0~1）
+         * :return: 是否受理本次启动请求
+         */
+        if (stopped) {
+            onEvent(false, "直播会话已结束")
+            return false
+        }
+        val c = client
+        if (c == null) {
+            onEvent(false, "直播会话未就绪")
+            return false
+        }
+        if (talkActive) {
+            onEvent(false, "对讲已在进行中")
+            return false
+        }
+        if (!firstVideoSeen) {
+            onEvent(false, "画面还没出来，等看到画面再对讲")
+            return false
+        }
+        val queue = LinkedBlockingQueue<ByteArray>(8)
+        val stop = AtomicBoolean(false)
+        val mic = TalkMic(
+            context = context,
+            frameSamples = 352,
+            gain = 4f,
+            onFrame = { frame -> queue.poll(); queue.offer(frame) },
+            onLevel = onLevel,
+            onError = { msg -> onEvent(false, msg) },
+        )
+        try {
+            mic.start()
+        } catch (e: Exception) {
+            onEvent(false, e.message ?: "麦克风打开失败")
+            return false
+        }
+        talkMic = mic
+        talkStop = stop
+        talkActive = true
+        val t = Thread({
+            try {
+                // 与参考端同序：32818 麦克风状态查询 → 250ms → 818 [5][0] 开对讲
+                c.sendIoctrl(32818, byteArrayOf(0x00))
+                Thread.sleep(250)
+                c.sendIoctrl(818, concatBytes(WoseeCodec.le32(5), WoseeCodec.le32(0)))
+                if (stopped || stop.get()) return@Thread
+                DiagLog.i(TAG, "[爱国者] 对讲已开始：818 [5][0] 已发出，开始上行麦克风")
+                onEvent(true, "")
+                // 首帧延迟 400ms：等设备对讲缓冲就绪，避免立即灌帧破音
+                Thread.sleep(400)
+                var next = System.currentTimeMillis()
+                val silence = ByteArray(352) { 0xD5.toByte() }
+                while (!stop.get() && !stopped) {
+                    val now = System.currentTimeMillis()
+                    if (now < next) {
+                        Thread.sleep(minOf(20L, next - now))
+                        continue
+                    }
+                    val frame = queue.poll() ?: silence
+                    val ts = System.currentTimeMillis() - connWallMs
+                    c.sendTalkFrame(talkSeq, frame, ts)
+                    talkSeq = (talkSeq + 1) and 0xFFFF
+                    next += 44
+                    if (now - next > 200) next = now + 44
+                }
+            } catch (e: Exception) {
+                if (!stopped && !stop.get()) {
+                    DiagLog.w(TAG, "[爱国者] 对讲发送失败：${e.message}")
+                    onEvent(false, "对讲发送失败：${e.message ?: "未知错误"}")
+                }
+            } finally {
+                talkActive = false
+                runCatching { mic.stop() }
+                talkMic = null
+                if (talkStop === stop) talkStop = null
+                runCatching {
+                    repeat(3) {
+                        c.sendIoctrl(849, concatBytes(WoseeCodec.le32(0), WoseeCodec.le32(0)))
+                        Thread.sleep(50)
+                    }
+                    DiagLog.i(TAG, "[爱国者] 对讲已结束，849 收尾完成")
+                }.onFailure { DiagLog.w(TAG, "[爱国者] 对讲 849 发送失败：${it.message}") }
+                onEvent(false, "")
+            }
+        }, "wosee-talk").apply {
+            isDaemon = true
+            start()
+        }
+        talkThread = t
+        return true
+    }
+
+    // 结束对讲（置停止位并等待发送线程发出 849 收尾）
+    fun stopTalk() {
+        /** 请求结束爱国者对讲并等待收尾
+         *
+         * :return: 无
+         */
+        talkStop?.set(true)
+        val t = talkThread
+        if (t != null && t !== Thread.currentThread()) {
+            runCatching { t.join(1200) }
+        }
+        talkThread = null
     }
 
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
@@ -1181,6 +1332,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
         if (stopped) return
         stopped = true
         DiagLog.i(TAG, "[爱国者] 停止直播会话：${device.name}（${device.deviceId}）")
+        runCatching { stopTalk() }
         runCatching { client?.close() }
         buffer.close()
         runCatching { encoder?.stop() }
@@ -1213,6 +1365,34 @@ object WoseeLiveManager {
             runCatching { s.stop() }
             throw e
         }
+    }
+
+    /** 开始当前爱国者会话的云对讲。 */
+    fun startTalk(
+        onEvent: (Boolean, String) -> Unit,
+        onLevel: (Float) -> Unit,
+    ): Boolean {
+        /** 将启动对讲请求转发给当前直播会话
+         *
+         * :param onEvent: 对讲状态回调
+         * :param onLevel: 麦克风电平回调
+         * :return: 是否受理
+         */
+        val s = synchronized(lock) { session }
+        if (s == null) {
+            onEvent(false, "直播会话未就绪")
+            return false
+        }
+        return s.startTalk(onEvent, onLevel)
+    }
+
+    // 结束当前爱国者会话的对讲
+    fun stopTalk() {
+        /** 停止当前直播会话的云对讲
+         *
+         * :return: 无
+         */
+        synchronized(lock) { session }?.stopTalk()
     }
 
     /** 停止当前爱国者直播会话。 */

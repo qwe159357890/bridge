@@ -130,6 +130,8 @@ typedef int (*fn_av_start_ex)(void*, void*);
 typedef int (*fn_av_send_ioctrl)(int, int, const void*, int);
 typedef int (*fn_av_recv_frame2)(int, char*, int, int*, int*, char*, int, int*, int*);
 typedef int (*fn_av_recv_audio)(int, char*, int, char*, int, int*);
+typedef int (*fn_av_send_audio)(int, const char*, int, const char*, int);
+typedef int (*fn_av_serv_reset_buf)(int, int, int);
 typedef void (*fn_av_stop)(int);
 typedef void (*fn_av_exit)(int, int);
 typedef int (*fn_av_set_buf)(int, int);
@@ -156,6 +158,8 @@ static fn_av_start_ex p_av_start_ex = nullptr;
 static fn_av_send_ioctrl p_av_send_ioctrl = nullptr;
 static fn_av_recv_frame2 p_av_recv_frame2 = nullptr;
 static fn_av_recv_audio p_av_recv_audio = nullptr;
+static fn_av_send_audio p_av_send_audio = nullptr;
+static fn_av_serv_reset_buf p_av_serv_reset_buf = nullptr;
 static fn_av_stop p_av_stop = nullptr;
 static fn_av_exit p_av_exit = nullptr;
 static fn_av_set_buf p_av_set_buf = nullptr;
@@ -217,6 +221,8 @@ static bool load_tutk() {
     p_av_send_ioctrl = (fn_av_send_ioctrl)dlsym(h_av, "avSendIOCtrl");
     p_av_recv_frame2 = (fn_av_recv_frame2)dlsym(h_av, "avRecvFrameData2");
     p_av_recv_audio = (fn_av_recv_audio)dlsym(h_av, "avRecvAudioData");
+    p_av_send_audio = (fn_av_send_audio)dlsym(h_av, "avSendAudioData");
+    p_av_serv_reset_buf = (fn_av_serv_reset_buf)dlsym(h_av, "avServResetBuffer");
     p_av_stop = (fn_av_stop)dlsym(h_av, "avClientStop");
     p_av_exit = (fn_av_exit)dlsym(h_av, "avClientExit");
     p_av_set_buf = (fn_av_set_buf)dlsym(h_av, "avClientSetRecvBufMaxSize");
@@ -224,6 +230,9 @@ static bool load_tutk() {
         !p_av_send_ioctrl || !p_av_recv_frame2 || !p_av_recv_audio) {
         LOGE("TUTK 关键符号缺失");
         return false;
+    }
+    if (!p_av_send_audio) {
+        LOGW("TUTK 缺少 avSendAudioData，对讲上行不可用");
     }
     g_tutk_loaded = true;
     return true;
@@ -341,6 +350,33 @@ Java_my_bridge_com_aggmonitor_QiaoanNative_tutkSendIoctrl(
     jbyte* p = env->GetByteArrayElements(payload, nullptr);
     int r = p_av_send_ioctrl(ai, code, p, len);
     env->ReleaseByteArrayElements(payload, p, JNI_ABORT);
+    return r;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_my_bridge_com_aggmonitor_QiaoanNative_tutkSendAudio(
+        JNIEnv* env, jobject, jint ai, jbyteArray data, jint frameNo, jlong tsMs) {
+    if (!g_tutk_loaded) return -1010;
+    if (!p_av_send_audio) return -1011;
+    jsize len = env->GetArrayLength(data);
+    if (len <= 0) return -1012;
+    // frameInfo 16B：frameNo LE16 + 位域(frame_info=0x02 即 8kHz/16bit/单声道) + 7B 零 + tsMs LE32
+    uint8_t fi[16];
+    memset(fi, 0, sizeof(fi));
+    fi[0] = (uint8_t)(frameNo & 0xFF);
+    fi[1] = (uint8_t)((frameNo >> 8) & 0xFF);
+    fi[2] = 0x02;
+    uint32_t ts = (uint32_t)(tsMs & 0xFFFFFFFFLL);
+    fi[12] = (uint8_t)(ts & 0xFF);
+    fi[13] = (uint8_t)((ts >> 8) & 0xFF);
+    fi[14] = (uint8_t)((ts >> 16) & 0xFF);
+    fi[15] = (uint8_t)((ts >> 24) & 0xFF);
+    jbyte* p = env->GetByteArrayElements(data, nullptr);
+    int r = p_av_send_audio(ai, (const char*)p, len, (const char*)fi, 16);
+    env->ReleaseByteArrayElements(data, p, JNI_ABORT);
+    if (r == -20006 && p_av_serv_reset_buf) {
+        p_av_serv_reset_buf(ai, 1, 30);
+    }
     return r;
 }
 

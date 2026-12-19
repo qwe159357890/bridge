@@ -91,6 +91,9 @@ object QiaoanNative {
     /** 发送 IOCtrl 命令（payload 可为 null/空）。 */
     external fun tutkSendIoctrl(ai: Int, cmd: Int, payload: ByteArray?): Int
 
+    /** 发送一帧对讲上行 A-law 音频（frameInfo 16B 由原生侧按官方布局构造），返回 SDK 结果码。 */
+    external fun tutkSendAudio(ai: Int, data: ByteArray, frameNo: Int, tsMs: Long): Int
+
     /** 取一帧 H.264 数据写入 out，返回帧长；负数为错误码（-300 超时 / -301 断连等）。 */
     external fun tutkRecvFrame(ai: Int, out: ByteArray): Int
 

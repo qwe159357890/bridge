@@ -54,6 +54,25 @@ interface AggAdapter {
     /** 停止某设备的直播会话（GST 本地 TS 转发等有状态会话需释放资源；默认无操作）。 */
     fun stopLive(deviceId: String) {}
 
+    /** 该设备是否支持云对讲（默认不支持）。 */
+    fun supportsTalk(context: Context, device: AggDevice): Boolean = false
+
+    /**
+     * 开始云对讲：采集本机麦克风，降噪后发送给摄像头播放。
+     *
+     * 状态经 onEvent 异步通知：成功 (true, "")；失败或结束 (false, 原因)。
+     * 返回 false 表示本次请求未被受理（同时会通过 onEvent 给出原因）。
+     */
+    fun startTalk(
+        context: Context,
+        device: AggDevice,
+        onEvent: (Boolean, String) -> Unit,
+        onLevel: (Float) -> Unit,
+    ): Boolean = false
+
+    /** 结束云对讲（幂等，默认无操作）。 */
+    fun stopTalk(deviceId: String) {}
+
     /**
      * 拉取告警消息（阻塞调用，需在 IO 线程执行）。
      *

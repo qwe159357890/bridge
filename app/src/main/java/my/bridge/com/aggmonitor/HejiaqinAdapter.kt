@@ -105,6 +105,7 @@ class HejiaqinAdapter : AggAdapter {
     /** 退出登录：丢弃会话、JWT 缓存与 GST nhe 缓存（保留账号密码供下次自动登录）。 */
     override fun logout(context: Context) {
         GstLiveManager.stop()
+        HejiaqinTalkManager.stop()
         AggPrefs.clearGstNheCache(context)
         synchronized(lock) {
             jsessionid = ""
@@ -420,6 +421,30 @@ class HejiaqinAdapter : AggAdapter {
     override fun stopLive(deviceId: String) {
         DiagLog.i(TAG, "[和家亲] 请求停止直播会话：$deviceId")
         GstLiveManager.stop()
+    }
+
+    /** 和家亲支持云对讲（GST 走 relay 对讲，老款 CM2P-S 走 8887 喊话）。 */
+    override fun supportsTalk(context: Context, device: AggDevice): Boolean = true
+
+    /** 开始和家亲云对讲：按设备型号分发。 */
+    override fun startTalk(
+        context: Context,
+        device: AggDevice,
+        onEvent: (Boolean, String) -> Unit,
+        onLevel: (Float) -> Unit,
+    ): Boolean {
+        DiagLog.i(TAG, "[和家亲] 请求开始云对讲：${device.name}（${device.deviceId}）")
+        return if (isGstDevice(device)) {
+            HejiaqinTalkManager.startGst(context, device, onEvent, onLevel)
+        } else {
+            HejiaqinTalkManager.startCmcc(context, device, onEvent, onLevel)
+        }
+    }
+
+    /** 结束和家亲云对讲。 */
+    override fun stopTalk(deviceId: String) {
+        DiagLog.i(TAG, "[和家亲] 请求结束云对讲：$deviceId")
+        HejiaqinTalkManager.stop()
     }
 
     /** 按设备取区域 JWT 与 DCS 入口（24 小时缓存）。 */

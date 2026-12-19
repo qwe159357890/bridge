@@ -1,17 +1,23 @@
 package my.bridge.com.aggmonitor
 
 import android.app.Activity
+import android.Manifest
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.Surface
 import android.view.TextureView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -27,9 +33,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -81,6 +90,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -100,6 +110,7 @@ import my.bridge.com.ui.BackPressPrefs
 import java.io.FileOutputStream
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val TAG = "聚合监控"
 private const val MIN_SCALE = 1f
@@ -122,6 +133,14 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 /** 后台清理作用域：离开播放页时的 stopLive 放到 IO 线程，避免主线程被管理器锁/网络阻塞。 */
 private val liveCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+/** 返回平台对讲不可用的原因；空表示支持云对讲。 */
+private fun talkUnsupportedReason(device: AggDevice): String? = when (device.platform) {
+    AggPlatform.DAHUA -> "大华云联对讲协议尚未实装，暂不可用"
+    AggPlatform.XIAOYI -> "小翼管家对讲待接入，暂不可用"
+    AggPlatform.QLY -> "千里眼对讲本轮未接入"
+    else -> null
+}
 
 /**
  * 聚合监控全屏直播播放器（P1：千里眼 relay RTSP）。
@@ -161,6 +180,12 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     var lastVolume by remember(device.deviceId) {
         mutableFloatStateOf(if (initialVolume > 0.001f) initialVolume else 1f)
     }
+    // 云对讲状态：idle 待机 / starting 开启中 / talking 对讲中
+    var talkState by remember { mutableStateOf("idle") }
+    var talkLevel by remember { mutableFloatStateOf(0f) }
+    var talkT0 by remember { mutableLongStateOf(0L) }
+    var talkElapsed by remember { mutableIntStateOf(0) }
+    var wavePhase by remember { mutableFloatStateOf(0f) }
     // 横屏播放状态：以实际屏幕方向为准（点击底部横屏/竖屏按钮切换，退出直播恢复自动旋转）
     val activity = remember(context) { context.findActivity() }
     val configuration = LocalConfiguration.current
@@ -269,11 +294,169 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         exoPlayer.volume = volume
     }
 
+    // 复位对讲界面状态（不触发协议清理）
+    fun resetTalkState() {
+        talkState = "idle"
+        talkLevel = 0f
+        talkT0 = 0L
+        talkElapsed = 0
+    }
+
+    // 结束对讲：立即复位界面，协议收尾放到 IO 线程（避免主线程等待握手）
+    fun stopTalkFromUi(reason: String) {
+        val wasActive = talkState != "idle"
+        resetTalkState()
+        if (wasActive) {
+            DiagLog.i(TAG, "结束云对讲（$reason）：${device.platform.label} $title")
+            liveCleanupScope.launch {
+                runCatching { AggMonitorStore.adapter(device.platform).stopTalk(device.deviceId) }
+            }
+            controlsTick++
+        }
+    }
+
+    // 真正发起对讲：切换开启中状态并调用适配器异步启动
+    fun performTalkStart() {
+        val adapter = AggMonitorStore.adapter(device.platform)
+        talkLevel = 0f
+        talkElapsed = 0
+        talkT0 = 0L
+        talkState = "starting"
+        controlsTick++
+        DiagLog.i(TAG, "点击云对讲：进入开启中（${device.platform.label} $title）")
+        liveCleanupScope.launch {
+            val accepted = runCatching {
+                adapter.startTalk(
+                    context,
+                    device,
+                    { active, msg ->
+                        scope.launch(Dispatchers.Main.immediate) {
+                            if (active) {
+                                if (talkState != "starting") {
+                                    // 超时/断开后迟到的成功回调：立即反向结束，避免残留上行
+                                    DiagLog.w(TAG, "云对讲成功回调滞后，已反向结束（${device.platform.label} $title）")
+                                    liveCleanupScope.launch {
+                                        runCatching { adapter.stopTalk(device.deviceId) }
+                                    }
+                                } else {
+                                    talkState = "talking"
+                                    talkT0 = SystemClock.elapsedRealtime()
+                                    talkLevel = 0.3f
+                                    DiagLog.i(TAG, "云对讲已开始：${device.platform.label} $title")
+                                }
+                            } else {
+                                val wasTalking = talkState == "talking"
+                                resetTalkState()
+                                if (msg.isNotBlank()) {
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    DiagLog.w(TAG, "云对讲失败/中断（${device.platform.label} $title）：$msg")
+                                    // 失败/中途异常时确保协议侧资源也被收尾
+                                    liveCleanupScope.launch {
+                                        runCatching { adapter.stopTalk(device.deviceId) }
+                                    }
+                                } else if (wasTalking) {
+                                    Toast.makeText(context, "对讲已结束", Toast.LENGTH_SHORT).show()
+                                    DiagLog.i(TAG, "云对讲已结束：${device.platform.label} $title")
+                                }
+                            }
+                        }
+                    },
+                    { lvl -> scope.launch(Dispatchers.Main.immediate) { talkLevel = lvl } },
+                )
+            }.getOrElse { e ->
+                DiagLog.e(TAG, "云对讲启动异常（${device.platform.label} $title）：${e.message}", e)
+                scope.launch(Dispatchers.Main.immediate) {
+                    resetTalkState()
+                    Toast.makeText(context, "对讲启动失败：${e.message ?: "未知错误"}", Toast.LENGTH_SHORT).show()
+                }
+                false
+            }
+            if (!accepted) {
+                scope.launch(Dispatchers.Main.immediate) {
+                    if (talkState == "starting") resetTalkState()
+                }
+            }
+        }
+    }
+
+    // 麦克风权限申请回调：授权后继续发起对讲
+    val talkPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            performTalkStart()
+        } else {
+            Toast.makeText(context, "需要麦克风权限才能云对讲", Toast.LENGTH_SHORT).show()
+            DiagLog.w(TAG, "云对讲未授权麦克风权限（${device.platform.label} $title）")
+        }
+    }
+
+    // 点击对讲前的检查：平台能力 → 画面就绪 → 麦克风权限
+    fun beginTalk() {
+        if (talkState != "idle") return
+        val reason = talkUnsupportedReason(device)
+        if (reason != null) {
+            Toast.makeText(context, reason, Toast.LENGTH_SHORT).show()
+            DiagLog.i(TAG, "云对讲不可用（${device.platform.label} $title）：$reason")
+            return
+        }
+        if (!connected || error != null) {
+            Toast.makeText(context, "画面还没出来，等看到画面再对讲", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) performTalkStart() else talkPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    // 对讲按钮：待机→开启，开启中忽略，对讲中→结束
+    fun handleTalkButton() {
+        when (talkState) {
+            "starting" -> {}
+            "talking" -> stopTalkFromUi("用户点击结束")
+            else -> beginTalk()
+        }
+    }
+
     // 控制栏自动隐藏（连接成功后 4 秒无操作隐藏，点屏/操作控制栏重置计时）
     LaunchedEffect(controlsVisible, controlsTick, showAudioSettings, connected, error) {
         if (controlsVisible && connected && error == null && !showAudioSettings) {
             delay(4000)
             controlsVisible = false
+        }
+    }
+
+    // 对讲计时/波形推进与 12 秒开启超时兜底
+    LaunchedEffect(talkState) {
+        when (talkState) {
+            "starting" -> {
+                delay(12000)
+                if (talkState == "starting") {
+                    resetTalkState()
+                    val adapter = AggMonitorStore.adapter(device.platform)
+                    liveCleanupScope.launch { runCatching { adapter.stopTalk(device.deviceId) } }
+                    Toast.makeText(context, "对讲开启超时（命令可能未被设备受理），请重试", Toast.LENGTH_LONG).show()
+                    DiagLog.w(TAG, "云对讲开启超时 12 秒，已复位（${device.platform.label} $title）")
+                }
+            }
+            "talking" -> {
+                while (talkState == "talking") {
+                    talkElapsed = ((SystemClock.elapsedRealtime() - talkT0) / 1000L).toInt().coerceAtLeast(0)
+                    wavePhase += 0.55f
+                    delay(80)
+                }
+            }
+            else -> {}
+        }
+    }
+
+    // 直播断开/出错时自动结束对讲，避免残留上行
+    LaunchedEffect(connected, error) {
+        if ((!connected || error != null) && talkState != "idle") {
+            resetTalkState()
+            val adapter = AggMonitorStore.adapter(device.platform)
+            liveCleanupScope.launch { runCatching { adapter.stopTalk(device.deviceId) } }
+            DiagLog.w(TAG, "直播断开或错误，自动结束云对讲（${device.platform.label} $title）")
         }
     }
 
@@ -311,6 +494,8 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             val plat = device.platform
             val did = device.deviceId
             liveCleanupScope.launch {
+                // 先停对讲（发出结束包），再关直播会话
+                runCatching { AggMonitorStore.adapter(plat).stopTalk(did) }
                 runCatching { AggMonitorStore.adapter(plat).stopLive(did) }
             }
             runCatching { exoPlayer.release() }
@@ -548,6 +733,67 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                 Spacer(Modifier.width(10.dp))
             }
         }
+        // 对讲中常驻横幅：红点脉冲 + 计时 + 实时波形 + 结束（控制栏隐藏时仍常驻）
+        if (talkState == "talking") {
+            val dotAlpha = (0.55f + 0.45f * sin(wavePhase * 2.4f)).coerceIn(0.25f, 1f)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = if (isLandscape) 48.dp else 56.dp)
+                    .background(Color(0xE0080E16), RoundedCornerShape(14.dp))
+                    .border(1.dp, Color(0x8C34C77B), RoundedCornerShape(14.dp))
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .background(Color(0xFFFF453A).copy(alpha = dotAlpha), CircleShape),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("对讲中", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    String.format(Locale.US, "%02d:%02d", talkElapsed / 60, talkElapsed % 60),
+                    color = Color(0xFFB9F3D1),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val amp = talkLevel.coerceIn(0f, 1f)
+                    repeat(10) { i ->
+                        val wave = (sin(wavePhase + i * 0.85f) * 0.5f + 0.5f)
+                        val h = (4f + wave * (6f + 14f * amp)).coerceIn(4f, 20f)
+                        Box(
+                            Modifier
+                                .width(3.dp)
+                                .height(h.dp)
+                                .background(Color(0xFF6FE3A1), RoundedCornerShape(2.dp)),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "结束",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .background(Color(0x26FFFFFF), RoundedCornerShape(13.dp))
+                        .border(1.dp, Color(0x59FFFFFF), RoundedCornerShape(13.dp))
+                        .clickable { stopTalkFromUi("横幅点击结束") }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
         // 放大倍率提示（替代固定缩放按钮与文字，仅放大后显示）
         if (scale > MIN_SCALE + 0.01f) {
             Text(
@@ -556,13 +802,13 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                 fontSize = 12.sp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 56.dp)
+                    .padding(top = if (talkState == "talking") 108.dp else 56.dp)
                     .background(Color(0x8C000000), RoundedCornerShape(10.dp))
                     .padding(horizontal = 10.dp, vertical = 3.dp),
             )
         }
         val err = error
-        // 底部控制栏：复位 / 隐藏 / 横屏 / 静音 四个图标按钮 + 音量滑块（连接成功且控制栏显示时出现）
+        // 底部控制栏：复位 / 隐藏 / 横屏 / 静音 / 对讲 + 音量滑块（连接成功且控制栏显示时出现）
         if (controlsVisible && connected && err == null) {
             Column(
                 modifier = Modifier
@@ -574,7 +820,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PlayerToolButton(
@@ -621,6 +867,22 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                             TAG,
                             "音量切换：${if (volume <= 0.001f) "静音" else "有声"}（${device.platform.label} $title，已按摄像头记忆 ${(volume * 100).roundToInt()}%）",
                         )
+                    }
+                    val talkReason = talkUnsupportedReason(device)
+                    PlayerToolButton(
+                        modifier = Modifier
+                            .weight(1f)
+                            .alpha(if (talkReason != null) 0.45f else 1f),
+                        icon = if (talkState == "talking") Icons.Filled.MicOff else Icons.Filled.Mic,
+                        label = when (talkState) {
+                            "starting" -> "开启中…"
+                            "talking" -> "结束对讲"
+                            else -> "对讲"
+                        },
+                        success = talkState == "talking",
+                        warning = talkState == "starting",
+                    ) {
+                        handleTalkButton()
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -695,8 +957,8 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
 }
 
 /**
- * 播放器底部工具按钮（复位 / 隐藏 / 横屏 / 静音）：图标在上、文字在下，
- * 生效态蓝色高亮（复位放大后、横屏中），静音态红色高亮。
+ * 播放器底部工具按钮（复位 / 隐藏 / 横屏 / 静音 / 对讲）：竖排图标在上、文字在下，
+ * 五位等分更省横向空间；生效态蓝色高亮、静音红色、对讲中绿色、开启中琥珀色。
  */
 @Composable
 private fun PlayerToolButton(
@@ -705,35 +967,40 @@ private fun PlayerToolButton(
     modifier: Modifier = Modifier,
     active: Boolean = false,
     danger: Boolean = false,
+    success: Boolean = false,
+    warning: Boolean = false,
     onClick: () -> Unit,
 ) {
     val bg = when {
         danger -> Color(0xE0E5484D)
+        success -> Color(0xE02F9E6E)
+        warning -> Color(0xE0D98A1F)
         active -> Color(0xE01A6EE8)
         else -> Color(0x1AFFFFFF)
     }
-    Row(
+    Column(
         modifier = modifier
-            .height(38.dp)
+            .height(50.dp)
             .background(bg, RoundedCornerShape(12.dp))
             .clickable { onClick() }
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
             icon,
             contentDescription = label,
             tint = Color.White,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(20.dp),
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             label,
             color = Color.White,
-            fontSize = 12.sp,
+            fontSize = 10.sp,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

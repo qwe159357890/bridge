@@ -220,6 +220,26 @@ class WoseeAdapter : AggAdapter {
         WoseeLiveManager.stop()
     }
 
+    /** 爱国者支持云对讲（依赖当前直播会话）。 */
+    override fun supportsTalk(context: Context, device: AggDevice): Boolean = true
+
+    /** 开始爱国者云对讲：复用直播 UDP 会话，818 启流后 ch5 上行麦克风。 */
+    override fun startTalk(
+        context: Context,
+        device: AggDevice,
+        onEvent: (Boolean, String) -> Unit,
+        onLevel: (Float) -> Unit,
+    ): Boolean {
+        DiagLog.i(TAG, "[爱国者] 请求开始云对讲：${device.name}（${device.deviceId}）")
+        return WoseeLiveManager.startTalk(onEvent, onLevel)
+    }
+
+    /** 结束爱国者云对讲。 */
+    override fun stopTalk(deviceId: String) {
+        DiagLog.i(TAG, "[爱国者] 请求结束云对讲：$deviceId")
+        WoseeLiveManager.stopTalk()
+    }
+
     /**
      * 获取设备连接信息（/v2/device/connection + XOR 解密，对齐 wosee_cloud.get_connection_info）。
      *

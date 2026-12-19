@@ -9,6 +9,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "聚合监控[乔安]"
 
@@ -313,6 +316,12 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     private var ovtAudioPackets = 0
     private var ovtAudioFrames = 0
     @Volatile private var ovtAudioReady = false
+    @Volatile private var talkActive = false
+    private var talkMic: TalkMic? = null
+    private var talkThread: Thread? = null
+    private var talkStop: AtomicBoolean? = null
+    private var talkKeepaliveStop: AtomicBoolean? = null
+    @Volatile private var lastTalkStopAt = 0L
 
     private fun elapsedMs(): Long = (System.nanoTime() - sessionStartNs) / 1_000_000L
 
@@ -863,6 +872,240 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         }
     }
 
+    /** 当前会话是否对应指定设备（管理器转发对讲前校验）。 */
+    fun matches(deviceId: String): Boolean = device.deviceId == deviceId
+
+    /** 开始云对讲：按取流形态分 TUTK（自采麦克风 8k A-law 上行）与 OVT（SDK 麦克风上行）。 */
+    fun startTalk(onEvent: (Boolean, String) -> Unit, onLevel: (Float) -> Unit): Boolean {
+        /** 启动乔安对讲（异步握手，状态经 onEvent 通知）
+         *
+         * :param onEvent: 对讲状态回调（true=已开始，false=失败/结束）
+         * :param onLevel: 麦克风电平回调（0~1）
+         * :return: 是否受理
+         */
+        if (stopped) {
+            onEvent(false, "直播会话已结束")
+            return false
+        }
+        if (talkActive) {
+            onEvent(false, "对讲已在进行中")
+            return false
+        }
+        return if (ovtHandle >= 0) {
+            startOvtTalk(onEvent)
+        } else {
+            startTutkTalk(onEvent, onLevel)
+        }
+    }
+
+    // TUTK 老款对讲：848 起流 + 麦克风 20ms/160B A-law avSendAudioData 上行
+    private fun startTutkTalk(onEvent: (Boolean, String) -> Unit, onLevel: (Float) -> Unit): Boolean {
+        /** 启动 TUTK 对讲上行线程
+         *
+         * :param onEvent: 状态回调
+         * :param onLevel: 麦克风电平回调
+         * :return: 是否受理
+         */
+        val ai = ais[0] ?: ais.values.firstOrNull()
+        if (ai == null) {
+            onEvent(false, "TUTK 通道未打开，无法对讲")
+            return false
+        }
+        val queue = LinkedBlockingQueue<ByteArray>(16)
+        val stop = AtomicBoolean(false)
+        val mic = TalkMic(
+            context = context,
+            frameSamples = 160,
+            gain = 4f,
+            onFrame = { frame -> queue.poll(); queue.offer(frame) },
+            onLevel = onLevel,
+            onError = { msg -> onEvent(false, msg) },
+        )
+        try {
+            mic.start()
+        } catch (e: Exception) {
+            onEvent(false, e.message ?: "麦克风打开失败")
+            return false
+        }
+        talkMic = mic
+        talkStop = stop
+        talkActive = true
+        val t = Thread({
+            var started = false
+            try {
+                // 开讲冷却 1.5s：上次停讲后引擎未收尾时直接重开可能死等
+                val gap = System.currentTimeMillis() - lastTalkStopAt
+                if (lastTalkStopAt > 0 && gap in 1 until 1500) Thread.sleep(1500 - gap)
+                val ret = QiaoanNative.tutkSendIoctrl(ai, 848, leInts(ai, 0))
+                DiagLog.i(TAG, "[乔安] TUTK SPEAKER_START(848) ai=$ai ret=$ret")
+                if (ret < 0) {
+                    onEvent(false, "对讲开启失败（848 ret=$ret）")
+                    return@Thread
+                }
+                if (stop.get() || stopped) return@Thread
+                started = true
+                DiagLog.i(TAG, "[乔安] TUTK 对讲已开始：麦克风 20ms/160B A-law 上行")
+                onEvent(true, "")
+                var frameNo = 0
+                var lastKa = System.currentTimeMillis()
+                var lastWarn = 0L
+                while (!stop.get() && !stopped) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastKa >= 8000) {
+                        lastKa = now
+                        QiaoanNative.tutkSendIoctrl(ai, 848, leInts(ai, 0))
+                    }
+                    val frame = queue.poll(20, TimeUnit.MILLISECONDS) ?: continue
+                    val r = QiaoanNative.tutkSendAudio(ai, frame, frameNo and 0xFFFF, System.currentTimeMillis())
+                    frameNo++
+                    if (r < 0 && r != -20006) {
+                        if (now - lastWarn > 2000) {
+                            lastWarn = now
+                            DiagLog.w(TAG, "[乔安] TUTK 对讲上行返回 ret=$r")
+                        }
+                        Thread.sleep(10)
+                    }
+                }
+            } catch (e: InterruptedException) {
+                // 停止流程打断
+            } catch (e: Exception) {
+                if (!stopped && !stop.get()) {
+                    DiagLog.w(TAG, "[乔安] TUTK 对讲异常：${e.message}")
+                    onEvent(false, "对讲异常：${e.message ?: "未知错误"}")
+                }
+            } finally {
+                talkActive = false
+                runCatching { mic.stop() }
+                talkMic = null
+                if (talkStop === stop) talkStop = null
+                if (started) {
+                    val r = runCatching { QiaoanNative.tutkSendIoctrl(ai, 849, leInts(ai, 0)) }.getOrDefault(-1)
+                    DiagLog.i(TAG, "[乔安] TUTK SPEAKER_STOP(849) ai=$ai ret=$r")
+                }
+                lastTalkStopAt = System.currentTimeMillis()
+                onEvent(false, "")
+            }
+        }, "qiaoan-tutk-talk").apply {
+            isDaemon = true
+            start()
+        }
+        talkThread = t
+        return true
+    }
+
+    // OVT 新款对讲：848 + EnableMicrophone(1)；SDK 引擎采集上行，848 每 8s 保活
+    private fun startOvtTalk(onEvent: (Boolean, String) -> Unit): Boolean {
+        /** 启动 OVT 对讲控制线程
+         *
+         * :param onEvent: 状态回调
+         * :return: 是否受理
+         */
+        val h = ovtHandle
+        if (h < 0) {
+            onEvent(false, "OVT 会话未就绪")
+            return false
+        }
+        val stop = AtomicBoolean(false)
+        val kaStop = AtomicBoolean(false)
+        talkStop = stop
+        talkKeepaliveStop = kaStop
+        talkActive = true
+        val t = Thread({
+            var started = false
+            try {
+                val gap = System.currentTimeMillis() - lastTalkStopAt
+                if (lastTalkStopAt > 0 && gap in 1 until 1500) Thread.sleep(1500 - gap)
+                val r1 = QiaoanNative.ovtSendUserData(h, ovtPackCmd(848, ByteArray(0)))
+                val r2 = QiaoanNative.ovtEnableMic(h, true)
+                DiagLog.i(TAG, "[乔安] OVT 对讲开讲：848 ret=$r1 EnableMicrophone(1) ret=$r2")
+                if (r1 < 0 || r2 != 0) {
+                    onEvent(false, "对讲开启失败（848=$r1，麦克风=$r2）")
+                    return@Thread
+                }
+                if (stop.get() || stopped) {
+                    runCatching { QiaoanNative.ovtEnableMic(h, false) }
+                    runCatching { QiaoanNative.ovtSendUserData(h, ovtPackCmd(849, ByteArray(0))) }
+                    return@Thread
+                }
+                started = true
+                onEvent(true, "")
+                // 848 保活线程：设备对讲会话约 10s 超时，每 8s 重发防停播
+                Thread({
+                    while (!stopped && !kaStop.get()) {
+                        try {
+                            Thread.sleep(8000)
+                        } catch (e: InterruptedException) {
+                            break
+                        }
+                        if (kaStop.get() || stopped) break
+                        val r = QiaoanNative.ovtSendUserData(h, ovtPackCmd(848, ByteArray(0)))
+                        if (r < 0) DiagLog.w(TAG, "[乔安] OVT 848 保活重发 ret=$r")
+                    }
+                }, "qiaoan-ovt-talk-ka").apply {
+                    isDaemon = true
+                    start()
+                }
+                // 补发 EnableSpeaker：SDK 开关麦克风时会联动把下行输出置 0，保持现场声照常播放
+                try {
+                    Thread.sleep(1500)
+                    if (!stop.get() && !stopped) QiaoanNative.ovtEnableSpeaker(h, true)
+                    Thread.sleep(2500)
+                    if (!stop.get() && !stopped) QiaoanNative.ovtEnableSpeaker(h, true)
+                } catch (e: InterruptedException) {
+                    // 停止流程打断
+                }
+                while (!stop.get() && !stopped) {
+                    try {
+                        Thread.sleep(100)
+                    } catch (e: InterruptedException) {
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                if (!stopped && !stop.get()) {
+                    DiagLog.w(TAG, "[乔安] OVT 对讲异常：${e.message}")
+                    onEvent(false, "对讲异常：${e.message ?: "未知错误"}")
+                }
+            } finally {
+                kaStop.set(true)
+                talkActive = false
+                if (talkStop === stop) talkStop = null
+                if (talkKeepaliveStop === kaStop) talkKeepaliveStop = null
+                if (started) {
+                    val rm = runCatching { QiaoanNative.ovtEnableMic(h, false) }.getOrDefault(-1)
+                    val rc = runCatching { QiaoanNative.ovtSendUserData(h, ovtPackCmd(849, ByteArray(0))) }.getOrDefault(-1)
+                    DiagLog.i(TAG, "[乔安] OVT 对讲停讲：EnableMicrophone(0) ret=$rm 849 ret=$rc")
+                    runCatching {
+                        Thread.sleep(1000)
+                        if (!stopped) QiaoanNative.ovtEnableSpeaker(h, true)
+                    }
+                }
+                lastTalkStopAt = System.currentTimeMillis()
+                onEvent(false, "")
+            }
+        }, "qiaoan-ovt-talk").apply {
+            isDaemon = true
+            start()
+        }
+        talkThread = t
+        return true
+    }
+
+    // 结束对讲（置停止位并等待收尾握手）
+    fun stopTalk() {
+        /** 请求结束乔安对讲并等待线程收尾
+         *
+         * :return: 无
+         */
+        talkKeepaliveStop?.set(true)
+        talkStop?.set(true)
+        val t = talkThread
+        if (t != null && t !== Thread.currentThread()) {
+            runCatching { t.join(1500) }
+        }
+        talkThread = null
+    }
+
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
     fun isStopped(): Boolean = stopped
 
@@ -871,6 +1114,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         if (stopped) return
         stopped = true
         DiagLog.i(TAG, "[乔安] 停止直播会话：${device.name}（${device.deviceId}）")
+        runCatching { stopTalk() }
         // TUTK：先停音频 769 再停流 767，然后关通道/会话
         if (ais.isNotEmpty()) {
             for ((ch, ai) in ais) {
@@ -936,6 +1180,36 @@ object QiaoanLiveManager {
                 throw e
             }
         }
+    }
+
+    /** 开始当前乔安会话的云对讲（仅当会话对应指定设备）。 */
+    fun startTalk(
+        device: AggDevice,
+        onEvent: (Boolean, String) -> Unit,
+        onLevel: (Float) -> Unit,
+    ): Boolean {
+        /** 将启动对讲请求转发给当前直播会话
+         *
+         * :param device: 当前播放设备
+         * :param onEvent: 对讲状态回调
+         * :param onLevel: 麦克风电平回调
+         * :return: 是否受理
+         */
+        val s = synchronized(lock) { session }
+        if (s == null || !s.matches(device.deviceId)) {
+            onEvent(false, "直播会话未就绪")
+            return false
+        }
+        return s.startTalk(onEvent, onLevel)
+    }
+
+    // 结束当前乔安会话的对讲
+    fun stopTalk() {
+        /** 停止当前直播会话的云对讲
+         *
+         * :return: 无
+         */
+        synchronized(lock) { session }?.stopTalk()
     }
 
     /** 停止当前乔安直播会话。 */

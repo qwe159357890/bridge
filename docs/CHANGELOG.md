@@ -24,6 +24,30 @@
 
 ---
 
+## 2026-12-19 · 🎙️ 云对讲上线：爱国者/乔安/和家亲三平台实装（v0.3.069）
+
+**里程碑结论**：按“简单纯粹”定案实现云对讲——对讲只做一件事：采集手机麦克风 → WebRTC APM 降噪/AGC → 发送给摄像头播放；不做本地监听、不自动暂停摄像头下行声音，用户如需安静可手动点底部「静音」（仅影响本机播放）。爱国者、乔安（TUTK+OVT）、和家亲（GST-G360-CM+CM2P-S）已接入，大华/小翼/千里眼入口置灰并提示原因。
+
+### 主要变更
+- **播放器交互**：底部工具栏改为五键竖排等分（复位/隐藏/横屏/静音/对讲）；对讲三态（待机“对讲”→ 开启中“开启中…”琥珀态 12 秒超时兜底 → 对讲中“结束对讲”绿色呼吸态）；对讲中顶部常驻横幅显示红点脉冲、“对讲中”、计时、麦克风电平驱动波形与「结束」；首次点击申请麦克风权限；离开页面/直播断开/出错/返回关闭自动结束并发出结束包；不支持平台置灰并 Toast 原因。
+- **统一采集与降噪（`TalkAudio.kt`）**：48kHz 单声道 AudioRecord → WebRTC APM 采集模式（沿用音频增强档位）→ 增益 → 降采样 8kHz → 按平台帧长编码 G.711 A-law；A-law 编码与 Python `audioop.lin2alaw` 逐样本比对完全一致。
+- **爱国者（`WoseeLive.kt`）**：复用直播 UDP 会话，32818 → 250ms → 818[5][0] 启流，ch5 每 44ms 上行 352B A-law，seq 会话内延续、会话相对毫秒时间戳，退出 849 重发 3 次收尾。
+- **乔安（`QiaoanLive.kt` + `qiaoan_jni.cpp`）**：TUTK 老款走 848/849 起停流 + 每 20ms/160B A-law `avSendAudioData`（JNI 新增桥接与 -20006 缓冲重置，NDK r27c 重编 `libqiaoan_jni.so`）；OVT 新款按官方两步序 `848 + EnableMicrophone(1)`、8 秒 848 保活、延迟补发 `EnableSpeaker` 保持下行播放，采集/编码由 SDK 内部完成。
+- **和家亲（`HejiaqinTalk.kt` + `assets/hejiaqin_invite_tree.json`）**：GST-G360-CM 独立 relay 连接登录+StartLive+BeginAudioTalk，40ms/320B A-law 上行 + 15s Ping + 结束包；老款 CM2P-S 移植 8887 CMCC 全链（登录①→Nonce→登录②→心跳→INVITE→200OK 解析音频媒体块→ACK→RTP PT=8 160B/20ms→BYE），INVITE 模板固化资产并与 Python 生成结果逐字节一致。
+- **适配接口（`AggAdapter.kt`）**：新增 `supportsTalk / startTalk / stopTalk`，三平台适配器接入；`AggLivePlayer` 在离开/断开时先停对讲再停直播。
+
+### 仓库同步锚点（v0.3.069 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.069.apk`，sha256 `8676E640AF570321BEFC86E170BAB853DA8B14BCAA663132855FFA9F0B63F7D8`，95,536,660 字节 |
+| aapt 验证 | `versionCode=3069` / `versionName=0.3.069` |
+| 构建 | `BUILD SUCCESSFUL in 6m 52s` |
+| 验证 | Kotlin 编译通过；A-law 与 Python audioop 逐样本一致；CM2P-S INVITE 模板与 Python 逐字节一致；待真机逐平台复验对讲出声 |
+
+---
+
 ## 2026-12-19 · 🎯 交互细节：消息筛选回顶 + 直播竖屏双击返回（v0.3.068）
 
 ### 修复与优化

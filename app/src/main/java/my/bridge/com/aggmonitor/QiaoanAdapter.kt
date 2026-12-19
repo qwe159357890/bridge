@@ -670,6 +670,26 @@ class QiaoanAdapter : AggAdapter {
         QiaoanLiveManager.stop()
     }
 
+    /** 乔安支持云对讲（TUTK 老款自采上行、OVT 新款走 SDK 麦克风）。 */
+    override fun supportsTalk(context: Context, device: AggDevice): Boolean = true
+
+    /** 开始乔安云对讲。 */
+    override fun startTalk(
+        context: Context,
+        device: AggDevice,
+        onEvent: (Boolean, String) -> Unit,
+        onLevel: (Float) -> Unit,
+    ): Boolean {
+        DiagLog.i(TAG, "[乔安智联] 请求开始云对讲：${device.name}（${device.deviceId}）")
+        return QiaoanLiveManager.startTalk(device, onEvent, onLevel)
+    }
+
+    /** 结束乔安云对讲。 */
+    override fun stopTalk(deviceId: String) {
+        DiagLog.i(TAG, "[乔安智联] 请求结束云对讲：$deviceId")
+        QiaoanLiveManager.stopTalk()
+    }
+
     /**
      * 获取设备直播参数：优先用列表缓存；缺失时重新拉取设备行补齐（UID/密码/P2P 类型）。
      */
