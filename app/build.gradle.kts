@@ -212,8 +212,12 @@ android {
         //      修复“点击后控制栏先隐藏又立刻显示”；
         //   ⑤ QiaoanLiveManager 用 lifecycleLock 串行 start/stop，修复快速关闭重开时
         //      OVT 原生 RtcForappInitiate 与旧会话 ovtTerminate 并发导致 SIGABRT 崩溃。
-        versionCode = 3064
-        versionName = "0.3.064"
+        // v0.3.065：修复横屏返回竖屏后右侧白边与 APP 底部工具栏和系统导航栏重叠：
+        //   根因是隐藏/恢复系统栏后 Compose WindowInsets 残留横屏方向（导航栏 inset 在右侧而非底部）；
+        //   AggMonitorUiState 缓存竖屏真实状态栏/导航栏高度（MainActivity 启动/onResume/onWindowFocusChanged 抓取），
+        //   MainScreen 竖屏直接按缓存高度 padding(top/bottom，左右 0)，不再依赖可能脏掉的 Compose insets。
+        versionCode = 3065
+        versionName = "0.3.065"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

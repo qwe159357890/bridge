@@ -1,5 +1,7 @@
 package my.bridge.com.ui
 
+import android.content.res.Configuration
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -237,19 +242,27 @@ fun MainScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    // 聚合监控直播横屏全屏时系统栏已隐藏：MainScreen 取消系统栏 padding，让播放窗口铺满整个屏幕
+    // 聚合监控直播横屏全屏时系统栏已隐藏：MainScreen 取消系统栏 padding，让播放窗口铺满整个屏幕。
+    // 竖屏正常状态优先使用启动时缓存的真实竖屏 inset，避免横屏隐藏系统栏后 Compose 残留
+    // 横屏方向的导航栏 inset（表现为右侧白边 + 底部工具栏与系统导航栏重叠）。
     val fullscreenPlayer = my.bridge.com.aggmonitor.AggMonitorUiState.fullscreenLandscape
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .then(
-                if (fullscreenPlayer) {
-                    Modifier
-                } else {
-                    Modifier.statusBarsPadding().navigationBarsPadding()
-                },
-            ),
-    ) {
+    val isPortrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    val density = LocalDensity.current.density
+    val cachedTopPx = my.bridge.com.aggmonitor.AggMonitorUiState.portraitTopInsetPx
+    val cachedBottomPx = my.bridge.com.aggmonitor.AggMonitorUiState.portraitBottomInsetPx
+    val rootModifier = modifier
+        .fillMaxSize()
+        .then(
+            when {
+                fullscreenPlayer -> Modifier
+                isPortrait && cachedTopPx > 0 && cachedBottomPx > 0 -> Modifier.padding(
+                    top = (cachedTopPx / density).dp,
+                    bottom = (cachedBottomPx / density).dp,
+                )
+                else -> Modifier.statusBarsPadding().navigationBarsPadding()
+            },
+        )
+    Column(modifier = rootModifier) {
         // 无界面模式（v0.2.51）：锁定态渲染全屏遮挡层，不组合任何页面（页面级资源随组合
         // 销毁自动释放），并吞掉返回键防误触退出。主 WS / 保活 / 组网均不受影响。
         // PIN 自愈（v0.2.52）：连续点 5 次锁图标 → 校验本地 PIN → grantPinUnlock 真正解锁

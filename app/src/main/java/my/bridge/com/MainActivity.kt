@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import dagger.hilt.android.AndroidEntryPoint
 import my.bridge.com.core.ui.theme.BridgeTheme
 import my.bridge.com.keepalive.KeepAlivePrefs
@@ -119,6 +120,44 @@ class MainActivity : ComponentActivity() {
                 MainScreen()
             }
         }
+        // 启动后抓取一次竖屏系统栏高度并缓存（供横屏返回竖屏后稳定布局使用）
+        window.decorView.post { capturePortraitInsets() }
+        window.decorView.postDelayed({ capturePortraitInsets() }, 300)
+    }
+
+    // 缓存竖屏正常状态下的状态栏/导航栏高度（避开横屏隐藏系统栏后的 Compose 旧方向 inset）
+    private fun capturePortraitInsets() {
+        if (resources.configuration.orientation != Configuration.ORIENTATION_PORTRAIT) return
+        if (my.bridge.com.aggmonitor.AggMonitorUiState.fullscreenLandscape) return
+        val decor = window?.decorView ?: return
+        val insets = ViewCompat.getRootWindowInsets(decor) ?: return
+        val status = insets.getInsets(WindowInsetsCompat.Type.statusBars())
+        val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+        val state = my.bridge.com.aggmonitor.AggMonitorUiState
+        if (status.top > 0 && state.portraitTopInsetPx != status.top) {
+            state.portraitTopInsetPx = status.top
+            my.bridge.com.core.common.DiagLog.i(
+                "聚合监控",
+                "[系统栏] 缓存竖屏状态栏高度=${status.top}px",
+            )
+        }
+        if (nav.bottom > 0 && state.portraitBottomInsetPx != nav.bottom) {
+            state.portraitBottomInsetPx = nav.bottom
+            my.bridge.com.core.common.DiagLog.i(
+                "聚合监控",
+                "[系统栏] 缓存竖屏导航栏高度=${nav.bottom}px",
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        window?.decorView?.post { capturePortraitInsets() }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) window?.decorView?.post { capturePortraitInsets() }
     }
 
     /**

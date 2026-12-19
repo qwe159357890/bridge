@@ -104,6 +104,15 @@ object AggMonitorUiState {
 
     /** 直播横屏全屏时置 true：系统状态栏/导航栏已隐藏，MainScreen 取消系统栏 padding 让窗口铺满全屏。 */
     var fullscreenLandscape by mutableStateOf(false)
+
+    /**
+     * 竖屏正常状态下缓存的系统栏高度（像素）。
+     * 横屏隐藏系统栏后再转回竖屏时，Compose WindowInsets 可能残留横屏方向 inset
+     * （导航栏 inset 在右侧而不是底部），导致右侧白边与底部工具栏被系统导航栏遮挡；
+     * 竖屏时直接用缓存值做 root padding，彻底规避该问题。
+     */
+    var portraitTopInsetPx by mutableIntStateOf(0)
+    var portraitBottomInsetPx by mutableIntStateOf(0)
 }
 
 /** 从 Context 逐级解包 Activity（用于监听回到前台时刷新设备在线状态）。 */

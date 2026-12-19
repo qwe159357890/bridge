@@ -22,6 +22,27 @@
 
 ---
 
+## 2026-12-19 · 📐 竖屏系统栏高度缓存修复横屏返回白边与底部重叠（v0.3.065）
+
+针对 v0.3.064 真机复现的「横屏返回竖屏后右侧白边、APP 底部工具栏与系统三键导航重叠，回桌面再进 APP 可消失、再横屏又出现」问题：
+
+- **根因**：横屏直播通过 `WindowInsetsControllerCompat.hide(systemBars())` 隐藏系统栏并让 Compose 收到方向切换后的 WindowInsets；返回竖屏恢复系统栏时，Compose 侧仍残留横屏方向的导航栏 inset（位于右侧而非底部），`requestApplyInsets` 无法可靠纠正，于是右侧出现白边、底部缺失导航栏 padding 与三键重叠。
+- **修复**：改为「缓存竖屏真实 inset + 显式留白」规避旧方向残留：
+  - `MainActivity` 新增 `capturePortraitInsets()`：仅在竖屏且非横屏全屏时读取 `ViewCompat.getRootWindowInsets(decor)` 的 `statusBars().top` 与 `navigationBars().bottom`，写入 `AggMonitorUiState.portraitTopInsetPx / portraitBottomInsetPx`；在 `onCreate`（post + 延迟 300ms）、`onResume`、`onWindowFocusChanged(true)` 时采集。
+  - `MainScreen` 竖屏且缓存值均 > 0 时，根 `Column` 使用 `Modifier.padding(top = 缓存状态栏高度, bottom = 缓存导航栏高度)` 替代 `statusBarsPadding()/navigationBarsPadding()`；横屏全屏（`fullscreenLandscape=true`）仍为 0 padding 铺满全屏；缓存未就绪时回退原 Compose insets。
+
+### 仓库同步锚点（v0.3.065 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.065.apk`，sha256 `2FD5E44B12BDE6A9AD68B82D6244DE8A2A0EB9C0984C4AB473471556DDB20F70`，95,289,802 字节 |
+| aapt 验证 | `versionCode=3065` / `versionName=0.3.065` |
+| 构建 | `BUILD SUCCESSFUL in 3m 41s` |
+| 待办验证 | 用户真机验证：横屏直播→返回竖屏后右侧白边消失、APP 底部工具栏不再与系统三键导航重叠；反复横竖屏切换及回桌面重进均正常 |
+
+---
+
 ## 2026-12-19 · 🛠 直播播放器交互/Insets 修复 + 乔安 OVT 快速重开原生崩溃修复（v0.3.064）
 
 针对 v0.3.063 真机反馈的 6 项问题：
