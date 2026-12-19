@@ -23,6 +23,7 @@ object AggPrefs {
     private const val KEY_ORDER = "platform_order"
     private const val KEY_AUTO_COVER = "auto_cover"
     private const val KEY_AUDIO_ENHANCE = "audio_enhance_level"
+    private const val KEY_REFRESH_THROTTLE_SEC = "refresh_throttle_sec"
     private const val CRED_PREFIX = "cred_"
     private const val KEY_XIAOYI_AUTH_RESET = "xiaoyi_auth_reset_v1"
 
@@ -142,6 +143,15 @@ object AggPrefs {
         sp(context).edit().putBoolean(KEY_AUTO_COVER, enabled).apply()
     }
 
+    /** 读取在线状态刷新节流时长（秒，默认 60，范围 10~600）。 */
+    fun refreshThrottleSec(context: Context): Int =
+        sp(context).getInt(KEY_REFRESH_THROTTLE_SEC, 60).coerceIn(10, 600)
+
+    /** 保存在线状态刷新节流时长（秒，自动夹取到 10~600）。 */
+    fun saveRefreshThrottleSec(context: Context, sec: Int) {
+        sp(context).edit().putInt(KEY_REFRESH_THROTTLE_SEC, sec.coerceIn(10, 600)).apply()
+    }
+
     /** 读取音频增强降噪档位（0=关闭 1=低 2=中 3=高，默认中）。 */
     fun audioEnhanceLevel(context: Context): Int =
         sp(context).getInt(KEY_AUDIO_ENHANCE, AudioEnhanceLevels.MEDIUM)
@@ -151,6 +161,20 @@ object AggPrefs {
     fun saveAudioEnhanceLevel(context: Context, level: Int) {
         val safe = level.coerceIn(AudioEnhanceLevels.OFF, AudioEnhanceLevels.HIGH)
         sp(context).edit().putInt(KEY_AUDIO_ENHANCE, safe).apply()
+    }
+
+    /** 读取指定摄像头的播放音量（0~1，未保存默认 1.0；按平台+设备ID 分开记忆）。 */
+    fun playerVolume(context: Context, platform: AggPlatform, deviceId: String): Float =
+        sp(context).getFloat(
+            "player_volume_${platform.id}_${safeId(deviceId)}",
+            1f,
+        ).coerceIn(0f, 1f)
+
+    /** 保存指定摄像头的播放音量（0~1，按平台+设备ID 分开记忆）。 */
+    fun savePlayerVolume(context: Context, platform: AggPlatform, deviceId: String, volume: Float) {
+        sp(context).edit()
+            .putFloat("player_volume_${platform.id}_${safeId(deviceId)}", volume.coerceIn(0f, 1f))
+            .apply()
     }
 
     /** 封面根目录（filesDir/aggmonitor/covers，不存在则创建）。 */

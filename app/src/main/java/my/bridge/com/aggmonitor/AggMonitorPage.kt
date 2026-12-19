@@ -53,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,6 +93,24 @@ private val BrandBlue = Color(0xFF1A6EE8)
 private val InactiveColor = Color(0xFF8A919F)
 
 /**
+ * 聚合监控全局 UI 状态（对标相册/极空页沉浸范式）。
+ *
+ * immersive=true 时由 MainScreen 隐藏主页顶部 Tab 栏与 APP 底部工具栏；
+ * 进入聚合监控页自动开启，双击返回键退出沉浸重新显示工具栏，再双击返回主页。
+ */
+object AggMonitorUiState {
+    /** 是否处于沉浸模式（进入聚合监控页自动开启）。 */
+    var immersive by mutableStateOf(false)
+}
+
+/** 从 Context 逐级解包 Activity（用于监听回到前台时刷新设备在线状态）。 */
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
  * 「聚合监控」独立页面（主页顶部 Tab id=9，与旧「监控」页完全无关）。
  *
  * P1 功能：
@@ -114,10 +133,13 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
     var filter by rememberSaveable { mutableStateOf(AggPrefs.platformFilter(context)) }
     var showAccounts by remember { mutableStateOf(false) }
-    var showAudioSettings by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var loginPlatform by remember { mutableStateOf<AggPlatform?>(null) }
     var playingDevice by remember { mutableStateOf<AggDevice?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    // 自动截取封面队列（在线设备逐台串行截取；受设置页「自动截取在线设备封面」开关或手动刷新触发）
+    var autoCoverQueue by remember { mutableStateOf<List<AggDevice>>(emptyList()) }
+    var pendingManualCovers by remember { mutableStateOf(false) }
     // 卡片长按菜单弹窗状态（设备信息/查看封面/设置昵称）
     var nicknameDevice by remember { mutableStateOf<AggDevice?>(null) }
     var coverDevice by remember { mutableStateOf<AggDevice?>(null) }
@@ -241,14 +263,63 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
         }
     }
 
-    // 首次进入自动登录已保存凭据的平台（各平台并发、互不阻塞）
+    // 首次进入自动登录已保存凭据的平台（各平台并发、互不阻塞），并自动进入沉浸模式
     LaunchedEffect(Unit) {
+        AggMonitorUiState.immersive = true
         AggMonitorStore.startup(context)
     }
+    // 离开页面时复位沉浸态，避免下次进入残留（与相册页范式一致）
+    DisposableEffect(Unit) {
+        onDispose {
+            AggMonitorUiState.immersive = false
+            DiagLog.i(TAG, "离开聚合监控页，复位沉浸模式")
+        }
+    }
+    // 回到前台时按设置页配置的节流时长刷新设备在线状态，避免长期后台驻留导致卡片显示过期的“在线”
+    DisposableEffect(Unit) {
+        val owner = context.findActivity() as? androidx.lifecycle.LifecycleOwner
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                scope.launch { AggMonitorStore.refreshIfStale(context) }
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
 
-    // 返回键梯子（与旧监控页一致的「再按一次返回主页」体验）
+    // 全平台刷新完成后按设置页开关/手动刷新排队自动截取在线设备封面（对齐 Python _queue_covers）
+    LaunchedEffect(AggMonitorStore.refreshVersion) {
+        val v = AggMonitorStore.refreshVersion
+        if (v <= 0) return@LaunchedEffect
+        val manual = pendingManualCovers
+        pendingManualCovers = false
+        val autoOn = AggPrefs.autoCover(context)
+        if (!manual && !autoOn) return@LaunchedEffect
+        val candidates = AggMonitorStore.devices.values.flatten()
+            .filter { it.online && AggMonitorStore.adapter(it.platform).supportsLive }
+        autoCoverQueue = candidates
+        DiagLog.i(TAG, "封面队列：${if (manual) "手动刷新" else "自动封面"}触发，在线可截取 ${candidates.size} 台")
+    }
+    // 自动封面队列串行驱动：一次只截一台（复用 AggCoverRefresher 覆盖层），播直播时暂停等待
+    LaunchedEffect(autoCoverQueue, coverRefreshDevice, playingDevice) {
+        if (coverRefreshDevice != null || playingDevice != null) return@LaunchedEffect
+        if (autoCoverQueue.isEmpty()) return@LaunchedEffect
+        val next = autoCoverQueue.first()
+        autoCoverQueue = autoCoverQueue.drop(1)
+        val live = AggMonitorStore.devices[next.platform]?.firstOrNull { it.deviceId == next.deviceId }
+        if (live != null && live.online && AggMonitorStore.adapter(live.platform).supportsLive) {
+            DiagLog.i(TAG, "自动截取封面队列开始：${live.platform.label} ${live.name}（${live.deviceId}）")
+            coverRefreshDevice = live
+        }
+    }
+
+    // 返回键梯子：设置页 → 直播覆盖层 → 消息 Tab 切回设备 Tab → 双击退出沉浸 → 双击返回主页
     var lastBackAt by remember { mutableLongStateOf(0L) }
     BackHandler {
+        if (showSettings) {
+            showSettings = false
+            return@BackHandler
+        }
         if (playingDevice != null) {
             playingDevice = null
             return@BackHandler
@@ -257,8 +328,21 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
             currentTab = 0
             return@BackHandler
         }
+        val window = my.bridge.com.ui.BackPressPrefs.homeWindowMs(context)
         val now = System.currentTimeMillis()
-        if (now - lastBackAt < my.bridge.com.ui.BackPressPrefs.homeWindowMs(context)) {
+        if (AggMonitorUiState.immersive) {
+            // 沉浸中：第 1 次提示，窗口内第 2 次退出沉浸（重新显示顶部 Tab 与底部工具栏）
+            if (now - lastBackAt < window) {
+                AggMonitorUiState.immersive = false
+                lastBackAt = 0L
+                DiagLog.i(TAG, "双击返回退出聚合监控沉浸模式")
+            } else {
+                lastBackAt = now
+                Toast.makeText(context, "再按一次退出沉浸模式", Toast.LENGTH_SHORT).show()
+            }
+            return@BackHandler
+        }
+        if (now - lastBackAt < window) {
             onExitToHome()
         } else {
             lastBackAt = now
@@ -288,6 +372,7 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                 IconButton(onClick = {
                     if (!refreshing) {
                         refreshing = true
+                        pendingManualCovers = true
                         DiagLog.i(TAG, "用户点击顶栏刷新：刷新全部平台设备列表")
                         scope.launch {
                             try {
@@ -305,12 +390,12 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                     )
                 }
                 IconButton(onClick = {
-                    DiagLog.i(TAG, "用户打开音频增强设置")
-                    showAudioSettings = true
+                    DiagLog.i(TAG, "用户打开聚合监控设置页")
+                    showSettings = true
                 }) {
                     Icon(
                         Icons.Filled.Settings,
-                        contentDescription = "音频增强设置",
+                        contentDescription = "设置",
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
@@ -327,7 +412,8 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
             }
 
             // 平台筛选芯片（全部 + 六平台；已登录平台显示彩色描边/底色/✓ 高亮）
-            val order = AggPrefs.platformOrder(context)
+            val orderVersion = AggMonitorStore.platformOrderVersion
+            val order = remember(orderVersion) { AggPrefs.platformOrder(context) }
             val snapshots = AggMonitorStore.snapshots
             Row(
                 modifier = Modifier
@@ -401,6 +487,8 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                             val displayName = AggPrefs.displayName(context, dev.platform, dev.deviceId, dev.name)
                             DiagLog.i(TAG, "点击设备卡片：${dev.platform.label} $displayName（${dev.deviceId}，在线=${dev.online}，型号=${dev.model}）")
                             if (AggMonitorStore.adapter(dev.platform).supportsLive) {
+                                // 进入直播强制恢复沉浸，隐藏主页顶部 Tab 与底部工具栏
+                                AggMonitorUiState.immersive = true
                                 playingDevice = dev
                             } else {
                                 Toast.makeText(
@@ -443,11 +531,18 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                 onDone = { coverRefreshDevice = null },
             )
         }
-    }
 
-    // 音频增强设置弹窗（六平台统一降噪强度）
-    if (showAudioSettings) {
-        AudioEnhanceSettingsDialog(context) { showAudioSettings = false }
+        // 设置页覆盖层（移植 Python 客户端设置页）
+        if (showSettings) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(3f)
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                AggSettingsPage(context = context, onBack = { showSettings = false })
+            }
+        }
     }
 
     // 账号面板弹窗
@@ -726,7 +821,8 @@ private fun DeviceListContent(
     onAction: (DeviceMenuAction, AggDevice) -> Unit,
     onRefreshCover: (AggDevice) -> Unit,
 ) {
-    val order = AggPrefs.platformOrder(context)
+    val orderVersion = AggMonitorStore.platformOrderVersion
+    val order = remember(orderVersion) { AggPrefs.platformOrder(context) }
     val devicesMap = AggMonitorStore.devices
     val snapshots = AggMonitorStore.snapshots
     val loading = AggMonitorStore.loadingPlatforms
@@ -1366,7 +1462,8 @@ private fun AccountPanelDialog(
     onLogin: (AggPlatform) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val order = AggPrefs.platformOrder(context)
+    val orderVersion = AggMonitorStore.platformOrderVersion
+    val order = remember(orderVersion) { AggPrefs.platformOrder(context) }
     val snapshots = AggMonitorStore.snapshots
     val loading = AggMonitorStore.loadingPlatforms
 

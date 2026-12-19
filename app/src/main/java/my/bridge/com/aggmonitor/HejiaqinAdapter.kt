@@ -321,14 +321,18 @@ class HejiaqinAdapter : AggAdapter {
         }
         if (out.isEmpty()) {
             // 回退凭据里的默认单设备（如用户已配置 deviceSn）
+            // 注意：andlink 查询失败时在线状态未知，不能写死 online=true（历史问题：
+            // CM2P-S 实际已离线但 andlink 异常时回退成“在线”）；按离线展示并打日志，
+            // 下次刷新/重进页面拿到真实 connected 字段后自动恢复。
             val credSn = AggPrefs.loadCred(context, platform)["deviceSn"].orEmpty()
             if (credSn.isNotBlank()) {
+                DiagLog.w(TAG, "[和家亲] 设备在线状态未知（andlink 不可用），回退默认设备按离线展示：SN=$credSn")
                 out.add(
                     AggDevice(
                         platform = platform,
                         deviceId = credSn,
                         name = AggPrefs.loadCred(context, platform)["nickname"].orEmpty().ifBlank { "和家亲摄像头" },
-                        online = true,
+                        online = false,
                         model = if (credSn == GST_SN) "GST-G360-CM" else "CM2P-S",
                     )
                 )

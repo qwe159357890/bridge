@@ -60,6 +60,25 @@ object AggMonitorStore {
     var started by mutableStateOf(false)
         private set
 
+    /** 最近一次全平台设备列表刷新完成时间（毫秒；用于进入页面/回前台时判断是否需刷新在线状态）。 */
+    private var lastRefreshAt: Long = 0L
+
+    /** 是否已有全平台刷新在执行（主线程状态，防并发重复登录/拉列表）。 */
+    private var refreshingAll: Boolean = false
+
+    /** 全平台设备列表刷新完成版本（每次 startup/refreshAll 完成后自增，驱动自动封面队列）。 */
+    var refreshVersion by mutableIntStateOf(0)
+        private set
+
+    /** 平台排序版本（设置页调整平台顺序后自增，驱动筛选芯片/设备分组/账号面板重组）。 */
+    var platformOrderVersion by mutableIntStateOf(0)
+        private set
+
+    /** 设置页调整平台顺序后调用：通知消费方按新顺序重组。 */
+    fun onPlatformOrderChanged() {
+        platformOrderVersion += 1
+    }
+
     /** 告警消息列表（本地缓存，按时间倒序）。 */
     var messages by mutableStateOf<List<AggMessage>>(emptyList())
         private set
@@ -137,31 +156,70 @@ object AggMonitorStore {
     /** 启动自动登录：各已接入平台并发执行，谁先完成谁先显示，互不阻塞。 */
     suspend fun startup(context: Context) {
         init(context)
-        if (started) return
+        if (started) {
+            // 之前已启动过：回到页面时按节流策略刷新一次在线状态，避免长期停留旧状态
+            refreshIfStale(context)
+            return
+        }
+        if (refreshingAll) return
+        refreshingAll = true
         started = true
         DiagLog.i(TAG, "聚合监控启动：开始并发自动登录六平台（默认账号已预置）")
-        coroutineScope {
-            AggPlatform.entries
-                .filter { !adapters.getValue(it).isPlaceholder }
-                .forEach { p ->
-                    launch { refreshPlatform(context, p) }
-                }
+        try {
+            coroutineScope {
+                AggPlatform.entries
+                    .filter { !adapters.getValue(it).isPlaceholder }
+                    .forEach { p ->
+                        launch { refreshPlatform(context, p) }
+                    }
+            }
+            lastRefreshAt = System.currentTimeMillis()
+            refreshVersion += 1
+            DiagLog.i(TAG, "聚合监控启动：自动登录流程结束（各平台状态=${snapshots.values.joinToString { "${it.platform.label}:${it.state}/${it.message}" }}）")
+        } finally {
+            refreshingAll = false
         }
-        DiagLog.i(TAG, "聚合监控启动：自动登录流程结束（各平台状态=${snapshots.values.joinToString { "${it.platform.label}:${it.state}/${it.message}" }}）")
     }
 
     /** 手动刷新：并发重登并重拉所有已接入平台的设备列表。 */
     suspend fun refreshAll(context: Context) {
         init(context)
+        if (refreshingAll) return
+        refreshingAll = true
         DiagLog.i(TAG, "聚合监控：手动刷新全部平台设备列表")
-        coroutineScope {
-            AggPlatform.entries
-                .filter { !adapters.getValue(it).isPlaceholder }
-                .forEach { p ->
-                    launch { refreshPlatform(context, p) }
-                }
+        try {
+            coroutineScope {
+                AggPlatform.entries
+                    .filter { !adapters.getValue(it).isPlaceholder }
+                    .forEach { p ->
+                        launch { refreshPlatform(context, p) }
+                    }
+            }
+            lastRefreshAt = System.currentTimeMillis()
+            refreshVersion += 1
+            DiagLog.i(TAG, "聚合监控：手动刷新完成（设备总数=${devices.values.sumOf { it.size }}）")
+        } finally {
+            refreshingAll = false
         }
-        DiagLog.i(TAG, "聚合监控：手动刷新完成（设备总数=${devices.values.sumOf { it.size }}）")
+    }
+
+    /**
+     * 按节流间隔按需刷新设备在线状态（进入聚合监控页/从后台回前台时调用）。
+     *
+     * 默认 30 秒内不重复全平台登录刷新，避免频繁切页触发大量云接口请求；
+     * 超过间隔则重新拉取各平台真实在线字段，修正长期驻留导致的过期状态。
+     */
+    suspend fun refreshIfStale(context: Context, minIntervalMs: Long = -1L) {
+        init(context)
+        if (!started || refreshingAll) return
+        val intervalMs = if (minIntervalMs >= 0) minIntervalMs else AggPrefs.refreshThrottleSec(context) * 1000L
+        val now = System.currentTimeMillis()
+        if (now - lastRefreshAt < intervalMs) return
+        DiagLog.i(
+            TAG,
+            "聚合监控：设备在线状态已过期（距上次 ${(now - lastRefreshAt) / 1000}s，节流 ${intervalMs / 1000}s），自动刷新",
+        )
+        refreshAll(context)
     }
 
     /** 对单个平台静默登录并拉取设备列表，完成后更新状态与快照（卡片菜单「刷新状态」也调用）。 */

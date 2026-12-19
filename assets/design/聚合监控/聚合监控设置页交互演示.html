@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>聚合监控 · 设置页交互演示</title>
+<style>
+  :root {
+    --brand: #1a6ee8;
+    --bg: #0b0f14;
+    --text: #1c2430;
+    --muted: #6f7b8a;
+    --line: #e6eaf0;
+    --card: #ffffff;
+    --page: #f4f6fa;
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(circle at 20% 10%, #1b2635 0%, var(--bg) 58%);
+    color: #e8eef7;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 32px;
+    padding: 24px;
+    min-height: 100vh;
+  }
+
+  /* 手机模拟外框 */
+  .phone {
+    position: relative;
+    width: 370px;
+    height: 760px;
+    max-height: calc(100vh - 48px);
+    border-radius: 28px;
+    overflow: hidden;
+    background: var(--page);
+    color: var(--text);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    flex: 0 0 auto;
+    user-select: none;
+  }
+  .phone::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 96px;
+    height: 22px;
+    border-radius: 12px;
+    background: #000;
+    z-index: 20;
+    pointer-events: none;
+  }
+
+  .app-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 40px 12px 10px;
+    background: var(--page);
+  }
+  .back-btn {
+    width: 38px;
+    height: 38px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .back-btn:hover { background: rgba(0, 0, 0, 0.06); }
+  .back-btn svg { width: 22px; height: 22px; fill: currentColor; }
+  .page-title {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+  }
+
+  .scroll {
+    position: absolute;
+    top: 88px;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    overflow-y: auto;
+    padding: 4px 14px 24px;
+  }
+  .scroll::-webkit-scrollbar { width: 4px; }
+  .scroll::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.16); border-radius: 2px; }
+
+  .card {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 2px rgba(16, 30, 54, 0.06);
+    border: 1px solid rgba(226, 232, 240, 0.8);
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .divider {
+    height: 1px;
+    background: var(--line);
+    margin: 8px 0 12px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .row.top { align-items: flex-start; }
+  .grow { flex: 1 1 auto; min-width: 0; }
+  .item-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.35;
+  }
+  .desc {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .desc.small { font-size: 11px; line-height: 1.55; }
+
+  /* 开关 */
+  .switch {
+    position: relative;
+    width: 48px;
+    height: 28px;
+    border-radius: 14px;
+    background: #c9d3df;
+    flex: 0 0 auto;
+    cursor: pointer;
+    transition: background 0.18s ease;
+    border: 0;
+    padding: 0;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    transition: transform 0.18s ease;
+  }
+  .switch.on { background: var(--brand); }
+  .switch.on::after { transform: translateX(20px); }
+
+  /* 步进/上下移按钮 */
+  .step-btn {
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 50%;
+    background: #eef1f6;
+    color: var(--text);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    transition: background 0.15s ease;
+  }
+  .step-btn:hover:not(:disabled) { background: #e0e6ef; }
+  .step-btn:active:not(:disabled) { transform: scale(0.93); }
+  .step-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .step-value {
+    width: 82px;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .pill-btn {
+    border: 0;
+    border-radius: 16px;
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    background: #e8f0ff;
+    color: var(--brand);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease, transform 0.1s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .pill-btn:hover:not(:disabled) { background: #d9e7ff; }
+  .pill-btn:active:not(:disabled) { transform: scale(0.97); }
+  .pill-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .ghost-link {
+    font-size: 13px;
+    color: var(--brand);
+    font-weight: 600;
+    cursor: pointer;
+    flex: 0 0 auto;
+  }
+  .clickable-card-row { cursor: pointer; border-radius: 10px; margin: -4px; padding: 4px; }
+  .clickable-card-row:hover { background: #f7f9fc; }
+
+  .spinner {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 2px solid rgba(26, 110, 232, 0.25);
+    border-top-color: var(--brand);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+  }
+  .plat-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0;
+  }
+  .plat-name {
+    flex: 1 1 auto;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .plat-note {
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  /* 弹窗（音频增强） */
+  .modal-mask {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    background: rgba(8, 14, 22, 0.45);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-mask.show { display: flex; }
+  .modal {
+    width: 100%;
+    background: #fff;
+    border-radius: 18px;
+    padding: 18px 16px 12px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.3);
+    color: var(--text);
+  }
+  .modal-title {
+    font-size: 17px;
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  .radio-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 4px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .radio-row:hover { background: #f5f8fd; }
+  .radio {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid #b7c2d0;
+    position: relative;
+    flex: 0 0 auto;
+  }
+  .radio-row.selected .radio { border-color: var(--brand); }
+  .radio-row.selected .radio::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border-radius: 50%;
+    background: var(--brand);
+  }
+  .radio-label { font-size: 14px; }
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
+  }
+  .modal-actions button {
+    border: 0;
+    background: transparent;
+    color: var(--brand);
+    font-weight: 600;
+    font-size: 13px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .modal-actions button:hover { background: #eef4ff; }
+
+  /* Toast */
+  .toast {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%) scale(0.96);
+    z-index: 40;
+    background: rgba(15, 23, 34, 0.9);
+    color: #fff;
+    font-size: 13px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease, transform 0.16s ease;
+    white-space: nowrap;
+    max-width: 82%;
+    text-align: center;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+
+  /* 右侧说明面板 */
+  .side {
+    width: 360px;
+    max-width: 100%;
+  }
+  .side h1 { font-size: 20px; margin: 0 0 6px; font-weight: 700; }
+  .side .sub { color: #93a1b3; font-size: 12px; line-height: 1.6; margin-bottom: 16px; }
+  .panel {
+    background: rgba(20, 27, 36, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+  }
+  .panel h2 { font-size: 13px; margin: 0 0 10px; color: #cfe0f7; font-weight: 600; }
+  .panel ul { margin: 0; padding-left: 18px; color: #cbd6e4; font-size: 12px; line-height: 1.8; }
+  .panel li b { color: #fff; font-weight: 600; }
+  .log-box {
+    height: 140px;
+    overflow-y: auto;
+    font-size: 11px;
+    line-height: 1.7;
+    color: #9fb3ca;
+    font-variant-numeric: tabular-nums;
+  }
+  .log-box div { border-bottom: 1px dashed rgba(255, 255, 255, 0.06); padding: 2px 0; }
+  .log-box .t { color: #6f8298; margin-right: 6px; }
+  .note { color: #7f8ea1; font-size: 11px; line-height: 1.6; }
+  .reset-demo {
+    margin-top: 8px;
+    background: rgba(26, 110, 232, 0.18);
+    border: 1px solid rgba(26, 110, 232, 0.5);
+    color: #9dc3ff;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .reset-demo:hover { background: rgba(26, 110, 232, 0.3); }
+
+  @media (max-width: 820px) {
+    body { flex-direction: column; padding: 12px; gap: 16px; justify-content: flex-start; }
+    .phone { width: min(370px, 94vw); height: min(760px, 78vh); }
+    .side { width: min(370px, 94vw); }
+  }
+</style>
+</head>
+<body>
+
+<div class="phone">
+  <div class="app-header">
+    <button class="back-btn" id="backBtn" aria-label="返回设备列表">
+      <svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.42-1.41L7.83 13H20v-2z"/></svg>
+    </button>
+    <div class="page-title">设置</div>
+  </div>
+
+  <div class="scroll">
+    <!-- 封面 -->
+    <div class="card">
+      <div class="card-title">封面</div>
+      <div class="divider"></div>
+      <div class="row top">
+        <div class="grow">
+          <div class="item-title">自动截取在线设备封面</div>
+          <div class="desc">
+            启动登录、刷新设备列表后，自动逐台截取在线设备此刻的画面作为卡片封面（每台约 7~10 秒）。
+            关闭后不自动截取，仅手动点「刷新」或卡片上的刷新按钮时截取，卡片继续显示已有封面。
+          </div>
+        </div>
+        <button class="switch" id="autoCoverSwitch" role="switch" aria-checked="false" aria-label="自动截取在线设备封面"></button>
+      </div>
+    </div>
+
+    <!-- 设备在线状态刷新 -->
+    <div class="card">
+      <div class="card-title">设备在线状态刷新</div>
+      <div class="divider"></div>
+      <div class="item-title">在线状态刷新节流时长</div>
+      <div class="desc">
+        再次进入聚合监控页或 App 回到前台时，距上次刷新超过该时长会自动重新拉取各平台真实在线状态，
+        避免长期停留显示过期的「在线」。默认 60 秒，范围 10~600 秒（步进 10 秒）。
+      </div>
+      <div class="row" style="margin-top: 12px;">
+        <button class="step-btn" id="throttleMinus" aria-label="减少节流时长">−</button>
+        <div class="step-value" id="throttleValue">60 秒</div>
+        <button class="step-btn" id="throttlePlus" aria-label="增加节流时长">+</button>
+        <span class="grow"></span>
+        <button class="pill-btn" id="throttleReset" style="display: none;">恢复默认 60 秒</button>
+      </div>
+      <div class="row" style="margin-top: 12px;">
+        <button class="pill-btn" id="refreshNowBtn">
+          <span id="refreshBtnSpinner" class="spinner" style="display: none;"></span>
+          <span id="refreshBtnText">立即刷新</span>
+        </button>
+        <div class="desc small grow" style="margin-top: 0;">
+          点击后立即重新登录并拉取六平台真实在线状态（不受节流时长限制）
+        </div>
+      </div>
+    </div>
+
+    <!-- 音频增强 -->
+    <div class="card">
+      <div class="card-title">音频增强</div>
+      <div class="divider"></div>
+      <div class="row clickable-card-row" id="audioRow">
+        <div class="grow">
+          <div class="item-title">降噪强度</div>
+          <div class="desc" id="audioDesc">六平台统一：当前「中（默认）」；点击调整关闭/低/中/高</div>
+        </div>
+        <div class="ghost-link">调整 ›</div>
+      </div>
+    </div>
+
+    <!-- 平台排序 -->
+    <div class="card">
+      <div class="card-title">平台排序</div>
+      <div class="divider"></div>
+      <div class="desc" style="margin-top: 0;">
+        调整平台在设备列表分组、平台筛选芯片、账号面板中的显示顺序（即时生效并保存）。
+      </div>
+      <div id="platformList" style="margin-top: 8px;"></div>
+      <div style="margin-top: 6px; text-align: right;">
+        <button class="pill-btn" id="orderReset" style="display: none;">恢复默认排序</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 音频增强弹窗 -->
+  <div class="modal-mask" id="audioModal">
+    <div class="modal">
+      <div class="modal-title">音频增强</div>
+      <div class="card-title" style="margin-bottom: 4px;">降噪强度（六平台统一）</div>
+      <div id="audioOptions"></div>
+      <div class="desc small" style="margin-top: 4px;">
+        默认「中」。由 WebRTC APM 统一执行高通滤波、噪声抑制与自动增益；选择「关闭」则完全旁路处理。
+      </div>
+      <div class="modal-actions">
+        <button id="audioDoneBtn">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<!-- 右侧说明与日志 -->
+<div class="side">
+  <h1>聚合监控 · 设置页交互演示</h1>
+  <div class="sub">
+    临时 HTML 原型，对应当前 Android 端 v0.3.062 设置页（AggSettingsPage）的布局与交互；用于确认设置项与「立即刷新」按钮行为。
+  </div>
+
+  <div class="panel">
+    <h2>可体验的设置项</h2>
+    <ul>
+      <li><b>自动截取在线设备封面</b>：开关切换并即时保存（演示用 localStorage）</li>
+      <li><b>在线状态刷新节流时长</b>：− / + 每次 10 秒，默认 60 秒，范围 10~600 秒</li>
+      <li><b>立即刷新</b>：点击后进入刷新中状态，完成后提示（演示延迟约 1.2 秒）</li>
+      <li><b>音频增强</b>：点击行打开降噪强度弹窗，四档单选</li>
+      <li><b>平台排序</b>：↑ / ↓ 交换顺序并即时生效，支持恢复默认排序</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h2>操作日志</h2>
+    <div class="log-box" id="logBox"></div>
+    <button class="reset-demo" id="resetBtn">重置演示状态</button>
+  </div>
+
+  <div class="note">
+    说明：本原型只模拟设置页 UI 与交互逻辑，不连接真实平台接口；「立即刷新」仅演示按钮加载与提示流程。设置项修改会写入浏览器 localStorage，刷新页面后保留。
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var STORAGE = {
+    autoCover: "agg_settings_demo_auto_cover",
+    throttle: "agg_settings_demo_throttle_sec",
+    audio: "agg_settings_demo_audio_level",
+    order: "agg_settings_demo_platform_order"
+  };
+
+  var DEFAULT_ORDER = [
+    { id: "wosee", label: "爱国者", color: "#2F9BFF" },
+    { id: "dahua", label: "大华云联", color: "#E8833A" },
+    { id: "xiaoyi", label: "小翼管家", color: "#34C77B" },
+    { id: "qiaoan", label: "乔安智联", color: "#8B6BF2" },
+    { id: "hejiaqin", label: "和家亲", color: "#00BCD4" },
+    { id: "qly", label: "千里眼", color: "#E85A8A" }
+  ];
+
+  var AUDIO_LEVELS = [
+    { value: 0, label: "关闭" },
+    { value: 1, label: "低" },
+    { value: 2, label: "中（默认）" },
+    { value: 3, label: "高" }
+  ];
+
+  var MIN_THROTTLE = 10;
+  var MAX_THROTTLE = 600;
+  var STEP = 10;
+  var DEFAULT_THROTTLE = 60;
+
+  var state = {
+    autoCover: false,
+    throttleSec: DEFAULT_THROTTLE,
+    audioLevel: 2,
+    order: DEFAULT_ORDER.slice(),
+    refreshing: false,
+    toastTimer: null
+  };
+
+  var autoCoverSwitch = document.getElementById("autoCoverSwitch");
+  var throttleMinus = document.getElementById("throttleMinus");
+  var throttlePlus = document.getElementById("throttlePlus");
+  var throttleValue = document.getElementById("throttleValue");
+  var throttleReset = document.getElementById("throttleReset");
+  var refreshNowBtn = document.getElementById("refreshNowBtn");
+  var refreshBtnText = document.getElementById("refreshBtnText");
+  var refreshBtnSpinner = document.getElementById("refreshBtnSpinner");
+  var audioRow = document.getElementById("audioRow");
+  var audioDesc = document.getElementById("audioDesc");
+  var audioModal = document.getElementById("audioModal");
+  var audioOptions = document.getElementById("audioOptions");
+  var audioDoneBtn = document.getElementById("audioDoneBtn");
+  var platformList = document.getElementById("platformList");
+  var orderReset = document.getElementById("orderReset");
+  var toastEl = document.getElementById("toast");
+  var logBox = document.getElementById("logBox");
+
+  // 安全读取本地存储
+  function readStore(key, fallback) {
+    try {
+      var v = localStorage.getItem(key);
+      return v === null ? fallback : v;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  // 安全写入本地存储
+  function writeStore(key, value) {
+    try { localStorage.setItem(key, String(value)); } catch (e) { /* 忽略 */ }
+  }
+
+  // 记录操作日志
+  function log(message) {
+    var d = new Date();
+    var t = String(d.getHours()).padStart(2, "0") + ":" +
+      String(d.getMinutes()).padStart(2, "0") + ":" +
+      String(d.getSeconds()).padStart(2, "0");
+    var row = document.createElement("div");
+    row.innerHTML = '<span class="t">' + t + '</span>' + message;
+    logBox.appendChild(row);
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+
+  // 显示瞬时提示
+  function showToast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add("show");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(function () {
+      toastEl.classList.remove("show");
+    }, 1100);
+  }
+
+  /* ---------------- 封面开关 ---------------- */
+  function applyAutoCover() {
+    autoCoverSwitch.classList.toggle("on", state.autoCover);
+    autoCoverSwitch.setAttribute("aria-checked", String(state.autoCover));
+  }
+  autoCoverSwitch.addEventListener("click", function () {
+    state.autoCover = !state.autoCover;
+    applyAutoCover();
+    writeStore(STORAGE.autoCover, state.autoCover ? "1" : "0");
+    showToast(state.autoCover ? "已开启自动截取封面" : "已关闭自动截取封面");
+    log("切换「自动截取在线设备封面」→ " + (state.autoCover ? "开" : "关"));
+  });
+
+  /* ---------------- 节流时长 ---------------- */
+  function applyThrottle() {
+    throttleValue.textContent = state.throttleSec + " 秒";
+    throttleMinus.disabled = state.throttleSec <= MIN_THROTTLE;
+    throttlePlus.disabled = state.throttleSec >= MAX_THROTTLE;
+    throttleReset.style.display = state.throttleSec === DEFAULT_THROTTLE ? "none" : "inline-flex";
+  }
+  function setThrottle(next, silent) {
+    next = Math.max(MIN_THROTTLE, Math.min(MAX_THROTTLE, next));
+    if (next === state.throttleSec) return;
+    state.throttleSec = next;
+    applyThrottle();
+    writeStore(STORAGE.throttle, next);
+    if (!silent) {
+      showToast("节流时长 " + next + " 秒");
+      log("调整在线状态刷新节流时长 → " + next + " 秒");
+    }
+  }
+  throttleMinus.addEventListener("click", function () { setThrottle(state.throttleSec - STEP); });
+  throttlePlus.addEventListener("click", function () { setThrottle(state.throttleSec + STEP); });
+  throttleReset.addEventListener("click", function () {
+    setThrottle(DEFAULT_THROTTLE, false);
+    log("恢复默认节流时长 → 60 秒");
+  });
+
+  /* ---------------- 立即刷新 ---------------- */
+  function applyRefreshing() {
+    refreshNowBtn.disabled = state.refreshing;
+    refreshBtnSpinner.style.display = state.refreshing ? "inline-block" : "none";
+    refreshBtnText.textContent = state.refreshing ? "正在刷新…" : "立即刷新";
+  }
+  refreshNowBtn.addEventListener("click", function () {
+    if (state.refreshing) return;
+    state.refreshing = true;
+    applyRefreshing();
+    log("点击「立即刷新」→ 立即触发六平台在线状态刷新（跳过节流等待）");
+    showToast("开始刷新在线状态…");
+    setTimeout(function () {
+      state.refreshing = false;
+      applyRefreshing();
+      showToast("在线状态刷新完成");
+      log("在线状态刷新完成（演示延迟 1.2 秒）");
+    }, 1200);
+  });
+
+  /* ---------------- 音频增强 ---------------- */
+  function applyAudio() {
+    var cur = AUDIO_LEVELS.find(function (x) { return x.value === state.audioLevel; }) || AUDIO_LEVELS[2];
+    audioDesc.textContent = "六平台统一：当前「" + cur.label + "」；点击调整关闭/低/中/高";
+    audioOptions.innerHTML = "";
+    AUDIO_LEVELS.forEach(function (lv) {
+      var row = document.createElement("div");
+      row.className = "radio-row" + (lv.value === state.audioLevel ? " selected" : "");
+      row.innerHTML = '<span class="radio"></span><span class="radio-label">' + lv.label + '</span>';
+      row.addEventListener("click", function () {
+        if (state.audioLevel === lv.value) return;
+        state.audioLevel = lv.value;
+        writeStore(STORAGE.audio, lv.value);
+        applyAudio();
+        showToast("降噪强度：" + lv.label);
+        log("切换降噪强度 → " + lv.label);
+      });
+      audioOptions.appendChild(row);
+    });
+  }
+  audioRow.addEventListener("click", function () {
+    audioModal.classList.add("show");
+    log("打开音频增强设置弹窗");
+  });
+  audioDoneBtn.addEventListener("click", function () {
+    audioModal.classList.remove("show");
+    log("关闭音频增强设置弹窗");
+  });
+  audioModal.addEventListener("click", function (e) {
+    if (e.target === audioModal) {
+      audioModal.classList.remove("show");
+    }
+  });
+
+  /* ---------------- 平台排序 ---------------- */
+  function isDefaultOrder() {
+    return state.order.map(function (p) { return p.id; }).join(",") ===
+      DEFAULT_ORDER.map(function (p) { return p.id; }).join(",");
+  }
+  function applyOrder() {
+    platformList.innerHTML = "";
+    state.order.forEach(function (p, index) {
+      var row = document.createElement("div");
+      row.className = "plat-row";
+
+      var dot = document.createElement("span");
+      dot.className = "dot";
+      dot.style.background = p.color;
+      row.appendChild(dot);
+
+      var name = document.createElement("span");
+      name.className = "plat-name";
+      name.textContent = (index + 1) + ". " + p.label;
+      row.appendChild(name);
+
+      var up = document.createElement("button");
+      up.className = "step-btn";
+      up.textContent = "↑";
+      up.disabled = index === 0;
+      up.setAttribute("aria-label", "上移 " + p.label);
+      up.addEventListener("click", function () { movePlatform(index, -1); });
+      row.appendChild(up);
+
+      var down = document.createElement("button");
+      down.className = "step-btn";
+      down.textContent = "↓";
+      down.disabled = index === state.order.length - 1;
+      down.setAttribute("aria-label", "下移 " + p.label);
+      down.addEventListener("click", function () { movePlatform(index, 1); });
+      row.appendChild(down);
+
+      platformList.appendChild(row);
+    });
+    orderReset.style.display = isDefaultOrder() ? "none" : "inline-flex";
+    writeStore(STORAGE.order, state.order.map(function (p) { return p.id; }).join(","));
+  }
+  function movePlatform(index, delta) {
+    var j = index + delta;
+    if (index < 0 || j < 0 || index >= state.order.length || j >= state.order.length) return;
+    var first = state.order[index].label;
+    var second = state.order[j].label;
+    var tmp = state.order[index];
+    state.order[index] = state.order[j];
+    state.order[j] = tmp;
+    applyOrder();
+    showToast("平台顺序已调整");
+    log("平台排序：" + first + " 与 " + second + " 交换 → " +
+      state.order.map(function (p) { return p.label; }).join(" > "));
+  }
+  orderReset.addEventListener("click", function () {
+    state.order = DEFAULT_ORDER.slice();
+    applyOrder();
+    showToast("已恢复默认平台排序");
+    log("恢复默认平台排序");
+  });
+
+  /* ---------------- 返回与重置 ---------------- */
+  document.getElementById("backBtn").addEventListener("click", function () {
+    showToast("返回设备列表（演示）");
+    log("点击返回：回到设备列表");
+  });
+
+  document.getElementById("resetBtn").addEventListener("click", function () {
+    try {
+      Object.keys(STORAGE).forEach(function (k) { localStorage.removeItem(STORAGE[k]); });
+    } catch (e) { /* 忽略 */ }
+    state.autoCover = false;
+    state.throttleSec = DEFAULT_THROTTLE;
+    state.audioLevel = 2;
+    state.order = DEFAULT_ORDER.slice();
+    state.refreshing = false;
+    audioModal.classList.remove("show");
+    applyAutoCover();
+    applyThrottle();
+    applyAudio();
+    applyOrder();
+    applyRefreshing();
+    logBox.innerHTML = "";
+    showToast("演示已重置");
+    log("演示已重置（已清除本地存储）");
+  });
+
+  /* ---------------- 初始化 ---------------- */
+  state.autoCover = readStore(STORAGE.autoCover, "0") === "1";
+  var savedThrottle = parseInt(readStore(STORAGE.throttle, String(DEFAULT_THROTTLE)), 10);
+  state.throttleSec = isNaN(savedThrottle)
+    ? DEFAULT_THROTTLE : Math.max(MIN_THROTTLE, Math.min(MAX_THROTTLE, savedThrottle));
+  var savedAudio = parseInt(readStore(STORAGE.audio, "2"), 10);
+  state.audioLevel = (savedAudio >= 0 && savedAudio <= 3) ? savedAudio : 2;
+  var savedOrder = readStore(STORAGE.order, "");
+  if (savedOrder) {
+    var ids = savedOrder.split(",");
+    var restored = [];
+    ids.forEach(function (id) {
+      var found = DEFAULT_ORDER.find(function (p) { return p.id === id; });
+      if (found && restored.indexOf(found) === -1) restored.push(found);
+    });
+    DEFAULT_ORDER.forEach(function (p) {
+      if (restored.indexOf(p) === -1) restored.push(p);
+    });
+    state.order = restored;
+  }
+
+  applyAutoCover();
+  applyThrottle();
+  applyAudio();
+  applyOrder();
+  applyRefreshing();
+
+  log("已加载设置页（默认值：自动封面关、节流 60 秒、降噪中）");
+  log("修改任意设置项会即时写入浏览器 localStorage");
+})();
+</script>
+</body>
+</html>

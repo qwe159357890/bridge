@@ -22,6 +22,47 @@
 
 ---
 
+## 2026-12-19 · 🎬 聚合监控沉浸式 + 播放器手势/音量/横屏 + 在线状态修复 + 设置页（v0.3.062）
+
+**一、聚合监控沉浸式模式**
+- 新增 `AggMonitorUiState.immersive`：进入聚合监控页自动隐藏主页顶部 Tab 与 APP 底部工具栏；
+- 返回键梯子：设置页 → 直播播放层 → 消息 Tab 切回设备 Tab → 双击退出沉浸（恢复工具栏）→ 双击返回主页；
+- 点击设备进入直播强制恢复沉浸，直播覆盖层铺满内容区；
+- `MainScreen.kt` 底部工具栏与 `HomePage` 顶部 Tab 栏均接入 `AggMonitorUiState.immersive`。
+
+**二、直播播放器手势 / 音量 / 横屏**
+- `AggLivePlayer.kt`：
+  - 画面数字缩放：双指捏合 1~6x、放大后单指拖动平移（`clampOffset` 限制边界）、双击 1x/2x 切换、底部 −/+ 每次 0.5x 与「复位」按钮；
+  - 音量：底部滑块 0~100% + 静音/取消静音，映射 `ExoPlayer.setVolume`；新增 `AggPrefs.playerVolume/savePlayerVolume` 按平台+设备ID 独立持久化记忆（默认 100%）；
+  - 点屏显隐顶部/底部控制栏，连接成功后 4 秒无操作自动隐藏；返回键优先复位缩放再关闭播放器；
+  - 横竖屏切换：顶栏「横屏/竖屏」按钮调用 `ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE/UNSPECIFIED`，退出直播恢复方向；`AndroidManifest.xml` 的 `MainActivity` 增加 `configChanges=orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize`，避免旋转重建 Activity 中断直播。
+- 交互原型：`assets/design/聚合监控/聚合监控直播播放器交互演示.html`。
+
+**三、和家亲 / 千里眼在线离线状态修复（非状态文件存储问题）**
+- 核查结论：设备在线状态只保存在 `AggMonitorStore.devices` 内存中，无本地状态文件；重装 App 清空 prefs 并重启进程，看起来“自动修好”。
+- 和家亲 `HejiaqinAdapter.listDevices`：andlink 查询失败回退凭据默认设备时原来写死 `online = true`，导致 CM2P-S 实际离线仍显示在线；现改为 `online = false` 并输出“在线状态未知按离线展示”警告日志。
+- 千里眼 `QlyClient.deviceList` 的 `onlineStatus == 1` 映射本身正确；问题在 `AggMonitorStore.startup()` 有 `if (started) return`，进程长期驻留后不再刷新；现增加 `lastRefreshAt` / `refreshingAll` / `refreshVersion`，`startup` 二次进入与 `ON_RESUME` 时调用 `refreshIfStale`，自动刷新六平台真实在线状态。
+
+**四、聚合监控设置页（移植 Python `settings_page.py`）**
+- 新增 `AggSettingsPage.kt`，聚合监控顶栏齿轮按钮改为打开设置页：
+  1. **封面**：「自动截取在线设备封面」开关（默认关）；开启后刷新完成后自动排队逐台截取在线设备封面，手动顶栏刷新也排队（对齐 Python `_queue_covers`），直播播放时暂停队列；关闭时仅手动刷新/卡片刷新按钮触发；
+  2. **设备在线状态刷新**：节流时长设置默认 60 秒，范围 10~600 秒，步进 10 秒，支持「恢复默认 60 秒」；新增「立即刷新」按钮，点击立即调用 `refreshAll` 跳过节流等待，刷新中显示“正在刷新…”并禁用；
+  3. **音频增强**：降噪强度入口（当前档位 + 打开既有弹窗）；
+  4. **平台排序**：上移/下移六平台顺序，即时持久化并通过 `platformOrderVersion` 同步筛选芯片/设备分组/账号面板。
+- 设置页交互原型：`assets/design/聚合监控/聚合监控设置页交互演示.html`；两个聚合监控 HTML 原型已统一归档到 `assets/design/聚合监控/`。
+
+### 仓库同步锚点（v0.3.062 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.062.apk`，sha256 `4478A342C6D2FDB262A344D66DAE9157C1A2240252990B6EE3F6EE8F93A63B75`，95,289,806 字节 |
+| aapt 验证 | `versionCode=3062` / `versionName=0.3.062`，含 `lib/arm64-v8a/libapm_jni.so`、`libqiaoan_jni.so` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.32，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（沉浸式/双击返回、缩放/拖动/音量记忆/横屏、在线状态刷新、设置页各开关） |
+
+---
+
 ## 2026-12-19 · 🎥 乔安双镜头枪机（ch1）一直缓冲修复 + v0.3.060 音频日志核实（v0.3.061）
 
 **一、音频增强 0.3.060 真机日志核实（正常）**：
