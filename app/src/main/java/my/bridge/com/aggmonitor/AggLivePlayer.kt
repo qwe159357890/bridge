@@ -867,10 +867,11 @@ fun AggCoverRefresher(device: AggDevice, title: String, onDone: () -> Unit) {
                 }
             },
         )
-        // 顶部提示胶囊
+        // 底部提示胶囊（避开顶部标题栏与页面 Tab）
         Row(
             modifier = Modifier
-                .padding(top = 16.dp)
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 96.dp)
                 .background(Color(0xCC000000), RoundedCornerShape(16.dp))
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,

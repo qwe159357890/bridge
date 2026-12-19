@@ -92,6 +92,9 @@ object AggMessageWarmer {
     /** 已深度清理的缓存名（队列残留项直接丢弃，防删后又被下回来）。 */
     private val purged = ConcurrentHashMap.newKeySet<String>()
 
+    /** 正在下载中的缓存名（卡片直下与后台预热并发去重，避免同图翻倍下载）。 */
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+
     @Volatile
     private var workerStarted = false
 
@@ -127,15 +130,130 @@ object AggMessageWarmer {
     /** 取预热队列实时统计（纯内存，不查库，可安全在主线程高频调用）。 */
     fun stats(): WarmStats {
         val pending = fastQueue.size + slowQueue.size
+        val total = maxOf(statTotal, statOk + statFail + pending)
         return WarmStats(
             pending = pending,
-            total = statTotal,
+            total = total,
             ok = statOk,
             fail = statFail,
             busy = pending > 0,
             missing = lastMissing,
             perm = permCache,
         )
+    }
+
+    /** 内部：从快/慢队列移除指定缓存名任务并同步扣减计数（清理联动核心）。 */
+    private fun purgeQueued(names: Set<String>): Int {
+        if (names.isEmpty()) return 0
+        var dropped = 0
+        val fastKept = ArrayList<Task>()
+        val fastAll = ArrayList<Task>()
+        fastQueue.drainTo(fastAll)
+        for (t in fastAll) {
+            val n = AggMessageStore.cacheName(t.msg)
+            if (n in names || n in purged) {
+                enqueued.remove(n)
+                statTotal = maxOf(0, statTotal - 1)
+                dropped++
+            } else {
+                fastKept.add(t)
+            }
+        }
+        if (fastKept.isNotEmpty()) fastQueue.addAll(fastKept)
+        val slowKept = ArrayList<Task>()
+        val slowAll = ArrayList<Task>()
+        slowQueue.drainTo(slowAll)
+        for (t in slowAll) {
+            val n = AggMessageStore.cacheName(t.msg)
+            if (n in names || n in purged) {
+                enqueued.remove(n)
+                statTotal = maxOf(0, statTotal - 1)
+                dropped++
+            } else {
+                slowKept.add(t)
+            }
+        }
+        if (slowKept.isNotEmpty()) slowQueue.addAll(slowKept)
+        return dropped
+    }
+
+    /** 内部：清理后重置本轮补图统计（只保留清理后仍排队的任务数，避免旧统计与队列口径错位）。 */
+    private fun resetSessionStats(context: Context) {
+        val pending = fastQueue.size + slowQueue.size + inFlight.size
+        statTotal = pending
+        statOk = 0
+        statFail = 0
+        lastMissing = runCatching { countMissingFiles(context) }.getOrDefault(0)
+    }
+
+    /** 内部：重算当前仍缺失缩略图的真实缺口数（清理后联动刷新统计口径）。 */
+    private fun countMissingFiles(context: Context): Int {
+        var missing = 0
+        for (plat in listOf(
+            AggPlatform.WOSEE, AggPlatform.QIAOAN, AggPlatform.DAHUA,
+            AggPlatform.HEJIAQIN, AggPlatform.XIAOYI,
+        )) {
+            for (did in AggMessageStore.getDevices(context, plat)) {
+                for (m in AggMessageStore.getItems(context, plat, did)) {
+                    if (tooOld(m)) continue
+                    if (!m.hasMediaHint) continue
+                    val name = AggMessageStore.cacheName(m)
+                    if (AggPrefs.msgCacheFile(context, name).exists()) continue
+                    if (AggPrefs.msgBigCacheFile(context, name).exists()) continue
+                    if (AggMessageStore.thumbFailTries(context, name) >= FAIL_LEDGER_MAX_TRIES) continue
+                    missing++
+                }
+            }
+        }
+        return missing
+    }
+
+    /**
+     * 消息卡片直下缩略图（可见卡片立即加载，不必排长队等历史补齐）。
+     *
+     * 与后台预热共用同一套下载/解密/落盘逻辑，并用 inFlight 去重；失败只记本会话
+     * failed（GST 一次失败即记满台账），不污染本轮补齐统计。
+     *
+     * @return true 表示缩略图/大图缓存文件已就绪（可被卡片展示）
+     */
+    fun fetchCardThumb(context: Context, msg: AggMessage): Boolean {
+        if (msg.platform == AggPlatform.QLY || !msg.hasMediaHint) return false
+        appContext = context.applicationContext
+        val ctx = appContext!!
+        val name = AggMessageStore.cacheName(msg)
+        if (name in purged) return false
+        val thumb = AggPrefs.msgCacheFile(ctx, name)
+        if (thumb.exists() && thumb.length() > 0) return true
+        val big = AggPrefs.msgBigCacheFile(ctx, name)
+        if (big.exists() && big.length() > 0) return true
+        if (name in failed) return false
+        if (AggMessageStore.thumbFailTries(ctx, name) >= FAIL_LEDGER_MAX_TRIES) return false
+        if (!inFlight.add(name)) return false
+        try {
+            val outcome = runCatching { downloadTask(ctx, msg, name) }
+                .getOrElse { e ->
+                    DiagLog.w(TAG, "[消息缓存] 卡片直下异常（${msg.platform.label} $name）：${e.message}")
+                    DownloadOutcome(ok = false)
+                }
+            if (outcome.ok) {
+                AggMessageStore.thumbFailClear(ctx, name)
+                refreshPermCache(ctx)
+                return true
+            }
+            if (outcome.retryLater) {
+                // 卡片直下被前台录像抢占：交回预热队列，等 SD 会话空闲后自动重试
+                runCatching { enqueue(ctx, listOf(msg)) }
+            } else {
+                failed.add(name)
+                if (outcome.permanent) {
+                    AggMessageStore.thumbFailRecord(ctx, name, FAIL_LEDGER_MAX_TRIES)
+                    refreshPermCache(ctx, force = true)
+                }
+            }
+            return false
+        } finally {
+            inFlight.remove(name)
+        }
     }
 
     /** 判断某缓存名本会话是否已失败或已深度清理（供卡片停止轮询等待）。 */
@@ -168,6 +286,7 @@ object AggMessageWarmer {
             val tries = AggMessageStore.thumbFailTries(ctx, name)
             if (tries >= FAIL_LEDGER_MAX_TRIES) continue
             if (AggPrefs.msgCacheFile(ctx, name).exists()) continue
+            if (AggPrefs.msgBigCacheFile(ctx, name).exists()) continue
             enqueued.add(name)
             val task = Task(m)
             if (fresh || isFresh(m)) fastQueue.put(task) else slowQueue.put(task)
@@ -201,7 +320,21 @@ object AggMessageWarmer {
                 val ctx = appContext ?: continue
                 val name = AggMessageStore.cacheName(msg)
                 if (name in purged) {
+                    // 深度清理后的队列残留：直接跳过并同步扣减本会话总数，避免“剩多于共”
                     enqueued.remove(name)
+                    statTotal = maxOf(0, statTotal - 1)
+                    continue
+                }
+                // 卡片正在直下同一张图：让行稍后重试，避免同图并发翻倍
+                if (name in inFlight) {
+                    if (task.tries < 20) slowQueue.put(task.copy(tries = task.tries + 1))
+                    Thread.sleep(PACE_MS)
+                    continue
+                }
+                // 卡片直下已判定失败（会话级）：这里同步记一次失败并结束该任务
+                if (name in failed) {
+                    enqueued.remove(name)
+                    statFail++
                     continue
                 }
                 val adapter = AggMonitorStore.adapter(msg.platform)
@@ -214,15 +347,34 @@ object AggMessageWarmer {
                     }
                     DiagLog.w(TAG, "[消息缓存] 缓存下载放弃（乔安适配器长时间未就绪）：${msg.msgId}")
                 }
-                val outcome = runDownloadWithTimeout(ctx, msg, name)
+                val outcome = try {
+                    inFlight.add(name)
+                    runDownloadWithTimeout(ctx, msg, name)
+                } finally {
+                    inFlight.remove(name)
+                }
+                if (name in purged) {
+                    enqueued.remove(name)
+                    statTotal = maxOf(0, statTotal - 1)
+                    continue
+                }
                 if (outcome.ok) {
                     statOk++
+                    enqueued.remove(name)
                     AggMessageStore.thumbFailClear(ctx, name)
                 } else if (outcome.retryLater) {
                     // 被前台事件录像抢占 SD 会话：不记失败台账，回慢队列稍后重试
                     DiagLog.i(TAG, "[消息缓存] 缩略图被前台录像抢占，稍后重试：$name")
-                    if (task.tries < 20) slowQueue.put(task.copy(tries = task.tries + 1))
+                    if (task.tries < 20) {
+                        slowQueue.put(task.copy(tries = task.tries + 1))
+                    } else {
+                        enqueued.remove(name)
+                        failed.add(name)
+                        statFail++
+                        AggMessageStore.thumbFailRecord(ctx, name)
+                    }
                 } else {
+                    enqueued.remove(name)
                     failed.add(name)
                     statFail++
                     AggMessageStore.thumbFailRecord(
@@ -431,13 +583,28 @@ object AggMessageWarmer {
     /** 删除某条消息的失败记录与本地缓存文件（大图窗「重新下载」前调用）。 */
     fun resetForRedownload(context: Context, message: AggMessage) {
         val name = AggMessageStore.cacheName(message)
+        // 先置 purged 阻挡在途旧任务/队列残留回写，待本次下载完成由 finishRedownload 解除
+        purged.add(name)
         failed.remove(name)
         enqueued.remove(name)
-        purged.remove(name)
+        purgeQueued(setOf(name))
         runCatching { AggMessageStore.thumbFailClear(context, name) }
         runCatching { AggPrefs.msgCacheFile(context, name).delete() }
         runCatching { AggPrefs.msgBigCacheFile(context, name).delete() }
         DiagLog.i(TAG, "[消息缓存] 重新下载已清缓存与台账：$name")
+    }
+
+    /** 结束一次手动重新下载（解除阻断标记并同步会话记忆，供列表卡片刷新）。 */
+    fun finishRedownload(context: Context, message: AggMessage, success: Boolean) {
+        val name = AggMessageStore.cacheName(message)
+        purged.remove(name)
+        if (success) {
+            failed.remove(name)
+            runCatching { AggMessageStore.thumbFailClear(context, name) }
+            refreshPermCache(context, force = true)
+        } else {
+            failed.add(name)
+        }
     }
 
     /** 标记一次永久失败（GST 无 SD 卡/无录像一次即定论，供大图自动加载失败时调用）。 */
@@ -461,15 +628,17 @@ object AggMessageWarmer {
             failed.remove(name)
             purged.add(name)
         }
+        val dropped = purgeQueued(hit.toSet())
+        if (hit.isNotEmpty()) resetSessionStats(context)
         refreshPermCache(context, force = true)
         DiagLog.i(
             TAG,
-            "[消息缓存] 台账清理完成：删除消息 $nMsgs 条、台账 ${hit.size} 行、残留缓存 $nFiles 张（最少失败 $minTries 次）",
+            "[消息缓存] 台账清理完成：删除消息 $nMsgs 条、台账 ${hit.size} 行、残留缓存 $nFiles 张、丢弃队列残留 $dropped 项（最少失败 $minTries 次）",
         )
         return PurgeResult(nMsgs, hit.size, nFiles)
     }
 
-    /** 按保留天数深度清理（库行、缓存文件、台账、会话记忆联动，锚点同步抬升）。 */
+    /** 按保留天数深度清理（库行、缓存文件、台账、会话记忆、队列残留五处联动，锚点同步抬升）。 */
     fun deepCleanup(context: Context, days: Int): DeepResult {
         val (nMsgs, names) = AggMessageStore.deleteOlderThan(context, days)
         var nFiles = 0
@@ -482,12 +651,14 @@ object AggMessageWarmer {
             failed.remove(name)
             purged.add(name)
         }
-        if (nMsgs > 0) {
-            statTotal = maxOf(0, statTotal - nMsgs)
-            lastMissing = maxOf(0, lastMissing - nMsgs)
-        }
+        // 关键：清掉队列里已删除消息的残留任务并重置统计，避免“剩 N 张 / 共 M 张”出现 N>M
+        val dropped = purgeQueued(names.toSet())
+        if (nMsgs > 0) resetSessionStats(context)
         refreshPermCache(context, force = true)
-        DiagLog.i(TAG, "[消息缓存] 深度清理完成：删除 ${days} 天前消息 $nMsgs 条、缓存 $nFiles 张（水位线已抬到截止点）")
+        DiagLog.i(
+            TAG,
+            "[消息缓存] 深度清理完成：删除 ${days} 天前消息 $nMsgs 条、缓存 $nFiles 张、丢弃队列残留 $dropped 项、剩余缺口 $lastMissing 张（水位线已抬到截止点）",
+        )
         return DeepResult(nMsgs, nFiles)
     }
 
@@ -515,6 +686,7 @@ object AggMessageWarmer {
                     if (name in enqueued || name in failed) continue
                     if (AggMessageStore.thumbFailTries(ctx, name) >= FAIL_LEDGER_MAX_TRIES) continue
                     if (AggPrefs.msgCacheFile(ctx, name).exists()) continue
+                    if (AggPrefs.msgBigCacheFile(ctx, name).exists()) continue
                     missing.add(m)
                 }
                 missingCount += missing.size
@@ -568,56 +740,78 @@ object AggMessageWarmer {
         val bigFile = AggPrefs.msgBigCacheFile(context, name)
         if (bigFile.exists() && bigFile.length() > 0) return MediaResult(bigFile, "")
         val adapter = AggMonitorStore.adapter(message.platform)
-        var bytes: ByteArray? = null
+        var working = message
         var sameAsThumb = false
         var failReason = ""
-        try {
-            when {
-                message.platform == AggPlatform.HEJIAQIN && GstCloud.isGstSn(message.deviceId) -> {
-                    bytes = adapter.fetchMessageThumbnailBytes(context, message, true)
-                    if (bytes == null || bytes.isEmpty()) {
-                        markPermanentFailure(context, message)
-                        failReason = "未找到该事件对应的 SD 卡缩略图（可能该时段无录像或未插卡）"
+        // 单次尝试：按平台策略取原图字节（失败写 failReason）
+        fun attempt(): ByteArray? {
+            return try {
+                when {
+                    working.platform == AggPlatform.HEJIAQIN && GstCloud.isGstSn(working.deviceId) -> {
+                        sameAsThumb = true
+                        val b = adapter.fetchMessageThumbnailBytes(context, working, true)
+                        if (b == null || b.isEmpty()) {
+                            markPermanentFailure(context, working)
+                            failReason = "未找到该事件对应的 SD 卡缩略图（可能该时段无录像或未插卡）"
+                        }
+                        b
                     }
-                    sameAsThumb = true
-                }
-                message.platform == AggPlatform.QIAOAN -> {
-                    bytes = adapter.fetchMessageThumbnailBytes(context, message, true)
-                    if (bytes == null || bytes.isEmpty()) {
-                        failReason = "签名可能已过期，点「重新下载」重试"
+                    working.platform == AggPlatform.QIAOAN -> {
+                        sameAsThumb = true
+                        val b = adapter.fetchMessageThumbnailBytes(context, working, true)
+                        if (b == null || b.isEmpty()) failReason = "签名已过期，重签后仍无图"
+                        b
                     }
-                    sameAsThumb = true
-                }
-                message.platform == AggPlatform.DAHUA -> {
-                    bytes = adapter.fetchMessageThumbnailBytes(context, message, true)
-                    if (bytes == null || bytes.isEmpty()) {
-                        failReason = "图片解密失败（设备密钥不匹配或加密版本变化）"
+                    working.platform == AggPlatform.DAHUA -> {
+                        sameAsThumb = false
+                        val b = adapter.fetchMessageThumbnailBytes(context, working, true)
+                        if (b == null || b.isEmpty()) failReason = "图片解密失败（设备密钥不匹配或加密版本变化）"
+                        b
                     }
-                    sameAsThumb = false
-                }
-                else -> {
-                    val url = message.imagePath.ifBlank { message.thumbnail }
-                    if (url.isBlank()) {
-                        failReason = "消息未携带图片直链"
-                    } else {
-                        try {
-                            val b = AggHttp.getBytes(
-                                url, mapOf("User-Agent" to "Mozilla/5.0"), AggHttp.trustAllClient,
-                            )
-                            if (b.isNotEmpty()) {
-                                bytes = b
-                            } else {
-                                failReason = "原图下载失败"
+                    else -> {
+                        val url = working.imagePath.ifBlank { working.thumbnail }
+                        if (url.isBlank()) {
+                            failReason = "消息未携带图片直链"
+                            null
+                        } else {
+                            try {
+                                val b = AggHttp.getBytes(
+                                    url, mapOf("User-Agent" to "Mozilla/5.0"), AggHttp.trustAllClient,
+                                )
+                                if (b.isEmpty()) {
+                                    failReason = "原图下载失败"
+                                    null
+                                } else {
+                                    b
+                                }
+                            } catch (e: Exception) {
+                                failReason = classifyMediaFailure(e.message ?: "")
+                                null
                             }
-                        } catch (e: Exception) {
-                            failReason = classifyMediaFailure(e.message ?: "")
                         }
                     }
                 }
+            } catch (e: Exception) {
+                failReason = classifyMediaFailure(e.message ?: "")
+                null
             }
-        } catch (e: Exception) {
-            failReason = classifyMediaFailure(e.message ?: "")
-            bytes = null
+        }
+        var bytes: ByteArray? = attempt()
+        // URL 过期重签一次再取（爱国者/乔安/大华/小翼；与参考端 _fetch_msg_big 对齐并补齐小翼/乔安自动重签）
+        val retryRefresh = setOf(
+            AggPlatform.WOSEE, AggPlatform.QIAOAN, AggPlatform.DAHUA, AggPlatform.XIAOYI,
+        )
+        if ((bytes == null || bytes.isEmpty()) && message.platform in retryRefresh) {
+            val fresh = runCatching { adapter.refreshMessageMedia(context, working) }.getOrNull()
+            if (fresh != null) {
+                working = fresh
+                AggMessageStore.updateItem(
+                    context, message.platform, message.deviceId, message.msgId,
+                    mapOf("thumbnail" to fresh.thumbnail, "image_path" to fresh.imagePath),
+                )
+                failReason = ""
+                bytes = attempt()
+            }
         }
         val data = bytes
         if (data == null || data.isEmpty()) {
@@ -629,10 +823,10 @@ object AggMessageWarmer {
         return try {
             bigFile.parentFile?.mkdirs()
             bigFile.writeBytes(data)
-            if (sameAsThumb) {
-                val thumb = AggPrefs.msgCacheFile(context, name)
-                if (!thumb.exists() || thumb.length() <= 0L) thumb.writeBytes(data)
-            }
+            // 无论平台是否同源，原图成功后同步补写缩略图缓存（缺失或损坏时用原图兜底）
+            val thumb = AggPrefs.msgCacheFile(context, name)
+            val thumbValid = runCatching { hasJpegMagic(thumb) }.getOrDefault(false)
+            if (sameAsThumb || !thumbValid) thumb.writeBytes(data)
             MediaResult(bigFile, "")
         } catch (e: Exception) {
             MediaResult(null, "缓存写入失败：${e.message}")

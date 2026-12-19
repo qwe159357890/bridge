@@ -54,6 +54,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -571,7 +572,11 @@ internal fun MessagesPageContent(context: Context, platformFilter: String) {
 
 /** 内部：把预热器统计翻译为白话补图进度文案。 */
 private fun warmText(s: AggMessageWarmer.WarmStats): String = when {
-    s.busy -> "正在补历史图片：剩 ${s.pending} 张 / 共 ${maxOf(s.missing, s.total)} 张（已好 ${s.ok}，失败 ${s.fail}）"
+    s.busy -> {
+        // 总数始终不小于剩余数，杜绝“剩 2606 / 共 474”的错位展示
+        val total = maxOf(s.pending, s.total, s.ok + s.fail + s.pending)
+        "正在补历史图片：剩 ${s.pending} 张 / 共 $total 张（已好 ${s.ok}，失败 ${s.fail}）"
+    }
     s.fail > 0 -> "后台补图：本轮完成（失败 ${s.fail} 张下会话自动重试；历史累计失败 ${s.perm} 张，满 3 次不再自动重试）"
     s.total > 0 -> if (s.perm > 0) "后台补图：全部完成（另有 ${s.perm} 张历史失败记录）" else "后台补图：全部完成"
     s.missing > 0 -> "后台补图：等待平台就绪后自动开始（缺口 ${s.missing} 张）"
@@ -681,7 +686,7 @@ private fun MessageCard(
     }
 }
 
-/** 告警缩略图：本地缓存优先；未命中入队预热器并轮询点亮（大华显示文字占位）。 */
+/** 告警缩略图：本地缓存优先（缩略图/大图兜底）；未命中可见卡片立即直下，并轮询点亮。 */
 @Composable
 private fun MessageThumb(
     context: Context,
@@ -691,37 +696,51 @@ private fun MessageThumb(
 ) {
     val cacheName = remember(msg.platform, msg.deviceId, msg.msgId) { AggMessageStore.cacheName(msg) }
     val file = remember(cacheName) { AggPrefs.msgCacheFile(context, cacheName) }
+    val bigFile = remember(cacheName) { AggPrefs.msgBigCacheFile(context, cacheName) }
     var bitmap by remember(cacheName) { mutableStateOf<ImageBitmap?>(null) }
     var placeholder by remember(cacheName) { mutableStateOf<String?>(null) }
+    var loading by remember(cacheName) { mutableStateOf(true) }
     LaunchedEffect(cacheName, msg.platform) {
         if (!msg.hasMediaHint) {
             placeholder = "暂无图片"
+            loading = false
             return@LaunchedEffect
         }
-        if (file.exists() && file.length() > 0) {
-            val b = withContext(Dispatchers.IO) { decodeSampledBitmap(file, 480) }
-            if (b != null) {
+        suspend fun tryLoad(): Boolean {
+            for (src in listOf(file, bigFile)) {
+                if (!src.exists() || src.length() <= 0L) continue
+                val b = withContext(Dispatchers.IO) { decodeSampledBitmap(src, 480) } ?: continue
                 bitmap = b.asImageBitmap()
-                return@LaunchedEffect
+                placeholder = null
+                loading = false
+                return true
             }
+            return false
         }
+        if (tryLoad()) return@LaunchedEffect
         val ledgerFull = withContext(Dispatchers.IO) {
             AggMessageStore.thumbFailTries(context, cacheName) >= AggMessageWarmer.FAIL_LEDGER_MAX_TRIES
         }
         if (ledgerFull) placeholder = "图片无法获取"
-        withContext(Dispatchers.IO) { AggMessageWarmer.enqueue(context, listOf(msg)) }
-        // 预热器落盘后 1.2 秒内点亮卡片（与预热链路无感汇合；重新下载落盘后也能自动恢复）
+        loading = true
+        // 可见卡片立即直下（与 Python 卡片线程一致，不必排历史补齐长队）
+        if (!ledgerFull) {
+            val ok = withContext(Dispatchers.IO) { AggMessageWarmer.fetchCardThumb(context, msg) }
+            if (ok && tryLoad()) return@LaunchedEffect
+        }
+        if (tryLoad()) return@LaunchedEffect
+        if (ledgerFull || AggMessageWarmer.isFailed(cacheName)) {
+            placeholder = "图片无法获取"
+            loading = false
+        }
+        // 落盘轮询：后台预热/大图查看/手动重新下载写盘后 0.9 秒内自动点亮恢复
         while (isActive && bitmap == null) {
-            delay(1200)
-            if (file.exists() && file.length() > 0) {
-                val b = withContext(Dispatchers.IO) { decodeSampledBitmap(file, 480) }
-                if (b != null) {
-                    bitmap = b.asImageBitmap()
-                    placeholder = null
-                    break
-                }
+            delay(900)
+            if (tryLoad()) break
+            if (AggMessageWarmer.isFailed(cacheName) || ledgerFull) {
+                placeholder = "图片无法获取"
+                loading = false
             }
-            if (AggMessageWarmer.isFailed(cacheName)) placeholder = "图片无法获取"
         }
     }
     Box(
@@ -747,6 +766,16 @@ private fun MessageThumb(
                 textAlign = TextAlign.Center,
                 lineHeight = 12.sp,
             )
+        } else if (loading) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = Color(0xFF5B6470),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text("加载中", fontSize = 9.sp, color = Color(0xFF7A8492))
+            }
         } else {
             Icon(
                 Icons.Filled.Videocam,
@@ -770,12 +799,15 @@ private fun MessageBigDialog(
     var imageBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var displayFile by remember { mutableStateOf<java.io.File?>(null) }
     var placeholder by remember { mutableStateOf<String?>("正在加载…") }
+    var statusText by remember { mutableStateOf("") }
     var hint by remember { mutableStateOf("") }
     var canSave by remember { mutableStateOf(false) }
-    var origBusy by remember { mutableStateOf(false) }
+    var isOriginal by remember { mutableStateOf(false) }
+    var loadingOriginal by remember { mutableStateOf(false) }
     var redlBusy by remember { mutableStateOf(false) }
     var clipBusy by remember { mutableStateOf(false) }
     var clipProgress by remember { mutableStateOf("") }
+    var clipStartedAt by remember { mutableLongStateOf(0L) }
     var clipFile by remember { mutableStateOf<java.io.File?>(null) }
     val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -784,67 +816,72 @@ private fun MessageBigDialog(
         AggPrefs.messageDisplayName(context, msg.platform, msg.deviceId, msg.nickname).ifBlank { msg.deviceId }
     }
 
-    // 打开即加载：缩略图/原图缓存秒显，需要的平台自动后台取原图
+    // 打开即优先原图：原图缓存秒显；有缩略图先占位预览；任何有图消息自动加载原图并显示可见进度
     LaunchedEffect(msgIn.platform, msgIn.deviceId, msgIn.msgId) {
+        msg = msgIn
         placeholder = "正在加载…"
+        statusText = ""
         hint = ""
         imageBitmap = null
         displayFile = null
         canSave = false
+        isOriginal = false
+        loadingOriginal = false
+        redlBusy = false
         val name = AggMessageStore.cacheName(msgIn)
         val bigFile = AggPrefs.msgBigCacheFile(context, name)
         val thumbFile = AggPrefs.msgCacheFile(context, name)
-        suspend fun showFile(f: java.io.File, original: Boolean) {
-            val bmp = withContext(Dispatchers.IO) { decodeSampledBitmap(f, 4096) }
-            if (bmp != null) {
-                imageBitmap = bmp.asImageBitmap()
-                displayFile = f
-                canSave = true
-                placeholder = null
-                hint = if (!original && (msgIn.platform == AggPlatform.WOSEE || msgIn.platform == AggPlatform.DAHUA)) {
-                    "当前为缩略图，点「查看原图」加载原图"
-                } else {
-                    ""
-                }
-            } else {
-                placeholder = "图片解码失败（缓存文件损坏，点「重新下载」重试）"
-            }
+        suspend fun applyBitmap(f: java.io.File, original: Boolean): Boolean {
+            val bmp = withContext(Dispatchers.IO) { decodeSampledBitmap(f, 4096) } ?: return false
+            imageBitmap = bmp.asImageBitmap()
+            displayFile = f
+            canSave = true
+            isOriginal = original
+            placeholder = null
+            return true
         }
-        when {
-            bigFile.exists() && bigFile.length() > 0 -> {
-                showFile(bigFile, true)
-                return@LaunchedEffect
+        // 1) 原图缓存优先秒显
+        if (bigFile.exists() && bigFile.length() > 0 && applyBitmap(bigFile, true)) {
+            hint = "当前为原图"
+            return@LaunchedEffect
+        }
+        // 2) 缩略图先占位预览（原图在后台继续加载）
+        var thumbShown = false
+        if (thumbFile.exists() && thumbFile.length() > 0 && applyBitmap(thumbFile, false)) {
+            thumbShown = true
+        }
+        if (!msgIn.hasMediaHint) {
+            if (!thumbShown) placeholder = "这条消息没有图片"
+            hint = if (thumbShown) "当前为缩略图" else ""
+            return@LaunchedEffect
+        }
+        // 3) 所有有图消息打开即自动优先加载原图（大华/爱国者同样直接触发，无需再点按钮）
+        loadingOriginal = true
+        statusText = "正在加载原图…"
+        if (thumbShown) {
+            hint = "当前为缩略图 · 正在加载原图…"
+        } else {
+            placeholder = "正在加载原图…"
+        }
+        val res = withContext(Dispatchers.IO) { AggMessageWarmer.fetchBigImage(context, msgIn) }
+        loadingOriginal = false
+        statusText = ""
+        val resFile = res.file
+        if (resFile != null) {
+            if (applyBitmap(resFile, true)) {
+                hint = "当前为原图"
+                // 原图落盘同时会补写缩略图，通知列表刷新卡片
+                if (!thumbShown) onMediaUpdated()
+            } else {
+                placeholder = "原图解码失败（缓存文件损坏，点「重新下载」重试）"
+                hint = ""
             }
-            msgIn.platform == AggPlatform.WOSEE || msgIn.platform == AggPlatform.DAHUA -> {
-                if (thumbFile.exists() && thumbFile.length() > 0) {
-                    showFile(thumbFile, false)
-                    return@LaunchedEffect
-                }
-                val res = withContext(Dispatchers.IO) { AggMessageWarmer.fetchBigImage(context, msgIn) }
-                val resFile = res.file
-                if (resFile != null) showFile(resFile, true) else placeholder = res.reason
-                return@LaunchedEffect
-            }
-            else -> {
-                var thumbShown = false
-                if (thumbFile.exists() && thumbFile.length() > 0) {
-                    val b = withContext(Dispatchers.IO) { decodeSampledBitmap(thumbFile, 4096) }
-                    if (b != null) {
-                        imageBitmap = b.asImageBitmap()
-                        displayFile = thumbFile
-                        canSave = true
-                        placeholder = null
-                        thumbShown = true
-                    }
-                }
-                if (!thumbShown) placeholder = "正在加载…"
-                val res = withContext(Dispatchers.IO) { AggMessageWarmer.fetchBigImage(context, msgIn) }
-                val resFile = res.file
-                if (resFile != null) {
-                    showFile(resFile, true)
-                } else if (!thumbShown) {
-                    placeholder = res.reason
-                }
+        } else {
+            if (thumbShown) {
+                hint = "当前为缩略图 · 原图加载失败：${res.reason}（可点「查看原图」重试）"
+            } else {
+                placeholder = res.reason.ifBlank { "原图加载失败" }
+                hint = ""
             }
         }
     }
@@ -897,14 +934,17 @@ private fun MessageBigDialog(
                     enabled = canSave && displayFile != null,
                 ) { Text("保存原图", color = if (canSave) Color.White else Color(0xFF59616D), fontSize = 12.sp) }
                 if (msg.platform == AggPlatform.WOSEE || msg.platform == AggPlatform.DAHUA) {
+                    val origEnabled = !loadingOriginal && !redlBusy && !isOriginal
                     TextButton(
                         onClick = {
-                            if (origBusy || redlBusy) return@TextButton
-                            origBusy = true
-                            placeholder = "正在下载原图…"
-                            hint = ""
+                            if (!origEnabled) return@TextButton
+                            loadingOriginal = true
+                            statusText = "正在下载原图…"
+                            if (imageBitmap != null) hint = "当前为缩略图 · 正在下载原图…" else placeholder = "正在下载原图…"
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) { AggMessageWarmer.fetchBigImage(context, msg) }
+                                loadingOriginal = false
+                                statusText = ""
                                 val file = res.file
                                 if (file != null) {
                                     val bmp = withContext(Dispatchers.IO) { decodeSampledBitmap(file, 4096) }
@@ -913,53 +953,82 @@ private fun MessageBigDialog(
                                         displayFile = file
                                         canSave = true
                                         placeholder = null
-                                        hint = ""
+                                        isOriginal = true
+                                        hint = "当前为原图"
+                                        Toast.makeText(context, "已加载原图", Toast.LENGTH_SHORT).show()
+                                        onMediaUpdated()
                                     } else {
                                         placeholder = "原图解码失败（缓存文件损坏，点「重新下载」重试）"
+                                        hint = ""
                                     }
                                 } else {
-                                    placeholder = "原图加载失败（${res.reason}）"
+                                    val reason = res.reason.ifBlank { "未知原因" }
+                                    if (imageBitmap != null) {
+                                        hint = "当前为缩略图 · 原图加载失败：$reason（可重试或重新下载）"
+                                    } else {
+                                        placeholder = "原图加载失败：$reason"
+                                        hint = ""
+                                    }
+                                    Toast.makeText(context, "原图加载失败：$reason", Toast.LENGTH_SHORT).show()
                                 }
-                                origBusy = false
                             }
                         },
-                        enabled = !origBusy && !redlBusy,
-                    ) { Text("查看原图", color = Color.White, fontSize = 12.sp) }
+                        enabled = origEnabled,
+                    ) {
+                        val label = when {
+                            isOriginal -> "已显示原图"
+                            loadingOriginal -> "加载原图中…"
+                            else -> "查看原图"
+                        }
+                        Text(
+                            label,
+                            color = if (origEnabled) Color.White else Color(0xFF8A94A3),
+                            fontSize = 12.sp,
+                        )
+                    }
                 }
+                val redlEnabled = !redlBusy && !loadingOriginal
                 TextButton(
                     onClick = {
-                        if (redlBusy || origBusy) return@TextButton
+                        if (!redlEnabled) return@TextButton
                         redlBusy = true
-                        placeholder = "正在重新下载…"
+                        statusText = "正在重新下载…"
                         hint = ""
-                        imageBitmap = null
-                        displayFile = null
-                        canSave = false
+                        if (imageBitmap == null) placeholder = "正在重新下载…"
                         scope.launch {
                             val pair = withContext(Dispatchers.IO) {
                                 AggMessageWarmer.resetForRedownload(context, msg)
                                 var target = msg
-                                val fresh = if (msg.platform == AggPlatform.HEJIAQIN) {
-                                    runCatching { adapter.invalidateMessageThumbnail(context, msg) }
-                                    null
-                                } else {
-                                    runCatching { adapter.refreshMessageMedia(context, msg) }.getOrNull()
+                                var res = AggMessageWarmer.MediaResult(null, "")
+                                try {
+                                    val fresh = if (msg.platform == AggPlatform.HEJIAQIN) {
+                                        runCatching { adapter.invalidateMessageThumbnail(context, msg) }
+                                        // 老款 imageUrl 直链重下；GST 仍走 SD 回放
+                                        runCatching { adapter.refreshMessageMedia(context, msg) }.getOrNull()
+                                    } else {
+                                        runCatching { adapter.refreshMessageMedia(context, msg) }.getOrNull()
+                                    }
+                                    if (fresh != null) {
+                                        target = fresh
+                                        AggMessageStore.updateItem(
+                                            context, msg.platform, msg.deviceId, msg.msgId,
+                                            mapOf("thumbnail" to fresh.thumbnail, "image_path" to fresh.imagePath),
+                                        )
+                                    }
+                                    res = AggMessageWarmer.fetchBigImage(context, target)
+                                } catch (e: Exception) {
+                                    res = AggMessageWarmer.MediaResult(null, "重新下载异常：${e.message}")
+                                } finally {
+                                    AggMessageWarmer.finishRedownload(context, target, res.file != null)
                                 }
-                                if (fresh != null) {
-                                    target = fresh
-                                    AggMessageStore.updateItem(
-                                        context, msg.platform, msg.deviceId, msg.msgId,
-                                        mapOf("thumbnail" to fresh.thumbnail, "image_path" to fresh.imagePath),
-                                    )
-                                }
-                                val res = AggMessageWarmer.fetchBigImage(context, target)
                                 res to target
                             }
                             val (res, target) = pair
                             if (target.thumbnail != msg.thumbnail || target.imagePath != msg.imagePath) {
                                 msg = msg.copy(thumbnail = target.thumbnail, imagePath = target.imagePath)
-                                onMediaUpdated()
                             }
+                            redlBusy = false
+                            statusText = ""
                             val resFile = res.file
                             if (resFile != null) {
                                 val bmp = withContext(Dispatchers.IO) { decodeSampledBitmap(resFile, 4096) }
@@ -968,22 +1037,41 @@ private fun MessageBigDialog(
                                     displayFile = resFile
                                     canSave = true
                                     placeholder = null
+                                    isOriginal = true
+                                    hint = "当前为原图"
+                                    Toast.makeText(context, "重新下载成功", Toast.LENGTH_SHORT).show()
                                 } else {
                                     placeholder = "重新下载完成但解码失败（缓存文件损坏）"
+                                    hint = ""
                                 }
                             } else {
-                                placeholder = "重新下载失败：${res.reason}"
+                                val reason = res.reason.ifBlank { "未知原因" }
+                                if (imageBitmap != null) {
+                                    hint = "重新下载失败：$reason"
+                                } else {
+                                    placeholder = "重新下载失败：$reason"
+                                    hint = ""
+                                }
+                                Toast.makeText(context, "重新下载失败：$reason", Toast.LENGTH_SHORT).show()
                             }
-                            redlBusy = false
+                            // 无论成败都通知列表刷新（成功补写缩略图，失败更新失败态）
+                            onMediaUpdated()
                         }
                     },
-                    enabled = !redlBusy && !origBusy,
-                ) { Text("重新下载", color = if (!redlBusy && !origBusy) Color.White else Color(0xFF59616D), fontSize = 12.sp) }
+                    enabled = redlEnabled,
+                ) {
+                    Text(
+                        if (redlBusy) "重新下载中…" else "重新下载",
+                        color = if (redlEnabled) Color.White else Color(0xFF8A94A3),
+                        fontSize = 12.sp,
+                    )
+                }
                 if (adapter.eventClipReady(msg)) {
                     TextButton(
                         onClick = {
                             if (clipBusy) return@TextButton
                             clipBusy = true
+                            clipStartedAt = System.currentTimeMillis()
                             clipProgress = "拉取中… 0s"
                             DiagLog.i(MSG_TAG, "开始拉取事件录像：${msg.platform.label} ${msg.msgId}")
                             scope.launch {
@@ -1034,16 +1122,66 @@ private fun MessageBigDialog(
                 val bmp = imageBitmap
                 if (bmp != null) {
                     ZoomableImage(bmp)
+                    val busy = loadingOriginal || redlBusy
+                    if (busy) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 18.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xCC1A1F26))
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    statusText.ifBlank { "加载中…" },
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    }
                 } else {
-                    Text(
-                        placeholder ?: "正在加载…",
-                        color = Color(0xFF9AA3AF),
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 20.sp,
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(24.dp),
-                    )
+                    ) {
+                        val busy = loadingOriginal || redlBusy
+                        if (busy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                color = Color(0xFF9AA3AF),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        Text(
+                            statusText.ifBlank { placeholder ?: "正在加载…" },
+                            color = Color(0xFF9AA3AF),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp,
+                        )
+                    }
                 }
+            }
+        }
+    }
+
+    // 事件录像拉取读秒兜底：后台尚未回传进度时按钮也逐秒跳字，避免看似卡死
+    LaunchedEffect(clipBusy, clipStartedAt) {
+        if (!clipBusy) return@LaunchedEffect
+        while (isActive && clipBusy) {
+            delay(1000)
+            if (clipBusy && !clipProgress.contains("/")) {
+                val sec = ((System.currentTimeMillis() - clipStartedAt) / 1000).coerceAtLeast(0)
+                clipProgress = "拉取中… ${sec}s"
             }
         }
     }
