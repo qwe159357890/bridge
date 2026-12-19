@@ -22,6 +22,34 @@
 
 ---
 
+## 2026-12-19 · 🎛 直播播放器底部工具条优化 + 横屏系统栏沉浸（v0.3.063）
+
+按用户确认的 HTML 原型（`assets/design/聚合监控/聚合监控直播播放器交互演示.html`）同步修改：
+
+- **底部工具条**：`AggLivePlayer` 底部仅保留「复位 / 隐藏 / 横屏 / 静音」四个图标+文字按钮：
+  - 复位（`CenterFocusStrong`）：放大后蓝色高亮；
+  - 隐藏（`VisibilityOff`）：点击立即主动收起控制栏，不再只能等待 4 秒自动隐藏；
+  - 横屏（`ScreenRotation`）：横屏时蓝色高亮、文案切为「竖屏」；由顶栏移到底部；
+  - 静音（`VolumeUp/VolumeOff`）：静音时红色高亮、文案切为「取消静音」；
+  - 第二行保留音量滑块 + 百分比；顶栏移除横屏按钮，仅保留返回/标题/音频增强设置/平台标签。
+- **缩放**：移除 −/+ 缩放按钮与固定倍率文字；保留双指捏合 1~6x、双击 1x/2x、放大后单指拖动；放大时顶部显示倍率小提示（`2.0x` 样式），复位/放大倍率 ≤1x 自动隐藏。
+- **横屏系统栏沉浸**：
+  - 横屏播放时通过 `WindowInsetsControllerCompat` 隐藏系统状态栏与底部导航栏（`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`），`AggMonitorUiState.fullscreenLandscape=true` 让 `MainScreen` 取消 `statusBarsPadding/navigationBarsPadding`，窗口真正铺满全屏；
+  - 竖屏时恢复系统状态栏/导航栏；退出直播时恢复 `SCREEN_ORIENTATION_UNSPECIFIED` 与系统栏显示；
+  - 横屏/竖屏按钮改为按 `LocalConfiguration.orientation` 实际方向判断；切回竖屏使用 `SCREEN_ORIENTATION_PORTRAIT` 确保立即转回。
+
+### 仓库同步锚点（v0.3.063 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.063.apk`，sha256 `37C35B78071CA94B17A75AF9FF61318EBD34900A05EAF9D0CBA3176DE2353689`，95,289,802 字节 |
+| aapt 验证 | `versionCode=3063` / `versionName=0.3.063` |
+| 定档文档 | `docs/research/聚合监控集成设计.md`（v1.33，SSOT）；`docs/聚合监控功能进度表.md` 已更新记录 |
+| 真机装机 | 待用户真机验证（底部四按钮样式/隐藏按钮/缩放提示/横屏隐藏系统栏） |
+
+---
+
 ## 2026-12-19 · 🎬 聚合监控沉浸式 + 播放器手势/音量/横屏 + 在线状态修复 + 设置页（v0.3.062）
 
 **一、聚合监控沉浸式模式**

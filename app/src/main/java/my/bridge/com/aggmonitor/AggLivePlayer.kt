@@ -3,6 +3,7 @@ package my.bridge.com.aggmonitor
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.view.LayoutInflater
@@ -13,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,11 +25,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -51,8 +57,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,6 +77,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.CancellationException
@@ -141,9 +152,10 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     var lastVolume by remember(device.deviceId) {
         mutableFloatStateOf(if (initialVolume > 0.001f) initialVolume else 1f)
     }
-    // 横屏播放状态（进入默认竖屏，可点击顶栏切换锁横屏）
+    // 横屏播放状态：以实际屏幕方向为准（点击底部横屏/竖屏按钮切换，退出直播恢复自动旋转）
     val activity = remember(context) { context.findActivity() }
-    var landscape by remember { mutableStateOf(false) }
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     // 播放器随组合创建，离开组合立即释放（设备单路观看流约束）
     val exoPlayer = remember {
@@ -175,14 +187,27 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         )
     }
 
+    // 显示/隐藏系统状态栏与导航栏（横屏沉浸全屏时隐藏，竖屏/退出时恢复）
+    fun applySystemBarsHidden(hidden: Boolean) {
+        val act = activity ?: return
+        val win = act.window ?: return
+        val controller = WindowCompat.getInsetsController(win, win.decorView)
+        if (hidden) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     // 切换横屏/竖屏播放并应用到 Activity（退出直播时恢复系统默认方向）
     fun toggleLandscape() {
-        val next = !landscape
-        landscape = next
+        val next = !isLandscape
         activity?.requestedOrientation = if (next) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         controlsTick++
         DiagLog.i(
@@ -191,10 +216,22 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         )
     }
 
-    // 退出直播时恢复自动旋转方向
+    // 横屏时隐藏系统状态栏/导航栏并扩展窗口；竖屏恢复显示
+    LaunchedEffect(isLandscape) {
+        applySystemBarsHidden(isLandscape)
+        AggMonitorUiState.fullscreenLandscape = isLandscape
+        DiagLog.i(
+            TAG,
+            "直播系统栏：${if (isLandscape) "横屏隐藏系统状态栏/导航栏，窗口扩展全屏" else "竖屏恢复系统状态栏/导航栏"}（${device.platform.label} $title）",
+        )
+    }
+
+    // 退出直播时恢复自动旋转方向与系统栏
     DisposableEffect(Unit) {
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            applySystemBarsHidden(false)
+            AggMonitorUiState.fullscreenLandscape = false
         }
     }
 
@@ -438,8 +475,6 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                         tint = Color.White,
                     )
                 }
-                ControlPill(if (landscape) "竖屏" else "横屏") { toggleLandscape() }
-                Spacer(Modifier.width(6.dp))
                 Text(
                     device.platform.label,
                     color = Color.White,
@@ -451,8 +486,21 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                 Spacer(Modifier.width(10.dp))
             }
         }
+        // 放大倍率提示（替代固定缩放按钮与文字，仅放大后显示）
+        if (scale > MIN_SCALE + 0.01f) {
+            Text(
+                String.format(Locale.US, "%.1fx", scale),
+                color = Color.White,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 56.dp)
+                    .background(Color(0x8C000000), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            )
+        }
         val err = error
-        // 底部控制栏：缩放/复位/静音 + 音量滑块（连接成功且控制栏显示时出现）
+        // 底部控制栏：复位 / 隐藏 / 横屏 / 静音 四个图标按钮 + 音量滑块（连接成功且控制栏显示时出现）
         if (controlsVisible && connected && err == null) {
             Column(
                 modifier = Modifier
@@ -463,27 +511,42 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("缩放", color = Color(0xFFCCCCCC), fontSize = 12.sp)
-                    Spacer(Modifier.width(8.dp))
-                    ZoomButton("−") { applyZoom(scale - 0.5f) }
-                    Text(
-                        String.format(Locale.US, "%.1fx", scale),
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.width(48.dp),
-                    )
-                    ZoomButton("+") { applyZoom(scale + 0.5f) }
-                    Spacer(Modifier.width(6.dp))
-                    ControlPill("复位") {
+                    PlayerToolButton(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Filled.CenterFocusStrong,
+                        label = "复位",
+                        active = scale > MIN_SCALE + 0.01f,
+                    ) {
                         resetTransform()
                         DiagLog.i(TAG, "点击复位画面缩放（${device.platform.label} $title）")
                     }
-                    Spacer(Modifier.weight(1f))
-                    ControlPill(if (volume <= 0.001f) "取消静音" else "静音") {
-                        if (volume <= 0.001f) {
+                    PlayerToolButton(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Filled.VisibilityOff,
+                        label = "隐藏",
+                    ) {
+                        controlsVisible = false
+                        DiagLog.i(TAG, "点击隐藏按钮：主动收起控制栏（${device.platform.label} $title）")
+                    }
+                    PlayerToolButton(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Filled.ScreenRotation,
+                        label = if (isLandscape) "竖屏" else "横屏",
+                        active = isLandscape,
+                    ) {
+                        toggleLandscape()
+                    }
+                    val muted = volume <= 0.001f
+                    PlayerToolButton(
+                        modifier = Modifier.weight(1f),
+                        icon = if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                        label = if (muted) "取消静音" else "静音",
+                        danger = muted,
+                    ) {
+                        if (muted) {
                             volume = lastVolume.coerceAtLeast(0.5f)
                         } else {
                             lastVolume = volume
@@ -497,7 +560,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                         )
                     }
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -568,31 +631,46 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     }
 }
 
-/** 播放器底部圆形缩放按钮（−/+）。 */
+/**
+ * 播放器底部工具按钮（复位 / 隐藏 / 横屏 / 静音）：图标在上、文字在下，
+ * 生效态蓝色高亮（复位放大后、横屏中），静音态红色高亮。
+ */
 @Composable
-private fun ZoomButton(label: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(32.dp)
-            .background(Color(0x33FFFFFF), CircleShape)
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+private fun PlayerToolButton(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    danger: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val bg = when {
+        danger -> Color(0xE0E5484D)
+        active -> Color(0xE01A6EE8)
+        else -> Color(0x1AFFFFFF)
     }
-}
-
-/** 播放器底部胶囊文字按钮（复位 / 静音切换）。 */
-@Composable
-private fun ControlPill(label: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .background(Color(0x33FFFFFF), RoundedCornerShape(14.dp))
+    Column(
+        modifier = modifier
+            .height(52.dp)
+            .background(bg, RoundedCornerShape(12.dp))
             .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center,
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Text(label, color = Color.White, fontSize = 12.sp)
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(21.dp),
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            label,
+            color = Color.White,
+            fontSize = 11.sp,
+            maxLines = 1,
+        )
     }
 }
 

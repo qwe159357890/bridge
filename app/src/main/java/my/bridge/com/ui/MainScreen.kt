@@ -237,11 +237,18 @@ fun MainScreen(modifier: Modifier = Modifier) {
         }
     }
 
+    // 聚合监控直播横屏全屏时系统栏已隐藏：MainScreen 取消系统栏 padding，让播放窗口铺满整个屏幕
+    val fullscreenPlayer = my.bridge.com.aggmonitor.AggMonitorUiState.fullscreenLandscape
     Column(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .then(
+                if (fullscreenPlayer) {
+                    Modifier
+                } else {
+                    Modifier.statusBarsPadding().navigationBarsPadding()
+                },
+            ),
     ) {
         // 无界面模式（v0.2.51）：锁定态渲染全屏遮挡层，不组合任何页面（页面级资源随组合
         // 销毁自动释放），并吞掉返回键防误触退出。主 WS / 保活 / 组网均不受影响。
@@ -399,7 +406,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
         val immichImmersive = selectedBottom == 0 &&
             homeTabOrder.getOrElse(homeTab) { 0 } == 8 &&
             my.bridge.com.immich.ImmichUiState.immersive
-        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive)) {
+        // 聚合监控沉浸（v0.3.062）：进入聚合监控页即隐藏 APP 底部工具栏，双击返回退出沉浸
+        val aggImmersive = selectedBottom == 0 &&
+            homeTabOrder.getOrElse(homeTab) { 0 } == 9 &&
+            my.bridge.com.aggmonitor.AggMonitorUiState.immersive
+        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive)) {
             BridgeBottomBar(
                 selected = selectedBottom,
                 unreadWechat = my.bridge.com.wechat.WechatState.state.unreadTotal,
@@ -499,7 +510,8 @@ fun HomePage(
         // v0.2.67：极空页沉浸时隐藏顶部页面 Tab 栏（回主页 = 极空页内双击返回键）
         // v0.2.167：相册页同款沉浸式（双击时间线切换，ImmichUiState.immersive）
         val isImmersive = (tabOrder.getOrElse(currentTab) { 0 } == 6 && JkUiState.immersive) ||
-            (tabOrder.getOrElse(currentTab) { 0 } == 8 && my.bridge.com.immich.ImmichUiState.immersive)
+            (tabOrder.getOrElse(currentTab) { 0 } == 8 && my.bridge.com.immich.ImmichUiState.immersive) ||
+            (tabOrder.getOrElse(currentTab) { 0 } == 9 && my.bridge.com.aggmonitor.AggMonitorUiState.immersive)
         if (!isImmersive) {
             BridgeTabRow(
                 // titles 已按显示顺序解析好（自定义名/默认名）

@@ -101,6 +101,9 @@ private val InactiveColor = Color(0xFF8A919F)
 object AggMonitorUiState {
     /** 是否处于沉浸模式（进入聚合监控页自动开启）。 */
     var immersive by mutableStateOf(false)
+
+    /** 直播横屏全屏时置 true：系统状态栏/导航栏已隐藏，MainScreen 取消系统栏 padding 让窗口铺满全屏。 */
+    var fullscreenLandscape by mutableStateOf(false)
 }
 
 /** 从 Context 逐级解包 Activity（用于监听回到前台时刷新设备在线状态）。 */
