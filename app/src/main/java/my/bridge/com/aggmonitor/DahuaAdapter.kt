@@ -353,27 +353,53 @@ class DahuaAdapter : AggAdapter {
         return rows
     }
 
-    /** 拉取告警：messagePage 全局 feed 按设备归位并增量过滤。 */
+    /**
+     * 拉取大华告警：messagePage 全局 feed 单次分页 + 按行内 deviceId 分组归位。
+     *
+     * 增量规则（对齐参考项目 dahua_adapter.alarm_messages）：每设备独立锚点水位线，
+     * 行 createTime <= 水位线或命中 last_mid 即标该设备完成；整页都老于最小水位线或
+     * 不足一页退出；结束后逐设备回调 onDevice 并更新锚点。
+     */
     override fun fetchMessages(
         context: Context,
         devices: List<AggDevice>,
-        sinceTs: (String) -> Long,
-    ): List<AggMessage> {
-        if (devices.isEmpty()) return emptyList()
+        anchor: (String) -> Pair<String, Long>?,
+        onDevice: (String, List<AggMessage>) -> Unit,
+        onlyDeviceId: String?,
+    ): Int {
+        purgeMisfiled(context)
+        ensureGatewaySession(context)
+        var devs = devices.map { it.deviceId }.filter { it.isNotBlank() }
+        if (!onlyDeviceId.isNullOrBlank()) {
+            devs = listOf(onlyDeviceId)
+        } else if (devs.isEmpty()) {
+            devs = try {
+                listDevices(context).map { it.deviceId }
+            } catch (e: Exception) {
+                DiagLog.w(TAG, "[大华云联] 告警拉取：设备列表失败：${e.message}")
+                emptyList()
+            }
+        }
+        if (devs.isEmpty()) return 0
         val now = System.currentTimeMillis() / 1000
         val starts = mutableMapOf<String, Long>()
-        for (d in devices) {
-            starts[d.deviceId] = sinceTs(d.deviceId).let { if (it > 0) it else now - 7 * 86400 }
+        val lastMids = mutableMapOf<String, String>()
+        for (did in devs) {
+            val last = anchor(did)
+            lastMids[did] = last?.first.orEmpty()
+            starts[did] = last?.second?.takeIf { it > 0 } ?: (now - 7 * 86400)
         }
         val minStart = starts.values.minOrNull() ?: (now - 7 * 86400)
         val days = (((now - minStart) / 86400).toInt() + 1).coerceIn(7, 90)
-        val out = mutableListOf<AggMessage>()
-        DiagLog.i(TAG, "[大华云联] 开始拉取告警：目标设备 ${starts.size} 台（${starts.keys.joinToString("、")}）")
         val zone = ZoneId.systemDefault()
         val timeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         val done = mutableMapOf<String, Boolean>()
+        val deviceTop = mutableMapOf<String, AggMessage>()
+        val devBatch = mutableMapOf<String, MutableList<AggMessage>>()
         val limit = 30
         var page = 1
+        var totalAdded = 0
+        DiagLog.i(TAG, "[大华云联] 开始拉取告警：目标设备 ${starts.size} 台（${starts.keys.joinToString("、")}）")
         while (page <= 50 && !starts.keys.all { done[it] == true }) {
             val rows = messagePage(page, limit, days)
             if (rows.length() == 0) break
@@ -382,7 +408,7 @@ class DahuaAdapter : AggAdapter {
                 val row = rows.optJSONObject(i) ?: continue
                 val rdev = row.optString("deviceId")
                 if (!starts.containsKey(rdev) || done[rdev] == true) continue
-                val ts = row.optLong("createTime", 0) / 1000
+                val ts = row.optLong("createTime", 0L) / 1000
                 newestTs = maxOf(newestTs, ts)
                 if (ts <= (starts[rdev] ?: 0L)) {
                     done[rdev] = true
@@ -402,26 +428,142 @@ class DahuaAdapter : AggAdapter {
                 val tsStr = Instant.ofEpochSecond(ts).atZone(zone).toLocalDateTime().format(timeFmt)
                 val mid = row.optString("id").ifBlank { row.optString("alarmId") }
                 if (mid.isBlank()) continue
-                out.add(
-                    AggMessage(
-                        platform = platform,
-                        deviceId = rdev,
-                        msgId = mid,
-                        startTs = ts,
-                        startTime = tsStr,
-                        tag = row.optString("alarmType"),
-                        tagName = row.optString("alarmTypeStr").ifBlank { row.optString("alarmType") },
-                        thumbnail = thumb,
-                        nickname = row.optString("deviceName"),
-                    )
+                val item = AggMessage(
+                    platform = platform,
+                    deviceId = rdev,
+                    msgId = mid,
+                    startTs = ts,
+                    startTime = tsStr,
+                    tag = row.optString("alarmType"),
+                    tagName = row.optString("alarmTypeStr").ifBlank { row.optString("alarmType") },
+                    thumbnail = thumb,
+                    nickname = row.optString("deviceName"),
+                    imagePath = jpg,
+                    messageId = row.optString("messageId"),
+                    channel = row.optString("channelName"),
+                    statusStr = row.optString("statusStr"),
                 )
+                devBatch.getOrPut(rdev) { mutableListOf() }.add(item)
+                val top = deviceTop[rdev]
+                if (top == null || ts > top.startTs) deviceTop[rdev] = item
+                if (mid == lastMids[rdev]) done[rdev] = true
             }
             if (newestTs <= minStart) break
             if (rows.length() < limit) break
             page += 1
         }
-        DiagLog.i(TAG, "[大华云联] 告警拉取完成：${out.size} 条（翻页 $page 页）")
-        return out
+        for (did in devs) {
+            val batch = devBatch[did].orEmpty()
+            if (batch.isEmpty()) continue
+            val ordered = batch.sortedWith(compareByDescending<AggMessage> { it.startTs }.thenBy { it.msgId })
+            totalAdded += AggMessageStore.addItems(context, platform, did, ordered)
+            onDevice(did, ordered)
+            val top = deviceTop[did]
+            if (top != null && top.startTs >= (starts[did] ?: 0L)) {
+                AggMessageStore.setLastComplete(context, platform, did, top.msgId, top.startTs)
+                DiagLog.i(TAG, "[大华云联] 锚点更新：设备=$did msg=${top.msgId} ts=${top.startTs}")
+            }
+        }
+        DiagLog.i(TAG, "[大华云联] 告警拉取完成：新增 $totalAdded 条（翻页 $page 页）")
+        return totalAdded
+    }
+
+    /**
+     * 错位自愈：删除 device_id 与媒体 URL 内嵌 SN（/7_msgpic/<SN>_img/）不符的历史行。
+     *
+     * 幂等，每轮拉取前跑一遍（对齐参考项目 _purge_misfiled）。
+     */
+    private fun purgeMisfiled(context: Context): Int {
+        var removed = 0
+        try {
+            val regex = Regex("/7_msgpic/([A-Za-z0-9]+)_img/")
+            AggMessageStore.getDevices(context, platform).forEach { did ->
+                AggMessageStore.getItems(context, platform, did).forEach { m ->
+                    val match = regex.find(m.thumbnail)
+                    val sn = match?.groupValues?.getOrNull(1)
+                    if (sn != null && sn != did) {
+                        if (AggMessageStore.deleteItem(context, platform, did, m.msgId)) removed++
+                    }
+                }
+            }
+            if (removed > 0) DiagLog.w(TAG, "[大华云联] 消息错位行自愈：删除 $removed 条")
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "[大华云联] 错位行自愈失败（不影响拉取）：${e.message}")
+        }
+        return removed
+    }
+
+    /**
+     * 大华告警图片获取：下载原字节后按 DHAV/HSEncrypt 解密为明文 JPEG。
+     *
+     * 列表缩略图优先我 qcif 小图（约 6KB），原图档优先 `_0.jpg` 大图；两者都只是 URL 不同，
+     * 解密算法一致（密钥 = 设备 SN 二级派生，纯本地完成，无需 token/服务端协商）。
+     *
+     * @param big true=原图档，false=列表缩略图
+     */
+    override fun fetchMessageThumbnailBytes(context: Context, message: AggMessage, big: Boolean): ByteArray? {
+        val url = if (big) {
+            message.imagePath.ifBlank { message.thumbnail }
+        } else {
+            message.thumbnail.ifBlank { message.imagePath }
+        }
+        if (url.isBlank()) return null
+        return try {
+            val raw = AggHttp.getBytes(
+                url,
+                mapOf("User-Agent" to "okhttp/4.9.3"),
+                AggHttp.trustAllClient,
+            )
+            if (raw.isEmpty()) {
+                DiagLog.w(TAG, "[大华云联] 告警图片下载为空：${message.msgId}（big=$big）")
+                null
+            } else if (DahuaDhavDecrypt.isJpeg(raw)) {
+                raw
+            } else {
+                DahuaDhavDecrypt.decrypt(raw, message.deviceId).also {
+                    if (it == null) {
+                        DiagLog.w(
+                            TAG,
+                            "[大华云联] 告警图片解密失败：${message.msgId}（SN=${message.deviceId}，${raw.size}B，big=$big）",
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "[大华云联] 告警图片下载失败：${message.msgId}（big=$big）${e.message}")
+            null
+        }
+    }
+
+    /** 媒体重签：经 alarmMessage/info/<message_id> 取新签名 URL 并回写本地存储。 */
+    override fun refreshMessageMedia(context: Context, message: AggMessage): AggMessage? {
+        val mid = message.messageId
+        if (mid.isBlank()) return null
+        return try {
+            ensureGatewaySession(context)
+            val r = callGateway("GET", "/gateway//messagecenter/alarmMessage/info/$mid")
+            val data = r.optJSONObject("data") ?: JSONObject()
+            val urls = data.optJSONArray("origPictureUrls") ?: JSONArray()
+            var jpg = ""
+            var thumb = ""
+            for (j in 0 until urls.length()) {
+                val u = urls.optString(j)
+                if (u.lowercase().contains(".jpg")) {
+                    if (jpg.isBlank()) jpg = u
+                    if (u.lowercase().contains("thumb_qcif") && thumb.isBlank()) thumb = u
+                }
+            }
+            if (jpg.isBlank()) return null
+            val finalThumb = thumb.ifBlank { jpg }
+            AggMessageStore.updateItem(
+                context, platform, message.deviceId, message.msgId,
+                mapOf("thumbnail" to finalThumb, "image_path" to jpg),
+            )
+            message.copy(thumbnail = finalThumb, imagePath = jpg)
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "[大华云联] 媒体重签失败：${message.msgId} ${e.message}")
+            null
+        }
     }
 
     companion object {

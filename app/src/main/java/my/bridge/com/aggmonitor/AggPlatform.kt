@@ -68,7 +68,12 @@ data class AggDevice(
     val p2pType: Int = 0,
 )
 
-/** 统一告警消息模型（六平台共用同一结构，字段对齐参考项目消息页）。 */
+/**
+ * 统一告警消息模型（六平台共用同一结构，字段对齐参考项目消息页）。
+ *
+ * 除展示字段外保留各平台私有字段（message_id / _salt / _efile / v_start / v_end 等），
+ * 落库时整体序列化为 JSON，保证媒体重签、解密与事件录像所需信息不丢失。
+ */
 data class AggMessage(
     val platform: AggPlatform,
     val deviceId: String,
@@ -79,7 +84,86 @@ data class AggMessage(
     val tagName: String,
     val thumbnail: String = "",
     val nickname: String = "",
-)
+    /** 原图直链（爱国者 image_path / 大华 _0.jpg / 乔安同 thumbnail 等）。 */
+    val imagePath: String = "",
+    /** 媒体重签用消息 ID（大华 messageId / 小翼 message_id）。 */
+    val messageId: String = "",
+    /** 类型图标直链（可选）。 */
+    val tagIcon: String = "",
+    /** 通道名（大华 channelName）。 */
+    val channel: String = "",
+    /** 处理状态文字（大华 statusStr）。 */
+    val statusStr: String = "",
+    /** 乔安解密盐（devicePwd / p2pPwd，内部字段不展示）。 */
+    val salt: String = "",
+    /** 乔安 event_file 文件名（内部字段，判断 _enc 与取报警 Unix 秒）。 */
+    val efile: String = "",
+    /** 和家亲事件录像起止毫秒（老款来自告警条目，GST 来自事件起止）。 */
+    val vStart: Long = 0L,
+    val vEnd: Long = 0L,
+) {
+
+    /** 是否携带可尝试下载的图片线索（直链或平台特殊媒体）。 */
+    val hasMediaHint: Boolean
+        get() = thumbnail.isNotBlank() || imagePath.isNotBlank() ||
+            (platform == AggPlatform.QIAOAN && (salt.isNotBlank() || efile.isNotBlank())) ||
+            (platform == AggPlatform.HEJIAQIN && deviceId == GstCloud.GST_SN)
+
+    /** 序列化为完整 JSON（字段名与参考项目消息字典保持一致，便于落库恢复）。 */
+    fun toJson(): String = org.json.JSONObject().apply {
+        put("platform", platform.id)
+        put("device_id", deviceId)
+        put("msg_id", msgId)
+        put("start_ts", startTs)
+        put("start_time", startTime)
+        put("tag", tag)
+        put("tag_name", tagName)
+        put("thumbnail", thumbnail)
+        put("nickname", nickname)
+        put("image_path", imagePath)
+        put("message_id", messageId)
+        put("tag_icon", tagIcon)
+        put("channel", channel)
+        put("status_str", statusStr)
+        put("_salt", salt)
+        put("_efile", efile)
+        put("v_start", vStart)
+        put("v_end", vEnd)
+    }.toString()
+
+    companion object {
+        /** 从落库 JSON 还原消息（解析失败返回 null，由调用方跳过坏行）。 */
+        fun fromJson(
+            platform: AggPlatform,
+            deviceIdFallback: String,
+            msgIdFallback: String,
+            startTsFallback: Long,
+            json: String,
+        ): AggMessage? = runCatching {
+            val o = org.json.JSONObject(json)
+            AggMessage(
+                platform = AggPlatform.fromId(o.optString("platform")) ?: platform,
+                deviceId = o.optString("device_id").ifBlank { deviceIdFallback },
+                msgId = o.optString("msg_id").ifBlank { msgIdFallback },
+                startTs = o.optLong("start_ts", startTsFallback),
+                startTime = o.optString("start_time"),
+                tag = o.optString("tag"),
+                tagName = o.optString("tag_name"),
+                thumbnail = o.optString("thumbnail"),
+                nickname = o.optString("nickname"),
+                imagePath = o.optString("image_path"),
+                messageId = o.optString("message_id"),
+                tagIcon = o.optString("tag_icon"),
+                channel = o.optString("channel"),
+                statusStr = o.optString("status_str"),
+                salt = o.optString("_salt"),
+                efile = o.optString("_efile"),
+                vStart = o.optLong("v_start", 0L),
+                vEnd = o.optLong("v_end", 0L),
+            )
+        }.getOrNull()
+    }
+}
 
 /** 直播播放类型。 */
 enum class AggLiveKind {

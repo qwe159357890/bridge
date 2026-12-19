@@ -152,7 +152,21 @@ class GstLocalTsServer(private val buffer: GstStreamBuffer) {
  * 音频 PTS = 音频首帧 PTS + (AAC 帧序号 - 1) * 11520（1024 样本 @8kHz = 128ms，含编码前置延迟补偿）；
  * PAT/PMT 每 0.5 秒重复下发，保证后接入播放器及时拿到节目表。
  */
-class GstTsMuxer(private val buffer: GstStreamBuffer, private val videoH264: Boolean = false) {
+class GstTsMuxer(
+    private val buffer: GstStreamBuffer?,
+    private val videoH264: Boolean = false,
+    private val sink: ((ByteArray) -> Unit)? = null,
+) {
+
+    /** 输出一段复用后的 TS 字节（本地直播进缓冲；事件录像写文件）。 */
+    private fun emit(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        if (sink != null) {
+            sink.invoke(bytes)
+        } else {
+            buffer?.add(bytes)
+        }
+    }
 
     @Volatile
     var audioEnabled: Boolean = true
@@ -346,7 +360,7 @@ class GstTsMuxer(private val buffer: GstStreamBuffer, private val videoH264: Boo
             if (used <= 0) break
         }
         ccMap[pid] = cc
-        buffer.add(out.toByteArray())
+        emit(out.toByteArray())
     }
 
     /** 按间隔发送 PAT/PMT（force=true 立即发送）。 */
@@ -369,7 +383,7 @@ class GstTsMuxer(private val buffer: GstStreamBuffer, private val videoH264: Boo
             ccMap[pid] = (cc + 1) and 0x0F
             out.write(pkt)
         }
-        buffer.add(out.toByteArray())
+        emit(out.toByteArray())
     }
 
     /** 按首个关键帧基准把 relay f6 毫秒时间戳换算为输出 90kHz PTS。 */

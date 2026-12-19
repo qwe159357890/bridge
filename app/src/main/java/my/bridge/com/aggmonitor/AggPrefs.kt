@@ -193,9 +193,67 @@ object AggPrefs {
     fun thumbDir(context: Context): File =
         File(context.applicationContext.filesDir, "aggmonitor/thumbs").apply { mkdirs() }
 
-    /** 取指定告警消息缩略图缓存文件（不保证已存在）。 */
-    fun thumbFile(context: Context, platform: AggPlatform, msgId: String): File =
-        File(thumbDir(context), "${platform.id}_${safeId(msgId)}.jpg")
+    /** 告警事件录像剪辑缓存目录（filesDir/aggmonitor/clips）。 */
+    fun clipDir(context: Context): File =
+        File(context.applicationContext.filesDir, "aggmonitor/clips").apply { mkdirs() }
+
+    /** 取指定告警消息缩略图缓存文件（按统一缓存名，与预热器/台账同构）。 */
+    fun msgCacheFile(context: Context, cacheName: String): File =
+        File(thumbDir(context), "$cacheName.jpg")
+
+    /** 取指定告警消息原图缓存文件（_big.jpg，缩略图同源或独立原图档）。 */
+    fun msgBigCacheFile(context: Context, cacheName: String): File =
+        File(thumbDir(context), "${cacheName}_big.jpg")
+
+    // ---- 消息页筛选记忆（对齐参考项目 state.json 的 msg_filter_dev / msg_filter_type） ----
+
+    /** 读取上次记住的消息设备筛选（格式 平台标识:设备ID；空串表示全部设备）。 */
+    fun messageFilterDev(context: Context): String =
+        sp(context).getString("msg_filter_dev", "") ?: ""
+
+    /** 保存消息设备筛选。 */
+    fun saveMessageFilterDev(context: Context, value: String) {
+        sp(context).edit().putString("msg_filter_dev", value).apply()
+    }
+
+    /** 读取上次记住的消息类型筛选（tag；空串表示全部类型）。 */
+    fun messageFilterType(context: Context): String =
+        sp(context).getString("msg_filter_type", "") ?: ""
+
+    /** 保存消息类型筛选。 */
+    fun saveMessageFilterType(context: Context, value: String) {
+        sp(context).edit().putString("msg_filter_type", value).apply()
+    }
+
+    /**
+     * 消息列表显示名：自定义昵称优先，乔安双镜头按 uid#0/uid#1 去缀合并，其余回退原名。
+     */
+    fun messageDisplayName(
+        context: Context,
+        platform: AggPlatform,
+        deviceId: String,
+        original: String,
+    ): String {
+        // 乔安双镜头昵称合并：昵称键为 uid#0（球机）/ uid#1（枪机），消息 device_id 为裸 uid
+        if (platform == AggPlatform.QIAOAN) {
+            val base = deviceId.substringBefore("#")
+            val n0 = nickname(context, platform, "$base#0")
+            val n1 = nickname(context, platform, "$base#1")
+            if (n0.isNotBlank() || n1.isNotBlank()) {
+                val strip = { x: String -> Regex("[\\-\\s_]*(球机|枪机)$").replace(x, "") }
+                val s0 = strip(n0)
+                val s1 = strip(n1)
+                return when {
+                    n0.isNotBlank() && n1.isNotBlank() ->
+                        if (s0 == s1) s0 else "${s0.ifBlank { n0 }}/${s1.ifBlank { n1 }}"
+                    s0.isNotBlank() -> s0
+                    s1.isNotBlank() -> s1
+                    else -> n0.ifBlank { n1 }
+                }
+            }
+        }
+        return displayName(context, platform, deviceId, original)
+    }
 
     // ---- 自定义设备昵称（对齐参考项目 nicknames.py：键 = 平台 + 稳定设备标识） ----
 

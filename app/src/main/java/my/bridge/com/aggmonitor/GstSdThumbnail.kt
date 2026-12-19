@@ -17,6 +17,9 @@ import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "聚合监控[GST]"
 
+/** GST 后台缩略图被前台事件录像抢占时抛出的可重试异常（不记失败台账）。 */
+class GstBgCancelledException : RuntimeException("GST 后台缩略图被前台事件录像抢占")
+
 /**
  * GST-G360-CM SD 卡远程回放截取缩略图（移植自参考项目 gst_sd_remote.fetch_thumbnail）。
  *
@@ -28,8 +31,27 @@ object GstSdThumbnail {
     /** SD 回放收到的一帧视频（ts 为帧绝对毫秒时间戳，payload 为 HEVC AnnexB 帧）。 */
     private data class SdFrame(val ts: Long, val payload: ByteArray)
 
-    /** 全局串行锁：同一设备并发回放会被拒绝（start_play:false），缩略图生成必须串行执行。 */
-    private val sdLock = Any()
+    /** 全局串行锁：同一设备并发回放会被拒绝（start_play:false），缩略图与事件录像必须共用串行执行。 */
+    internal val sdLock = Any()
+
+    /** 事件录像抢占比特：前台点看录像时置位，后台缩略图回放循环检测到后主动让出会话。 */
+    @Volatile
+    private var bgCancelRequested = false
+
+    /** 前台请求抢占 SD 回放会话（事件录像即将进入串行锁）。 */
+    internal fun requestBgCancel() {
+        bgCancelRequested = true
+    }
+
+    /** 清除抢占标记（拿到串行锁或录像结束后调用）。 */
+    internal fun clearBgCancel() {
+        bgCancelRequested = false
+    }
+
+    /** 清除某事件的失败标记（手动重新下载时调用；当前失败定论由预热器持久台账负责）。 */
+    fun invalidate(msgId: String) {
+        DiagLog.i(TAG, "[GST] 清除事件缩略图失败标记：$msgId")
+    }
 
     /**
      * 为一条 GST 告警消息生成缩略图 JPEG 字节（阻塞调用，需在 IO 线程执行）。
@@ -38,6 +60,7 @@ object GstSdThumbnail {
      * HEVC 解码选中帧 → 转 JPEG → 停止回放并断开连接。
      */
     fun fetch(context: Context, message: AggMessage): ByteArray = synchronized(sdLock) {
+        if (bgCancelRequested) throw GstBgCancelledException()
         val (targetMs, endMs) = GstCloud.resolveEventRange(context, message)
         if (targetMs <= 0) throw IllegalStateException("GST 事件时间无效")
         DiagLog.i(
@@ -87,6 +110,7 @@ object GstSdThumbnail {
             var lastPing = t0
             var lastRx = 0L
             while (System.currentTimeMillis() - t0 < 8000) {
+                if (bgCancelRequested) throw GstBgCancelledException()
                 val now = System.currentTimeMillis()
                 if (now - lastPing >= 15000) {
                     runCatching { GstRelay.send(sock, GstRelay.buildPingFrame()) }

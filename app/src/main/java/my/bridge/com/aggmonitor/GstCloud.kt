@@ -441,8 +441,8 @@ object GstCloud {
             }
             val endMs = te?.optLong("endTime", 0L)?.takeIf { it > 0 }
                 ?: e.optLong("endTime", 0L)
-            @Suppress("UNUSED_VARIABLE")
-            val realEndHint = if (endMs <= startMs) startMs + 30000 else endMs
+            // 真实结束时间（recently/list 的 endTime 常等于触发当秒）：用于事件录像起止与缓存命名
+            val realEnd = if (endMs <= startMs) startMs + 30000 else endMs
             val etype = e.optString("eventType").toIntOrNull() ?: e.optInt("eventType", 0)
             val (tag, tagName) = eventTypeTag(etype)
             val msgId = e.optString("eventId").ifBlank { "gst_${startMs}_$etype" }
@@ -457,6 +457,8 @@ object GstCloud {
                     tagName = tagName,
                     thumbnail = "",
                     nickname = deviceName.ifBlank { "和家亲摄像头" },
+                    vStart = startMs,
+                    vEnd = realEnd,
                 )
             )
         }

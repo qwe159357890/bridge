@@ -503,34 +503,67 @@ class HejiaqinAdapter : AggAdapter {
         return AggCrypto.b64(mac.doFinal(stringToSign.toByteArray(Charsets.UTF_8)))
     }
 
-    /** 拉取告警：按天逐日调用 getAlarmList（服务端按天索引），增量过滤。 */
+    /**
+     * 拉取和家亲告警：老款按天逐日调用 getAlarmList，GST 走 nhe 云端事件接口。
+     *
+     * 对齐参考项目 hejiaqin_adapter.alarm_messages：每设备独立锚点 last_ts（首次近 7 天），
+     * 只保留比水位线新的消息，批次有内容即落库/回调并更新锚点。
+     */
     override fun fetchMessages(
         context: Context,
         devices: List<AggDevice>,
-        sinceTs: (String) -> Long,
-    ): List<AggMessage> {
-        if (devices.isEmpty()) return emptyList()
-        ensureSession(context)
-        val out = mutableListOf<AggMessage>()
+        anchor: (String) -> Pair<String, Long>?,
+        onDevice: (String, List<AggMessage>) -> Unit,
+        onlyDeviceId: String?,
+    ): Int {
+        var devs = devices
+        if (devs.isEmpty()) {
+            devs = try {
+                listDevices(context)
+            } catch (e: Exception) {
+                DiagLog.w(TAG, "[和家亲] 告警拉取：设备列表失败 ${e.message}")
+                emptyList()
+            }
+        }
+        if (!onlyDeviceId.isNullOrBlank()) {
+            val found = devs.firstOrNull { it.deviceId == onlyDeviceId }
+            devs = listOf(found ?: AggDevice(platform, onlyDeviceId, if (GstCloud.isGstSn(onlyDeviceId)) "GST-G360-CM" else "和家亲摄像头", true))
+        }
+        if (devs.isEmpty()) return 0
+        val needCloud = devs.any { !GstCloud.isGstSn(it.deviceId) }
+        if (needCloud) ensureSession(context)
+        var totalAdded = 0
         val nowSec = System.currentTimeMillis() / 1000
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
-        for (dev in devices) {
-            if (isGstDevice(dev)) {
-                val anchor = sinceTs(dev.deviceId).let { if (it > 0) it else nowSec - 7 * 86400 }
-                DiagLog.i(TAG, "[和家亲] GST 设备告警走 nhe 事件接口：${dev.name}（SN=${dev.deviceId}）水位线=$anchor")
-                try {
-                    val gstMsgs = GstCloud.fetchGstAlarms(context, dev.deviceId, dev.name, anchor)
-                    out.addAll(gstMsgs)
-                    DiagLog.i(TAG, "[和家亲] GST 告警拉取完成：${dev.name} 新增 ${gstMsgs.size} 条")
+        val timeFmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        for (dev in devs) {
+            val last = anchor(dev.deviceId)
+            val lastTs = last?.second ?: 0L
+            if (GstCloud.isGstSn(dev.deviceId)) {
+                DiagLog.i(TAG, "[和家亲] GST 设备告警走 nhe 事件接口：${dev.name}（SN=${dev.deviceId}）水位线=$lastTs")
+                val gstMsgs = try {
+                    GstCloud.fetchGstAlarms(context, dev.deviceId, dev.name, lastTs)
                 } catch (e: Exception) {
                     DiagLog.e(TAG, "[和家亲] GST 告警拉取失败（${dev.name}）：${e.message}", e)
+                    emptyList()
+                }
+                if (gstMsgs.isNotEmpty()) {
+                    val ordered = gstMsgs.sortedWith(compareByDescending<AggMessage> { it.startTs }.thenBy { it.msgId })
+                    totalAdded += AggMessageStore.addItems(context, platform, dev.deviceId, ordered)
+                    onDevice(dev.deviceId, ordered)
+                    val top = ordered.first()
+                    if (lastTs <= 0 || top.startTs >= lastTs) {
+                        AggMessageStore.setLastComplete(context, platform, dev.deviceId, top.msgId, top.startTs)
+                        DiagLog.i(TAG, "[和家亲] GST 锚点更新：设备=${dev.deviceId} msg=${top.msgId} ts=${top.startTs}")
+                    }
                 }
                 continue
             }
-            val anchor = sinceTs(dev.deviceId).let { if (it > 0) it else nowSec - 7 * 86400 }
-            DiagLog.i(TAG, "[和家亲] 开始拉取告警：${dev.name}（SN=${dev.deviceId}）水位线=$anchor")
-            var day = java.time.Instant.ofEpochSecond(anchor).atZone(zone).toLocalDate()
+            val anchorTs = if (lastTs > 0) lastTs else nowSec - 7 * 86400
+            DiagLog.i(TAG, "[和家亲] 开始拉取告警：${dev.name}（SN=${dev.deviceId}）水位线=$lastTs 起始=$anchorTs")
+            val batch = mutableListOf<AggMessage>()
+            var day = java.time.Instant.ofEpochSecond(anchorTs).atZone(zone).toLocalDate()
             while (!day.isAfter(today)) {
                 val from = day.atStartOfDay(zone).toInstant().toEpochMilli()
                 val to = from + 86400000L - 1
@@ -559,9 +592,9 @@ class HejiaqinAdapter : AggAdapter {
                         val arr = d.optJSONArray("data") ?: JSONArray()
                         for (i in 0 until arr.length()) {
                             val a = arr.optJSONObject(i) ?: continue
-                            val tsSec = (a.optLong("alarmTime", 0) / 1000).toInt().toLong()
+                            val tsSec = a.optLong("alarmTime", 0L) / 1000
                             if (tsSec <= 0) continue
-                            if (tsSec <= anchor) continue
+                            if (lastTs > 0 && tsSec <= lastTs) continue
                             val alarmId = a.optString("alarmId")
                             val atype = a.optString("alarmType")
                             val (tag, tagName) = when (atype) {
@@ -569,18 +602,20 @@ class HejiaqinAdapter : AggAdapter {
                                 "VOICE" -> "sound" to "声音侦测"
                                 else -> "hejiaqin_${atype.ifBlank { "other" }}" to atype.ifBlank { "告警" }
                             }
-                            out.add(
+                            batch.add(
                                 AggMessage(
                                     platform = platform,
                                     deviceId = dev.deviceId,
                                     msgId = alarmId.ifBlank { "hjq_${tsSec}" },
                                     startTs = tsSec,
-                                    startTime = java.time.Instant.ofEpochSecond(tsSec).atZone(zone).toLocalDateTime()
-                                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
+                                    startTime = java.time.Instant.ofEpochSecond(tsSec).atZone(zone).toLocalDateTime().format(timeFmt),
                                     tag = tag,
                                     tagName = tagName,
                                     thumbnail = a.optString("imageUrl"),
                                     nickname = dev.name,
+                                    messageId = alarmId,
+                                    vStart = a.optLong("vStartTime", 0L),
+                                    vEnd = a.optLong("vEndTime", 0L),
                                 )
                             )
                         }
@@ -592,19 +627,66 @@ class HejiaqinAdapter : AggAdapter {
                 }
                 day = day.plusDays(1)
             }
+            if (batch.isNotEmpty()) {
+                val ordered = batch.sortedWith(compareByDescending<AggMessage> { it.startTs }.thenBy { it.msgId })
+                totalAdded += AggMessageStore.addItems(context, platform, dev.deviceId, ordered)
+                onDevice(dev.deviceId, ordered)
+                val top = ordered.first()
+                if (lastTs <= 0 || top.startTs >= lastTs) {
+                    AggMessageStore.setLastComplete(context, platform, dev.deviceId, top.msgId, top.startTs)
+                    DiagLog.i(TAG, "[和家亲] 锚点更新：设备=${dev.deviceId} msg=${top.msgId} ts=${top.startTs}")
+                }
+            }
         }
-        DiagLog.i(TAG, "[和家亲] 告警拉取 ${out.size} 条")
-        return out
+        DiagLog.i(TAG, "[和家亲] 告警拉取完成：新增 $totalAdded 条")
+        return totalAdded
     }
 
-    /** GST 告警缩略图：云端缩略图接口持续 38054，改走 SD 卡远程回放截帧生成 JPEG。 */
-    override fun fetchMessageThumbnail(context: Context, message: AggMessage): ByteArray? {
+    /** 平台特殊媒体：GST 走 SD 卡远程回放截帧（云端缩略图接口持续 38054），老款返回 null 走直链。 */
+    override fun fetchMessageThumbnailBytes(context: Context, message: AggMessage, big: Boolean): ByteArray? {
         if (message.platform != platform || !GstCloud.isGstSn(message.deviceId)) return null
         DiagLog.i(TAG, "[和家亲] GST 告警缩略图生成：event=${message.msgId}（${message.startTime}）")
         val bytes = GstSdThumbnail.fetch(context, message)
         DiagLog.i(TAG, "[和家亲] GST 告警缩略图已生成：event=${message.msgId} 大小=${bytes.size}B")
         return bytes
     }
+
+    /** 清除 GST 事件缩略图负缓存（手动重新下载时强制重拉）。 */
+    override fun invalidateMessageThumbnail(context: Context, message: AggMessage) {
+        if (GstCloud.isGstSn(message.deviceId)) {
+            GstSdThumbnail.invalidate(message.msgId)
+            DiagLog.i(TAG, "[和家亲] 已清除 GST 缩略图负缓存：${message.msgId}")
+        }
+    }
+
+    /** 事件录像可看性：GST 任意事件可尝试 SD 回放；老款 CM2P-S 需消息自带事件起止时段。 */
+    override fun eventClipReady(message: AggMessage): Boolean {
+        if (message.platform != platform) return false
+        if (GstCloud.isGstSn(message.deviceId)) return true
+        return message.vStart > 0 && message.vEnd > message.vStart
+    }
+
+    /** 拉取事件录像：GST 走 relay SD 回放；老款 CM2P-S 走区域 DCS 卡回放链路（本地 TS 播放）。 */
+    override fun fetchEventClip(
+        context: Context,
+        message: AggMessage,
+        progress: ((Double, Double) -> Unit)?,
+    ): Pair<java.io.File?, String> {
+        if (!eventClipReady(message)) return null to "该告警缺少可回放的录像时段信息"
+        if (GstCloud.isGstSn(message.deviceId)) return GstClipRecorder.fetch(context, message, progress)
+        return try {
+            ensureSession(context)
+            val user = synchronized(lock) { username }.ifBlank { savedUsername(context) }
+            val (jwt, dcs) = jwtFor(context, message.deviceId)
+            HejiaqinOldClipRecorder.fetch(context, jwt, dcs, message.deviceId, user, message, progress)
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "[和家亲] 老款事件录像鉴权失败：${e.message}")
+            null to "拉取事件录像失败：${e.message}"
+        }
+    }
+
+    /** 媒体重签：老款直链长期有效无需重签；GST 由文件缓存失效后走 SD 回放重拉。 */
+    override fun refreshMessageMedia(context: Context, message: AggMessage): AggMessage? = null
 
     companion object {
         private const val BASE_LOGIN = "https://base.hjq.komect.com"

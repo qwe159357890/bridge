@@ -1,16 +1,19 @@
 package my.bridge.com.aggmonitor
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import my.bridge.com.core.common.DiagLog
-import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "聚合监控"
@@ -79,59 +82,87 @@ object AggMonitorStore {
         platformOrderVersion += 1
     }
 
-    /** 告警消息列表（本地缓存，按时间倒序）。 */
+    /** 告警消息全量本地列表（按时间倒序；消息页本地先行加载/增量重载用）。 */
     var messages by mutableStateOf<List<AggMessage>>(emptyList())
         private set
 
-    /** 告警消息是否正在同步。 */
+    /** 告警消息是否正在同步（页面同步或轮询同步任一进行中）。 */
     var messagesLoading by mutableStateOf(false)
         private set
 
-    /** 告警消息是否已完成过首轮加载（避免重复拉起）。 */
-    private var messagesLoaded = false
+    /** 本地消息数据版本号：每批消息落库/清理后自增，驱动消息页重新从本地加载。 */
+    var messageRevision by mutableIntStateOf(0)
+        private set
 
-    /** 缩略图失败负缓存（键=平台_msgId，值=失败时间毫秒；5 分钟内不重复重试，避免 SD 回放空打）。 */
-    private val thumbNegCache = ConcurrentHashMap<String, Long>()
+    /** 轮询发现新告警时的应用内横幅文案（null=当前无横幅）。 */
+    var alertBanner by mutableStateOf<String?>(null)
+        private set
 
-    /**
-     * 确保某条告警的缩略图已落盘（本地缓存优先；平台特殊逻辑优先，其次按 thumbnail URL 下载）。
-     *
-     * GST 事件走 SD 回放截帧（HejiaqinAdapter.fetchMessageThumbnail）；失败进入 5 分钟负缓存。
-     */
-    suspend fun ensureThumbnail(context: Context, msg: AggMessage): File? = withContext(Dispatchers.IO) {
-        val file = AggPrefs.thumbFile(context, msg.platform, msg.msgId)
-        if (file.exists() && file.length() > 0) return@withContext file
-        val negKey = "${msg.platform.id}_${msg.msgId}"
-        val now = System.currentTimeMillis()
-        if (now - (thumbNegCache[negKey] ?: 0L) < 300_000L) return@withContext null
-        try {
-            val adapter = AggMonitorStore.adapter(msg.platform)
-            val bytes = adapter.fetchMessageThumbnail(context, msg)
-                ?: if (msg.thumbnail.isNotBlank()) {
-                    AggHttp.getBytes(
-                        msg.thumbnail,
-                        mapOf("User-Agent" to "okhttp/4.9.3"),
-                        AggHttp.trustAllClient,
-                    )
-                } else {
-                    null
-                }
-            if (bytes != null && bytes.isNotEmpty()) {
-                file.parentFile?.mkdirs()
-                file.writeBytes(bytes)
-                thumbNegCache.remove(negKey)
-                DiagLog.i(TAG, "缩略图已缓存：${msg.platform.label} ${msg.msgId}（${bytes.size}B）")
-                file
-            } else {
-                thumbNegCache[negKey] = now
-                DiagLog.w(TAG, "缩略图暂无法获取：${msg.platform.label} ${msg.msgId}")
-                null
-            }
-        } catch (e: Exception) {
-            thumbNegCache[negKey] = now
-            DiagLog.w(TAG, "缩略图生成失败：${msg.platform.label} ${msg.msgId}：${e.message}")
-            null
+    /** 各平台消息体系设备目录（含暂无消息设备；供消息页设备筛选下拉，后台同步后更新）。 */
+    var messageDeviceCatalog by mutableStateOf<Map<AggPlatform, List<Pair<String, String>>>>(emptyMap())
+        private set
+
+    /** 凭据彻底失效导致的轮询止损标记（重新登录或手动刷新后恢复）。 */
+    @Volatile
+    private var pollPausedByCredential = false
+
+    /** 消息页是否已打开过（首次打开前轮询只记基线不弹提醒）。 */
+    @Volatile
+    var messagesPageOpened: Boolean = false
+        private set
+
+    /** 轮询已见过的 msg_id 集合（跨筛选共享；页面显示去重由此派生列表完成）。 */
+    private val seenMsgIds: MutableSet<String> = ConcurrentHashMap.newKeySet<String>()
+
+    /** 轮询是否正在执行（防重入）。 */
+    private var polling = false
+
+    /** 首轮轮询成功后每会话一次的缓存维护是否已执行。 */
+    private var maintenanceDone = false
+
+    /** 主线程 Handler：后台线程落库/回调后安全地通知 Compose 状态。 */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** 标记消息页已打开过（首次进入消息 Tab 时调用）。 */
+    fun markMessagesPageOpened() {
+        if (!messagesPageOpened) {
+            messagesPageOpened = true
+            DiagLog.i(TAG, "消息页首次打开：轮询基线切换为真实新告警提醒")
         }
+    }
+
+    /** 清除应用内新告警横幅。 */
+    fun clearAlertBanner() {
+        alertBanner = null
+    }
+
+    /** 告警轮询是否因凭据失效已止损暂停（UI 轮询循环据此跳过请求）。 */
+    fun isMessagePollingPaused(): Boolean = pollPausedByCredential
+
+    /** 恢复告警轮询（重新登录/手动刷新成功后调用）。 */
+    fun resumeMessagePolling() {
+        if (pollPausedByCredential) DiagLog.i(TAG, "告警轮询已恢复：凭据重新可用")
+        pollPausedByCredential = false
+    }
+
+    /** 后台线程通知消息数据变更（切主线程自增版本号，避免跨线程写 Compose 状态）。 */
+    private fun notifyMessagesChanged() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            messageRevision += 1
+        } else {
+            mainHandler.post { messageRevision += 1 }
+        }
+    }
+
+    /** 从本地 SQLite 加载全部已缓存告警消息（IO 读取后回主线程更新状态）。 */
+    suspend fun loadMessages(context: Context) {
+        val list = try {
+            withContext(Dispatchers.IO) { AggMessageStore.loadAllMessages(context) }
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "加载本地告警消息失败：${e.message}")
+            emptyList()
+        }
+        messages = list
     }
 
     /** 取指定平台适配器。 */
@@ -281,6 +312,7 @@ object AggMonitorStore {
             result.onSuccess { list ->
                 devices = devices + (platform to list)
                 error = null
+                resumeMessagePolling()
                 DiagLog.i(TAG, "[${platform.label}] 手动登录成功：设备 ${list.size} 台")
             }.onFailure { e ->
                 error = e.message ?: "登录失败"
@@ -328,66 +360,219 @@ object AggMonitorStore {
         nicknameVersion += 1
     }
 
-    /** 从本地 SQLite 加载已缓存告警消息（IO 线程读取后回主线程更新状态）。 */
-    suspend fun loadMessages(context: Context) {
-        messagesLoaded = true
+    /** 内部：适配器逐设备回调统一入口（落库已由适配器完成，这里负责预热、已见集合与刷新通知）。 */
+    private fun onDeviceItems(
+        context: Context,
+        platform: AggPlatform,
+        deviceId: String,
+        items: List<AggMessage>,
+        freshCollector: MutableList<AggMessage>?,
+        baseline: Boolean,
+    ) {
+        if (items.isEmpty()) return
+        for (m in items) {
+            if (freshCollector != null) {
+                val isNew = seenMsgIds.add(m.msgId)
+                if (isNew && !baseline) freshCollector.add(m)
+            } else {
+                seenMsgIds.add(m.msgId)
+            }
+        }
+        AggMessageWarmer.enqueue(context, items)
+        if (freshCollector == null || messagesPageOpened) notifyMessagesChanged()
+        DiagLog.i(TAG, "[${platform.label}] 设备 $deviceId 增量回调 ${items.size} 条")
+    }
+
+    /**
+     * 联网增量同步全部支持告警的平台（各平台并发、互不阻塞、逐设备即时回调刷新）。
+     *
+     * 每个平台内部由适配器完成按设备/按天/按页拉取、幂等落库、逐批 onDevice 回调与
+     * 完整拉取结束后更新锚点；本方法汇总结束后再从本地重新加载一次消息列表。
+     *
+     * @param context 应用上下文
+     * @param onlyPlatform 仅同步指定平台（消息页设备筛选单平台时传）
+     * @param onlyDeviceId 仅同步指定设备（消息页设备筛选时传）
+     * @return 所有目标平台是否全部同步成功
+     */
+    suspend fun syncMessages(
+        context: Context,
+        onlyPlatform: AggPlatform? = null,
+        onlyDeviceId: String? = null,
+    ): Boolean {
+        init(context)
+        if (messagesLoading || polling) return false
         messagesLoading = true
+        val errors = CopyOnWriteArrayList<String>()
         try {
-            val list = withContext(Dispatchers.IO) { AggMessageStore.loadMessages(context) }
+            val targets = AggPlatform.entries.filter { p ->
+                val ad = adapters.getValue(p)
+                !ad.isPlaceholder && p.hasAlarm && (onlyPlatform == null || p == onlyPlatform)
+            }
+            DiagLog.i(TAG, "告警消息同步开始（平台 ${targets.size} 个，单设备=${onlyDeviceId ?: "全部"}）")
+            coroutineScope {
+                targets.forEach { p ->
+                    launch(Dispatchers.IO) {
+                        val ad = adapters.getValue(p)
+                        val devList = devices[p].orEmpty()
+                        val result = runCatching {
+                            ad.fetchMessages(
+                                context = context,
+                                devices = devList,
+                                anchor = { did -> AggMessageStore.getLastMsg(context, p, did) },
+                                onDevice = { did, items ->
+                                    onDeviceItems(context, p, did, items, null, false)
+                                },
+                                onlyDeviceId = onlyDeviceId,
+                            )
+                        }
+                        result.onSuccess { added ->
+                            DiagLog.i(TAG, "[${p.label}] 告警同步完成：新增 $added 条（设备 ${devList.size} 台）")
+                        }.onFailure { e ->
+                            errors.add("${p.label}:${e.message}")
+                            DiagLog.e(TAG, "[${p.label}] 告警同步失败：${e.message}", e)
+                        }
+                    }
+                }
+            }
+            val list = try {
+                withContext(Dispatchers.IO) { AggMessageStore.loadAllMessages(context) }
+            } catch (e: Exception) {
+                DiagLog.w(TAG, "同步后重读本地消息失败：${e.message}")
+                messages
+            }
             messages = list
+            // 消息体系设备目录（含暂无消息设备，供筛选下拉；失败不影响同步结果）
+            val catalog = withContext(Dispatchers.IO) {
+                val m = mutableMapOf<AggPlatform, List<Pair<String, String>>>()
+                for (p in AggPlatform.entries) {
+                    if (!p.hasAlarm || adapters.getValue(p).isPlaceholder) continue
+                    if (onlyPlatform != null && p != onlyPlatform) continue
+                    runCatching {
+                        adapters.getValue(p).messageDevices(context, devices[p].orEmpty())
+                    }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { m[p] = it }
+                }
+                m
+            }
+            if (catalog.isNotEmpty()) messageDeviceCatalog = messageDeviceCatalog + catalog
+            notifyMessagesChanged()
+            if (errors.isEmpty()) resumeMessagePolling()
+            DiagLog.i(TAG, "告警消息同步结束：本地共 ${list.size} 条（失败平台=${errors.size}）")
+            return errors.isEmpty()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            DiagLog.w(TAG, "加载本地告警消息失败：${e.message}")
+            DiagLog.e(TAG, "告警同步异常：${e.message}", e)
+            return false
         } finally {
             messagesLoading = false
         }
     }
 
     /**
-     * 同步全部支持告警的平台（各平台并发、互不阻塞）：
-     * 1) 读取每设备本地水位线（无则最近 7 天）；
-     * 2) 调适配器拉取告警消息并幂等落库 + 抬升水位线；
-     * 3) 重新读取本地消息列表刷新状态。
+     * 45 秒轮询一次：并行增量拉取在线平台告警，新 msg_id 弹应用内横幅提醒。
+     *
+     * - 仅当任一告警平台在线时轮询（离线平台不空打请求）；
+     * - 首次打开消息页前只记基线不弹提醒；打开后新 msg_id 触发横幅；
+     * - 首轮轮询成功后每会话一次缓存维护：清过期 → 清剪辑 → 历史缺口补齐；
+     * - 即使本页无新消息也走完收尾，保证状态复位。
+     *
+     * @return 本轮是否实际执行了轮询（无在线平台/正在同步返回 false）
      */
-    suspend fun syncMessages(context: Context) {
+    suspend fun pollMessagesOnce(context: Context): Boolean {
         init(context)
-        if (messagesLoading) return
-        messagesLoading = true
-        DiagLog.i(TAG, "告警消息同步开始（各平台并发）")
+        if (pollPausedByCredential) return false
+        if (polling || messagesLoading) return false
+        val targets = AggPlatform.entries.filter { p ->
+            p.hasAlarm && !adapters.getValue(p).isPlaceholder &&
+                adapters.getValue(p).state == AggAccountState.ONLINE
+        }
+        if (targets.isEmpty()) {
+            DiagLog.i(TAG, "告警轮询跳过：当前无在线告警平台")
+            return false
+        }
+        polling = true
+        val fresh = CopyOnWriteArrayList<AggMessage>()
+        val errors = CopyOnWriteArrayList<String>()
+        val baseline = !messagesPageOpened
         try {
-            val targets = AggPlatform.entries.filter { p ->
-                val ad = adapters.getValue(p)
-                !ad.isPlaceholder && p.hasAlarm
-            }
             coroutineScope {
                 targets.forEach { p ->
-                    launch {
+                    launch(Dispatchers.IO) {
                         val ad = adapters.getValue(p)
                         val devList = devices[p].orEmpty()
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching {
-                                ad.fetchMessages(context, devList) { did ->
-                                    AggMessageStore.lastTs(context, p, did)
-                                }
-                            }
+                        val result = runCatching {
+                            ad.fetchMessages(
+                                context = context,
+                                devices = devList,
+                                anchor = { did -> AggMessageStore.getLastMsg(context, p, did) },
+                                onDevice = { did, items ->
+                                    onDeviceItems(context, p, did, items, fresh, baseline)
+                                },
+                                onlyDeviceId = null,
+                            )
                         }
-                        result.onSuccess { msgs ->
-                            if (msgs.isNotEmpty()) {
-                                withContext(Dispatchers.IO) { AggMessageStore.saveMessages(context, msgs) }
-                            }
-                            DiagLog.i(TAG, "[${p.label}] 告警同步完成：${msgs.size} 条（设备 ${devList.size} 台）")
-                        }.onFailure { e ->
-                            DiagLog.e(TAG, "[${p.label}] 告警同步失败：${e.message}", e)
+                        result.onFailure { e ->
+                            errors.add("${p.label}:${e.message}")
+                            DiagLog.w(TAG, "[${p.label}] 告警轮询失败：${e.message}")
                         }
                     }
                 }
             }
-            val list = withContext(Dispatchers.IO) { AggMessageStore.loadMessages(context) }
-            messages = list
-            DiagLog.i(TAG, "告警消息同步结束：本地共 ${list.size} 条")
+            if (!maintenanceDone && errors.size < targets.size) {
+                maintenanceDone = true
+                DiagLog.i(TAG, "首轮轮询成功：后台线程执行每会话一次的缓存维护（清过期→清剪辑→历史补齐）")
+                // 放到独立后台线程：爱国者批量重签可能翻数百页，不能阻塞 45 秒轮询节奏
+                Thread({
+                    runCatching {
+                        val expired = AggMessageWarmer.cleanupExpired(context)
+                        val clips = AggMessageWarmer.cleanupClips(context)
+                        val queued = AggMessageWarmer.warmMissing(context)
+                        DiagLog.i(TAG, "缓存维护完成：清过期$expired 清剪辑$clips 历史补齐入队$queued")
+                    }.onFailure { e ->
+                        DiagLog.w(TAG, "缓存维护执行异常：${e.message}")
+                    }
+                }, "agg-msg-maint").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+            if (fresh.isNotEmpty()) {
+                val newest = fresh.maxByOrNull { it.startTs } ?: fresh.first()
+                val display = AggPrefs.messageDisplayName(context, newest.platform, newest.deviceId, newest.nickname)
+                val hhmm = formatMinute(newest.startTime, newest.startTs)
+                val text = "${newest.platform.label}·${display.ifBlank { newest.deviceId }}：" +
+                    "${newest.tagName.ifBlank { "告警" }} $hhmm" + if (fresh.size > 1) " 等" else ""
+                alertBanner = text
+                DiagLog.i(TAG, "轮询发现新告警 ${fresh.size} 条：$text")
+            } else {
+                val errText = errors.joinToString("；")
+                if (errors.isNotEmpty() && (errText.contains("长期未登录") || errText.contains("令牌"))) {
+                    pollPausedByCredential = true
+                    DiagLog.w(TAG, "告警轮询已止损暂停（$errText），重新登录或手动刷新后自动恢复")
+                } else {
+                    DiagLog.i(TAG, "告警轮询完成：无新消息（在线平台 ${targets.size} 个）")
+                }
+            }
+            return true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            DiagLog.e(TAG, "告警同步异常：${e.message}", e)
+            DiagLog.e(TAG, "告警轮询异常：${e.message}", e)
+            return true
         } finally {
-            messagesLoading = false
+            polling = false
         }
+    }
+
+    /** 内部：把消息时间格式化为 HH:mm（优先 start_time 的时分，缺失回退时间戳）。 */
+    private fun formatMinute(startTime: String, startTs: Long): String {
+        if (startTime.length >= 16 && startTime[4] == '-' && startTime[13] == ':') {
+            return startTime.substring(11, 16)
+        }
+        if (startTs <= 0) return ""
+        return runCatching {
+            java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(startTs * 1000L))
+        }.getOrDefault("")
     }
 }

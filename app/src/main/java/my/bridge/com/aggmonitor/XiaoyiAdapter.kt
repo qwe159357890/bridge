@@ -307,26 +307,52 @@ class XiaoyiAdapter : AggAdapter {
         return JSONObject(text.ifBlank { "{}" })
     }
 
-    /** 拉取告警：按天调用 getAlarmMessageListByAbility（近 7 天，增量过滤）。 */
+    /**
+     * 拉取小翼告警：按天从今天往回最多 7 天，锚点水位线增量过滤。
+     *
+     * 对齐参考项目 xiaoyi_adapter.alarm_messages：
+     * - 每设备独立锚点 last_ts；只保留比水位线新的消息；
+     * - 本天最早一条 <= 水位线即停（更早的天必已完整存储）；
+     * - 每天有新增即时落库并回调 onDevice，完整拉取结束后更新锚点。
+     */
     override fun fetchMessages(
         context: Context,
         devices: List<AggDevice>,
-        sinceTs: (String) -> Long,
-    ): List<AggMessage> {
-        if (devices.isEmpty()) return emptyList()
+        anchor: (String) -> Pair<String, Long>?,
+        onDevice: (String, List<AggMessage>) -> Unit,
+        onlyDeviceId: String?,
+    ): Int {
         ensureToken(context)
-        val out = mutableListOf<AggMessage>()
+        var devs = devices
+        if (devs.isEmpty()) {
+            devs = try {
+                listDevices(context)
+            } catch (e: Exception) {
+                DiagLog.w(TAG, "[小翼管家] 告警拉取：设备列表失败 ${e.message}")
+                emptyList()
+            }
+        }
+        if (!onlyDeviceId.isNullOrBlank()) {
+            val found = devs.firstOrNull { it.deviceId == onlyDeviceId }
+                ?: AggDevice(platform, onlyDeviceId, onlyDeviceId, true)
+            devs = listOf(found)
+        }
+        if (devs.isEmpty()) return 0
+        var totalAdded = 0
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
-        val now = System.currentTimeMillis() / 1000
         val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd")
-        for (dev in devices) {
-            val anchor = sinceTs(dev.deviceId).let { if (it > 0) it else now - 7 * 86400 }
+        val fullFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        for (dev in devs) {
+            val last = anchor(dev.deviceId)
+            val lastTs = last?.second ?: 0L
+            val name = dev.name.ifBlank { dev.deviceId }
+            var deviceTop: AggMessage? = null
             for (d in 0 until 7) {
                 val day = today.minusDays(d.toLong())
                 val dayStr = day.format(fmt)
-                try {
-                    val js = vpaasCall(
+                val js = try {
+                    vpaasCall(
                         context, "getAlarmMessageListByAbility",
                         linkedMapOf(
                             "deviceCode" to dev.deviceId,
@@ -334,42 +360,99 @@ class XiaoyiAdapter : AggAdapter {
                             "alarmType" to "99",
                             "isSdk" to "3",
                             "deviceType" to 1,
+                        ),
+                    )
+                } catch (e: Exception) {
+                    DiagLog.w(TAG, "[小翼管家] 告警拉取异常（${dev.deviceId} $dayStr）：${e.message}")
+                    continue
+                }
+                val rows = js.optJSONArray("DATA") ?: js.optJSONArray("data") ?: JSONArray()
+                if (rows.length() == 0) continue
+                val conv = mutableListOf<AggMessage>()
+                var oldest = Long.MAX_VALUE
+                for (i in 0 until rows.length()) {
+                    val r = rows.optJSONObject(i) ?: continue
+                    val tsMs = r.optLong("alarmTime", 0L)
+                    if (tsMs <= 0) continue
+                    val ts = tsMs / 1000
+                    if (ts < oldest) oldest = ts
+                    if (lastTs > 0 && ts <= lastTs) continue
+                    val etype = r.opt("eventType")?.toString().orEmpty()
+                    val tag = if (etype == "2") "motion" else "xiaoyi_$etype"
+                    conv.add(
+                        AggMessage(
+                            platform = platform,
+                            deviceId = dev.deviceId,
+                            msgId = "xiaoyi_$tsMs",
+                            startTs = ts,
+                            startTime = java.time.Instant.ofEpochSecond(ts).atZone(zone).toLocalDateTime().format(fullFmt),
+                            tag = tag,
+                            tagName = r.optString("content").ifBlank { "告警" },
+                            thumbnail = r.optString("coverUrl"),
+                            nickname = name,
+                            imagePath = r.optString("imageUrl"),
+                            messageId = "xiaoyi_$tsMs",
                         )
                     )
-                    val rows = js.optJSONArray("DATA") ?: js.optJSONArray("data") ?: JSONArray()
-                    for (i in 0 until rows.length()) {
-                        val r = rows.optJSONObject(i) ?: continue
-                        val tsMs = r.optLong("alarmTime", 0)
-                        if (tsMs <= 0) continue
-                        val ts = tsMs / 1000
-                        if (ts <= anchor) continue
-                        val etype = r.opt("eventType")?.toString().orEmpty()
-                        val tag = when (etype) {
-                            "2" -> "motion"
-                            else -> "xiaoyi_$etype"
-                        }
-                        out.add(
-                            AggMessage(
-                                platform = platform,
-                                deviceId = dev.deviceId,
-                                msgId = "xiaoyi_$tsMs",
-                                startTs = ts,
-                                startTime = java.time.Instant.ofEpochSecond(ts).atZone(zone).toLocalDateTime()
-                                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
-                                tag = tag,
-                                tagName = r.optString("content").ifBlank { "告警" },
-                                thumbnail = r.optString("coverUrl"),
-                                nickname = dev.name,
-                            )
-                        )
-                    }
-                } catch (e: Exception) {
-                    DiagLog.w(TAG, "[小翼管家] 告警拉取异常（$dayStr）：${e.message}")
                 }
+                if (conv.isNotEmpty()) {
+                    val ordered = conv.sortedWith(compareByDescending<AggMessage> { it.startTs }.thenBy { it.msgId })
+                    totalAdded += AggMessageStore.addItems(context, platform, dev.deviceId, ordered)
+                    onDevice(dev.deviceId, ordered)
+                    val top = ordered.first()
+                    if (deviceTop == null || top.startTs > deviceTop!!.startTs) deviceTop = top
+                }
+                if (lastTs > 0 && oldest != Long.MAX_VALUE && oldest <= lastTs) break
+            }
+            val top = deviceTop
+            if (top != null && (lastTs <= 0 || top.startTs >= lastTs)) {
+                AggMessageStore.setLastComplete(context, platform, dev.deviceId, top.msgId, top.startTs)
+                DiagLog.i(TAG, "[小翼管家] 锚点更新：设备=${dev.deviceId} msg=${top.msgId} ts=${top.startTs}")
             }
         }
-        DiagLog.i(TAG, "[小翼管家] 告警拉取 ${out.size} 条")
-        return out
+        DiagLog.i(TAG, "[小翼管家] 告警拉取完成：新增 $totalAdded 条")
+        return totalAdded
+    }
+
+    /** 媒体重签：按消息日期重查当天列表，回填最新 coverUrl/imageUrl 并更新存储。 */
+    override fun refreshMessageMedia(context: Context, message: AggMessage): AggMessage? {
+        val st = message.startTime
+        val day = if (st.length >= 10) st.substring(0, 10) else ""
+        val did = message.deviceId
+        if (day.isBlank() || did.isBlank()) return null
+        return try {
+            ensureToken(context)
+            val js = vpaasCall(
+                context, "getAlarmMessageListByAbility",
+                linkedMapOf(
+                    "deviceCode" to did,
+                    "date" to day,
+                    "alarmType" to "99",
+                    "isSdk" to "3",
+                    "deviceType" to 1,
+                ),
+            )
+            val rows = js.optJSONArray("DATA") ?: js.optJSONArray("data") ?: JSONArray()
+            var found: AggMessage? = null
+            for (i in 0 until rows.length()) {
+                val r = rows.optJSONObject(i) ?: continue
+                val tsMs = r.optLong("alarmTime", 0L)
+                if ("xiaoyi_$tsMs" != message.msgId) continue
+                val freshThumb = r.optString("coverUrl")
+                val freshPath = r.optString("imageUrl")
+                if (freshThumb.isBlank() && freshPath.isBlank()) break
+                AggMessageStore.updateItem(
+                    context, platform, did, message.msgId,
+                    mapOf("thumbnail" to freshThumb, "image_path" to freshPath),
+                )
+                found = message.copy(thumbnail = freshThumb, imagePath = freshPath)
+                break
+            }
+            found
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "[小翼管家] 媒体重查失败：${message.msgId} ${e.message}")
+            null
+        }
     }
 
     companion object {

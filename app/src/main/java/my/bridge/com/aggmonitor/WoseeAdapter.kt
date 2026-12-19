@@ -488,33 +488,57 @@ class WoseeAdapter : AggAdapter {
         }
     }
 
-    /** 拉取爱国者告警（按消息体系数字设备逐台翻页，增量过滤）。 */
+    /** 消息体系设备列表：爱国者消息接口需用 /app/v1/device/list 数字设备 ID，不能用普通设备 uuid。 */
+    override fun messageDevices(context: Context, devices: List<AggDevice>): List<Pair<String, String>> =
+        runCatching { msgDevices(context).map { it.first to it.second } }.getOrDefault(emptyList())
+
+    /**
+     * 拉取爱国者告警（按消息体系数字设备逐台翻页，锚点双判停 + 逐页落库与回调）。
+     *
+     * 增量规则（对齐参考项目 wosee_adapter.alarm_messages）：
+     * - 首次无锚点：拉最近 7 天全量；
+     * - 有锚点：start_ts=锚点 ts，命中 last_mid 即停，或本页最早 ts < last_ts 越过即停；
+     * - 完整拉取自然结束后才把锚点更新为本轮最新一条（中途退出不更新，下次自愈）。
+     */
     override fun fetchMessages(
         context: Context,
         devices: List<AggDevice>,
-        sinceTs: (String) -> Long,
-    ): List<AggMessage> {
+        anchor: (String) -> Pair<String, Long>?,
+        onDevice: (String, List<AggMessage>) -> Unit,
+        onlyDeviceId: String?,
+    ): Int {
         val alarms = msgDevices(context)
-        if (alarms.isEmpty()) return emptyList()
+        if (alarms.isEmpty()) return 0
+        val targets = if (onlyDeviceId.isNullOrBlank()) alarms else alarms.filter { it.first == onlyDeviceId }
+        if (targets.isEmpty()) return 0
         val now = System.currentTimeMillis() / 1000
-        val out = mutableListOf<AggMessage>()
-        DiagLog.i(TAG, "[爱国者] 消息云设备 ${alarms.size} 台：${alarms.joinToString("、") { it.second.ifBlank { it.first } }}")
-        for ((did, name, _) in alarms) {
-            val anchor = sinceTs(did).let { if (it > 0) it else now - 7 * 86400 }
-            DiagLog.i(TAG, "[爱国者] 拉取告警：$name（id=$did）水位线=$anchor")
+        var totalAdded = 0
+        DiagLog.i(TAG, "[爱国者] 消息云设备 ${targets.size} 台：${targets.joinToString("、") { it.second.ifBlank { it.first } }}")
+        for ((did, name, _) in targets) {
+            val last = anchor(did)
+            val lastMid = last?.first.orEmpty()
+            val lastTs = last?.second ?: 0L
+            val startTs = if (lastTs > 0) lastTs else now - 7 * 86400
+            DiagLog.i(
+                TAG,
+                "[爱国者] 拉取告警：${name.ifBlank { did }}（id=$did）锚点=${lastMid.ifBlank { "无" }} ts=$lastTs 起始=$startTs",
+            )
             var page = 1
+            var deviceTop: AggMessage? = null
             while (page <= 50) {
-                val data = alarmPage(context, did, page, 30, anchor, now)
+                val data = alarmPage(context, did, page, 30, startTs, now)
                 val items = data.optJSONArray("items") ?: JSONArray()
-                DiagLog.i(TAG, "[爱国者] 告警 $name 第 $page 页：${items.length()} 条")
                 if (items.length() == 0) break
+                val batch = mutableListOf<AggMessage>()
                 for (i in 0 until items.length()) {
                     val m = items.optJSONObject(i) ?: continue
                     val ts = m.optLong("start_ts", 0)
-                    if (ts <= 0 || ts <= anchor) continue
-                    val mid = m.opt("msg_id")?.toString() ?: continue
+                    if (ts <= 0) continue
+                    val mid = m.opt("msg_id")?.toString().orEmpty()
+                    if (mid.isBlank()) continue
                     val tag = m.optString("tag")
-                    out.add(
+                    val imagePath = m.optString("image_path")
+                    batch.add(
                         AggMessage(
                             platform = platform,
                             deviceId = did,
@@ -523,16 +547,134 @@ class WoseeAdapter : AggAdapter {
                             startTime = m.optString("start_time"),
                             tag = tag,
                             tagName = m.optString("tag_name").ifBlank { TAG_LABELS[tag] ?: tag.ifBlank { "告警" } },
-                            thumbnail = m.optString("thumbnail").ifBlank { m.optString("image_path") },
+                            thumbnail = m.optString("thumbnail").ifBlank { imagePath },
                             nickname = m.optString("nickname").ifBlank { name },
+                            imagePath = imagePath,
+                            tagIcon = m.optString("tag_icon"),
                         )
                     )
                 }
+                DiagLog.i(TAG, "[爱国者] 告警 ${name.ifBlank { did }} 第 $page 页：原始 ${items.length()} 条，有效 ${batch.size} 条")
+                var stop = false
+                if (batch.isNotEmpty()) {
+                    val ordered = batch.sortedWith(compareByDescending<AggMessage> { it.startTs }.thenBy { it.msgId })
+                    val added = AggMessageStore.addItems(context, platform, did, ordered)
+                    totalAdded += added
+                    val top = ordered.first()
+                    if (deviceTop == null || top.startTs > deviceTop!!.startTs) deviceTop = top
+                    onDevice(did, ordered)
+                    if (lastMid.isNotBlank() && ordered.any { it.msgId == lastMid }) {
+                        stop = true
+                        DiagLog.i(TAG, "[爱国者] 命中锚点消息，停止翻页（设备=$did 第 $page 页）")
+                    }
+                    if (!stop && lastTs > 0 && ordered.minOf { it.startTs } < lastTs) {
+                        stop = true
+                        DiagLog.i(TAG, "[爱国者] 本页最早早于锚点，停止翻页（设备=$did 第 $page 页）")
+                    }
+                }
+                if (stop) break
                 if (items.length() < 30) break
                 page += 1
             }
+            val top = deviceTop
+            if (top != null && (lastTs <= 0 || top.startTs >= lastTs)) {
+                AggMessageStore.setLastComplete(context, platform, did, top.msgId, top.startTs)
+                DiagLog.i(TAG, "[爱国者] 锚点更新：设备=$did msg=${top.msgId} ts=${top.startTs}")
+            }
         }
-        DiagLog.i(TAG, "[爱国者] 告警拉取 ${out.size} 条")
+        DiagLog.i(TAG, "[爱国者] 告警拉取完成：新增 $totalAdded 条")
+        return totalAdded
+    }
+
+    /**
+     * 媒体重签：按目标时刻重新翻页找该 msg_id，取新签名 URL 并原位回写本地存储。
+     *
+     * 四重止损（对齐参考项目）：最多翻 10 页、同页检测、45 秒总时长预算、单页异常止损。
+     */
+    override fun refreshMessageMedia(context: Context, message: AggMessage): AggMessage? {
+        val did = message.deviceId
+        val targetTs = message.startTs
+        if (did.isBlank() || targetTs <= 0) return null
+        val t0 = System.currentTimeMillis()
+        var prevFirst = ""
+        var freshThumb = ""
+        var freshPath = ""
+        var page = 1
+        while (page <= 10) {
+            if (System.currentTimeMillis() - t0 > 45_000L) {
+                DiagLog.w(TAG, "[爱国者] 重签翻页超时止损：设备=$did 已翻 $page 页")
+                break
+            }
+            val arr = try {
+                alarmPage(context, did, page, 50, targetTs - 3600, targetTs + 3600)
+                    .optJSONArray("items") ?: JSONArray()
+            } catch (e: Exception) {
+                DiagLog.w(TAG, "[爱国者] 重签翻页异常止损：设备=$did 第 $page 页 ${e.message}")
+                break
+            }
+            if (arr.length() == 0) break
+            val first = arr.optJSONObject(0)?.opt("msg_id")?.toString().orEmpty()
+            if (first.isNotBlank() && first == prevFirst) break
+            prevFirst = first
+            var oldest = Long.MAX_VALUE
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                val ts = m.optLong("start_ts", 0L)
+                if (ts > 0) oldest = minOf(oldest, ts)
+                if (m.opt("msg_id")?.toString() == message.msgId) {
+                    freshThumb = m.optString("thumbnail")
+                    freshPath = m.optString("image_path")
+                }
+            }
+            if (freshThumb.isNotBlank() || freshPath.isNotBlank()) break
+            if (oldest != Long.MAX_VALUE && oldest < targetTs) break
+            if (arr.length() < 50) break
+            page += 1
+        }
+        if (freshThumb.isBlank() && freshPath.isBlank()) return null
+        val newThumb = freshThumb.ifBlank { freshPath }
+        AggMessageStore.updateItem(
+            context, platform, did, message.msgId,
+            mapOf("thumbnail" to newThumb, "image_path" to freshPath),
+        )
+        DiagLog.i(TAG, "[爱国者] 媒体重签成功：${message.msgId}")
+        return message.copy(thumbnail = newThumb, imagePath = freshPath)
+    }
+
+    /**
+     * 批量重签：翻页到 minTs 覆盖的所有消息，返回 msg_id → (thumbnail, image_path) 新签名表。
+     *
+     * 供预热器历史缺图补齐时一次性刷新签名（对齐参考项目 bulk_refresh_urls）。
+     */
+    fun bulkRefreshUrls(context: Context, deviceId: String, minTs: Long, maxPages: Int = 400): Map<String, Pair<String, String>> {
+        val out = mutableMapOf<String, Pair<String, String>>()
+        val now = System.currentTimeMillis() / 1000
+        var page = 1
+        while (page <= maxPages) {
+            val arr = try {
+                alarmPage(context, deviceId, page, 50, minTs, now).optJSONArray("items") ?: JSONArray()
+            } catch (e: Exception) {
+                DiagLog.w(TAG, "[爱国者] 批量重签失败（第 $page 页）：${e.message}")
+                break
+            }
+            if (arr.length() == 0) break
+            var oldest = Long.MAX_VALUE
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                val mid = m.opt("msg_id")?.toString().orEmpty()
+                val thumb = m.optString("thumbnail")
+                val path = m.optString("image_path")
+                if (mid.isNotBlank() && (thumb.isNotBlank() || path.isNotBlank())) {
+                    out[mid] = thumb to path
+                }
+                val ts = m.optLong("start_ts", 0L)
+                if (ts > 0) oldest = minOf(oldest, ts)
+            }
+            if (oldest != Long.MAX_VALUE && oldest < minTs) break
+            if (arr.length() < 50) break
+            page += 1
+        }
+        DiagLog.i(TAG, "[爱国者] 批量重签：翻 $page 页，覆盖 ${out.size} 条消息")
         return out
     }
 

@@ -81,6 +81,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import my.bridge.com.core.common.DiagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -279,6 +282,26 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
     LaunchedEffect(Unit) {
         AggMonitorUiState.immersive = true
         AggMonitorStore.startup(context)
+    }
+    // 45 秒告警轮询：仅应用前台（RESUMED）运行；退后台自动停止，回前台先补拉一次
+    val pollLifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(pollLifecycleOwner) {
+        pollLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(3000)
+            var pauseLogged = false
+            while (true) {
+                if (AggMonitorStore.isMessagePollingPaused()) {
+                    if (!pauseLogged) {
+                        DiagLog.i(TAG, "告警轮询处于凭据失效暂停中，等待重新登录或手动刷新恢复")
+                        pauseLogged = true
+                    }
+                } else {
+                    pauseLogged = false
+                    AggMonitorStore.pollMessagesOnce(context)
+                }
+                delay(45000)
+            }
+        }
     }
     // 离开页面时复位沉浸态，避免下次进入残留（与相册页范式一致）
     DisposableEffect(Unit) {
@@ -513,7 +536,7 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                         onAction = { action, dev -> handleDeviceAction(action, dev) },
                         onRefreshCover = { dev -> startRefreshCover(dev) },
                     )
-                    1 -> MessagesContent(context = context, filter = filter, scope = scope)
+                    1 -> MessagesPageContent(context = context, platformFilter = filter)
                 }
             }
         }
@@ -553,6 +576,53 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                     .background(MaterialTheme.colorScheme.background),
             ) {
                 AggSettingsPage(context = context, onBack = { showSettings = false })
+            }
+        }
+
+        // 轮询新告警应用内横幅（可点击进入消息页；5 秒自动消失）
+        val banner = AggMonitorStore.alertBanner
+        if (banner != null) {
+            LaunchedEffect(banner) {
+                delay(5000)
+                if (AggMonitorStore.alertBanner == banner) AggMonitorStore.clearAlertBanner()
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(5f)
+                    .padding(top = 8.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(BrandBlue)
+                        .clickable {
+                            DiagLog.i(TAG, "点击新告警横幅：跳转消息页并清除提示")
+                            AggMonitorStore.clearAlertBanner()
+                            currentTab = 1
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "新告警",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .background(Color.White.copy(alpha = 0.22f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        banner,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -1185,282 +1255,6 @@ private fun AggDeviceCard(
         }
     }
 }
-
-/** 消息类型筛选定义（value 为空 = 全部；other = 其余语义 tag）。 */
-private val MessageTypeFilters = listOf(
-    "全部" to "",
-    "移动" to "motion",
-    "人形" to "body",
-    "声音" to "sound",
-    "其他" to "other",
-)
-
-/**
- * 告警消息页：本地消息列表 + 平台/类型筛选 + 同步按钮。
- *
- * 消息按时间倒序展示（平台角标 + 类型 + 设备名 + 时间 + 缩略图），
- * 缩略图首次显示时按 URL 下载并缓存到本地；点击可查看大图与详情。
- */
-@Composable
-private fun MessagesContent(context: Context, filter: String, scope: CoroutineScope) {
-    val allMessages = AggMonitorStore.messages
-    val loading = AggMonitorStore.messagesLoading
-    var typeFilter by rememberSaveable { mutableStateOf("") }
-    var detail by remember { mutableStateOf<AggMessage?>(null) }
-
-    // 首次进入加载本地已缓存消息（不主动联网，联网由用户点「同步消息」触发）
-    LaunchedEffect(Unit) {
-        if (AggMonitorStore.messages.isEmpty()) AggMonitorStore.loadMessages(context)
-    }
-
-    val filtered = remember(allMessages, filter, typeFilter) {
-        allMessages.filter { m ->
-            val platformOk = filter.isBlank() || m.platform.id == filter
-            val typeOk = if (typeFilter.isBlank()) {
-                true
-            } else if (typeFilter == "other") {
-                m.tag !in setOf("motion", "body", "sound")
-            } else {
-                m.tag == typeFilter
-            }
-            platformOk && typeOk
-        }
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "共 ${filtered.size} 条",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            if (loading) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            }
-            TextButton(
-                onClick = { scope.launch { AggMonitorStore.syncMessages(context) } },
-                enabled = !loading,
-            ) { Text("同步消息", fontSize = 12.sp) }
-        }
-        // 类型筛选芯片
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MessageTypeFilters.forEach { (label, value) ->
-                FilterChipItem(label, selected = typeFilter == value, color = BrandBlue) {
-                    typeFilter = value
-                }
-            }
-        }
-        if (filtered.isEmpty() && !loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "暂无告警消息\n点击「同步消息」拉取各平台告警（千里眼无告警）",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 18.sp,
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(items = filtered, key = { "${it.platform.id}_${it.deviceId}_${it.msgId}" }) { msg ->
-                    MessageCard(context, msg) { detail = msg }
-                }
-            }
-        }
-    }
-
-    detail?.let { msg ->
-        MessageDetailDialog(context, msg, onDismiss = { detail = null })
-    }
-}
-
-/** 单条告警卡片：缩略图 + 平台角标 + 类型/设备名/时间。 */
-@Composable
-private fun MessageCard(context: Context, msg: AggMessage, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onClick)
-            .padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AggMessageThumb(context, msg, width = 96, height = 60)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    msg.platform.label,
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .background(msg.platform.color, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    msg.tagName.ifBlank { "告警" },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.height(3.dp))
-            val nicknameVersion = AggMonitorStore.nicknameVersion
-            val deviceDisplay = remember(msg.platform, msg.deviceId, msg.nickname, nicknameVersion) {
-                AggPrefs.displayName(context, msg.platform, msg.deviceId, msg.nickname)
-            }
-            Text(
-                deviceDisplay.ifBlank { msg.deviceId },
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                msg.startTime.ifBlank { formatEpochSec(msg.startTs) },
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-/** 告警缩略图：本地缓存优先，首次按 URL 下载（信任全部证书客户端）后缓存。 */
-@Composable
-private fun AggMessageThumb(
-    context: Context,
-    msg: AggMessage,
-    width: Int = 96,
-    height: Int = 60,
-) {
-    val file = remember(msg.platform, msg.msgId) {
-        AggPrefs.thumbFile(context, msg.platform, msg.msgId)
-    }
-    val url = msg.thumbnail
-    val bmp by produceState<ImageBitmap?>(initialValue = null, file.path, url) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val f = AggMonitorStore.ensureThumbnail(context, msg)
-                    ?: file.takeIf { it.exists() }
-                if (f != null && f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
-            }.getOrNull()
-        }
-    }
-    Box(
-        modifier = Modifier
-            .size(width = width.dp, height = height.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF10141A)),
-        contentAlignment = Alignment.Center,
-    ) {
-        val b = bmp
-        if (b != null) {
-            Image(
-                bitmap = b,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Icon(
-                Icons.Filled.Videocam,
-                contentDescription = null,
-                tint = Color(0xFF5B6470),
-                modifier = Modifier.size(22.dp),
-            )
-        }
-    }
-}
-
-/** 告警详情弹窗：大图 + 平台/类型/设备/时间。 */
-@Composable
-private fun MessageDetailDialog(context: Context, msg: AggMessage, onDismiss: () -> Unit) {
-    val file = remember(msg.platform, msg.msgId) {
-        AggPrefs.thumbFile(context, msg.platform, msg.msgId)
-    }
-    val bmp by produceState<ImageBitmap?>(initialValue = null, file.path) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val f = AggMonitorStore.ensureThumbnail(context, msg)
-                    ?: file.takeIf { it.exists() }
-                if (f != null && f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
-            }.getOrNull()
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                "${msg.platform.label} · ${msg.tagName.ifBlank { "告警" }}",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        },
-        text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val b = bmp
-                if (b != null) {
-                    Image(
-                        bitmap = b,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp)
-                            .clip(RoundedCornerShape(8.dp)),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                } else if (msg.thumbnail.isNotBlank() || msg.platform == AggPlatform.HEJIAQIN) {
-                    Text(
-                        if (msg.platform == AggPlatform.HEJIAQIN && msg.deviceId == GstCloud.GST_SN) {
-                            "缩略图暂未生成（可能该时段无录像/未插卡，稍后重试）"
-                        } else {
-                            "缩略图加载失败或为加密图片"
-                        },
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
-                val detailName = AggPrefs.displayName(context, msg.platform, msg.deviceId, msg.nickname)
-                Text(
-                    "设备：${detailName.ifBlank { msg.deviceId }}\n时间：${msg.startTime.ifBlank { formatEpochSec(msg.startTs) }}",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 18.sp,
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-    )
-}
-
-/** 秒级时间戳格式化（本地时区 yyyy-MM-dd HH:mm:ss）。 */
-private fun formatEpochSec(ts: Long): String =
-    if (ts <= 0) "" else java.time.Instant.ofEpochSecond(ts)
-        .atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
-        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
 
 /**
  * 账号面板弹窗：六平台分行展示状态、脱敏账号、登录/退出/退出全部。
