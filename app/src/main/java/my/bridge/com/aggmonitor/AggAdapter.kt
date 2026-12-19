@@ -139,7 +139,7 @@ interface AggAdapter {
     /**
      * 该平台消息体系设备列表 (deviceId, 显示原名)，供消息页设备筛选下拉（含暂无消息设备）。
      *
-     * 默认直接取已缓存设备列表；爱国者等消息设备 ID 与普通设备 ID 不同的平台需覆写。
+     * 默认直接取已缓存设备列表；Wosee等消息设备 ID 与普通设备 ID 不同的平台需覆写。
      */
     fun messageDevices(context: Context, devices: List<AggDevice>): List<Pair<String, String>> =
         devices.map { it.deviceId to it.name }

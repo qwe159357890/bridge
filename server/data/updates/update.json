@@ -1,9 +1,9 @@
 {
-  "version": "0.3.074",
-  "versionCode": 3074,
-  "sha256": "F69546074AA29EF7F5C509ED53A3B64E5F53577B630A1C9660648F863102F013",
+  "version": "0.3.075",
+  "versionCode": 3075,
+  "sha256": "5664087B9251B4B97A7632A865790CC7A25A12EA0684BEB5E4D30DB096CE07B1",
   "size": 95585812,
-  "url": "/api/updates/bridge-v0.3.074.apk",
-  "notes": "彻底修复 GST 告警缩略图 HEVC 解码原生崩溃：0.3.073 日志显示崩溃仍在 MediaCodec/Surface 收尾阶段；本版废弃 Surface+ImageReader+HandlerThread 方案，改为 ByteBuffer 输出模式在本线程同步解码取目标帧（优先系统软件 HEVC 解码器，失败回退默认解码器，并支持 NV12 原始缓冲兜底转 JPEG），不再创建 ImageReader/回调线程，收尾仅同步 release 解码器",
-  "released_at": "2026-12-19T18:05:10+08:00"
+  "url": "/api/updates/bridge-v0.3.075.apk",
+  "notes": "1）千里眼对讲修复 talkStart 等待回执超时：回执等待放宽至 8 秒并记录服务端文本消息，按参考端兼容策略超时不直接判失败（明确被拒仍报错）；2）Wosee 平台显示名由旧称统一改为 Wosee（卡片/筛选/账号面板/消息页/日志/原型与文档全链路同步）；3）Wosee 设备名称与型号修复：解析 ext_attrs 内嵌 model 字段（列表模式不再显示“—”），过滤云端占位符并在缺失时回退消息设备目录真实名称",
+  "released_at": "2026-12-19T19:40:19+08:00"
 }

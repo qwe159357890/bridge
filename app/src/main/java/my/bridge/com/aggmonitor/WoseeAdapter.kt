@@ -13,7 +13,7 @@ import java.util.UUID
 private const val TAG = "聚合监控"
 
 /**
- * 爱国者（Wosee）平台适配器（移植自参考项目 docs/爱国者/wosee_cloud.py 与
+ * Wosee 平台适配器（移植自参考项目 docs/爱国者/wosee_cloud.py 与
  * client/platforms/wosee_adapter.py）。
  *
  * 账号：探鸽开放接口 /v2/user/login → access_token / refresh_token（自动续期/重登）；
@@ -51,7 +51,7 @@ class WoseeAdapter : AggAdapter {
             doLogin(context, usernameIn, password)
             state = AggAccountState.ONLINE
             message = "在线"
-            DiagLog.i(TAG, "[爱国者] 登录成功：${AggPrefs.maskedUser(usernameIn)}")
+            DiagLog.i(TAG, "[Wosee] 登录成功：${AggPrefs.maskedUser(usernameIn)}")
         } catch (e: Exception) {
             // 登录失败不留半截 token
             val clean = AggPrefs.loadCred(context, platform).toMutableMap()
@@ -59,7 +59,7 @@ class WoseeAdapter : AggAdapter {
             AggPrefs.saveCred(context, platform, clean)
             state = AggAccountState.ERROR
             message = e.message ?: "登录失败"
-            DiagLog.w(TAG, "[爱国者] 登录失败：${e.message}")
+            DiagLog.w(TAG, "[Wosee] 登录失败：${e.message}")
             throw e
         }
     }
@@ -84,7 +84,7 @@ class WoseeAdapter : AggAdapter {
         } catch (e: Exception) {
             state = AggAccountState.OFFLINE
             message = "登录态失效：${e.message ?: "未知错误"}"
-            DiagLog.w(TAG, "[爱国者] 自动登录失败：${e.message}")
+            DiagLog.w(TAG, "[Wosee] 自动登录失败：${e.message}")
             false
         }
     }
@@ -102,17 +102,17 @@ class WoseeAdapter : AggAdapter {
 
     /** 内部：调用 /v2/user/login。 */
     private fun doLogin(context: Context, username: String, password: String) {
-        DiagLog.i(TAG, "[爱国者] 请求开放接口登录：${AggPrefs.maskedUser(username)}")
+        DiagLog.i(TAG, "[Wosee] 请求开放接口登录：${AggPrefs.maskedUser(username)}")
         val cred = AggPrefs.loadCred(context, platform)
         val appId = cred["app_id"].orEmpty().ifBlank { APP_ID }
         val body = JSONObject().put("username", username).put("pwd", password).toString()
         val obj = openApiCall("/v2/user/login", appId, "", body)
         val d = obj.optJSONObject("data") ?: JSONObject()
         if (obj.optInt("code", -1) != 200 || d.optString("access_token").isBlank()) {
-            DiagLog.w(TAG, "[爱国者] 开放接口登录失败：code=${obj.optInt("code", -1)} msg=${obj.optString("msg")}")
+            DiagLog.w(TAG, "[Wosee] 开放接口登录失败：code=${obj.optInt("code", -1)} msg=${obj.optString("msg")}")
             throw IllegalStateException("登录失败：code=${obj.optInt("code", -1)} ${obj.optString("msg")}")
         }
-        DiagLog.i(TAG, "[爱国者] 开放接口登录成功，access_token 长度=${d.optString("access_token").length}")
+        DiagLog.i(TAG, "[Wosee] 开放接口登录成功，access_token 长度=${d.optString("access_token").length}")
         val expiresIn = d.optLong("expires_in", 3600)
         val updated = cred.toMutableMap()
         updated["access_token"] = d.optString("access_token")
@@ -145,7 +145,7 @@ class WoseeAdapter : AggAdapter {
         }
         val user = cred["username"].orEmpty()
         val pwd = cred["password"].orEmpty()
-        if (user.isBlank() || pwd.isBlank()) throw IllegalStateException("爱国者登录态已过期，请重新登录")
+        if (user.isBlank() || pwd.isBlank()) throw IllegalStateException("Wosee登录态已过期，请重新登录")
         doLogin(context, user, pwd)
         return AggPrefs.loadCred(context, platform)["access_token"].orEmpty()
     }
@@ -178,7 +178,7 @@ class WoseeAdapter : AggAdapter {
                 JSONObject(text.ifBlank { "{}" })
             }
         } catch (e: Exception) {
-            throw IllegalStateException("爱国者接口异常：${e.message}")
+            throw IllegalStateException("Wosee接口异常：${e.message}")
         }
     }
 
@@ -203,40 +203,40 @@ class WoseeAdapter : AggAdapter {
         return obj
     }
 
-    /** 爱国者支持实时观看（PPCS UDP 直连打洞）。 */
+    /** Wosee支持实时观看（PPCS UDP 直连打洞）。 */
     override val supportsLive: Boolean = true
 
     /** 获取直播播放源：启动 PPCS UDP 打洞会话并返回本地 MPEG-TS URL。 */
     override fun liveSource(context: Context, device: AggDevice): AggLiveSource? {
-        DiagLog.i(TAG, "[爱国者] 启动实时观看：${device.name}（${device.deviceId}）")
+        DiagLog.i(TAG, "[Wosee] 启动实时观看：${device.name}（${device.deviceId}）")
         val url = WoseeLiveManager.start(context, device)
-        DiagLog.i(TAG, "[爱国者] 本地直播地址已就绪：$url")
+        DiagLog.i(TAG, "[Wosee] 本地直播地址已就绪：$url")
         return AggLiveSource(AggLiveKind.MPEG_TS, url)
     }
 
-    /** 停止爱国者直播会话。 */
+    /** 停止Wosee直播会话。 */
     override fun stopLive(deviceId: String) {
-        DiagLog.i(TAG, "[爱国者] 请求停止直播会话：$deviceId")
+        DiagLog.i(TAG, "[Wosee] 请求停止直播会话：$deviceId")
         WoseeLiveManager.stop()
     }
 
-    /** 爱国者支持云对讲（依赖当前直播会话）。 */
+    /** Wosee支持云对讲（依赖当前直播会话）。 */
     override fun supportsTalk(context: Context, device: AggDevice): Boolean = true
 
-    /** 开始爱国者云对讲：复用直播 UDP 会话，818 启流后 ch5 上行麦克风。 */
+    /** 开始Wosee云对讲：复用直播 UDP 会话，818 启流后 ch5 上行麦克风。 */
     override fun startTalk(
         context: Context,
         device: AggDevice,
         onEvent: (Boolean, String) -> Unit,
         onLevel: (Float) -> Unit,
     ): Boolean {
-        DiagLog.i(TAG, "[爱国者] 请求开始云对讲：${device.name}（${device.deviceId}）")
+        DiagLog.i(TAG, "[Wosee] 请求开始云对讲：${device.name}（${device.deviceId}）")
         return WoseeLiveManager.startTalk(onEvent, onLevel)
     }
 
-    /** 结束爱国者云对讲。 */
+    /** 结束Wosee云对讲。 */
     override fun stopTalk(deviceId: String) {
-        DiagLog.i(TAG, "[爱国者] 请求结束云对讲：$deviceId")
+        DiagLog.i(TAG, "[Wosee] 请求结束云对讲：$deviceId")
         WoseeLiveManager.stopTalk()
     }
 
@@ -247,9 +247,9 @@ class WoseeAdapter : AggAdapter {
      */
     fun getConnectionInfo(context: Context, deviceId: String): JSONObject {
         val obj = postWithAuth(context, "/v2/device/connection", JSONObject().put("device_id", deviceId))
-        val data = obj.optJSONObject("data") ?: throw IllegalStateException("爱国者连接信息响应为空")
+        val data = obj.optJSONObject("data") ?: throw IllegalStateException("Wosee连接信息响应为空")
         val enc = data.opt(deviceId)
-            ?: throw IllegalStateException("爱国者连接信息响应缺少设备 $deviceId")
+            ?: throw IllegalStateException("Wosee连接信息响应缺少设备 $deviceId")
         val info = JSONObject()
         if (enc is String) {
             mergeDecryptedConnection(info, enc, "")
@@ -262,9 +262,9 @@ class WoseeAdapter : AggAdapter {
             }
         }
         if (info.optString("pwd").isBlank()) {
-            throw IllegalStateException("爱国者连接信息缺少 pwd（密钥）")
+            throw IllegalStateException("Wosee连接信息缺少 pwd（密钥）")
         }
-        DiagLog.i(TAG, "[爱国者] 连接信息解密成功（DID=${info.optJSONObject("ppcs")?.optString("p2pid").orEmpty()}）")
+        DiagLog.i(TAG, "[Wosee] 连接信息解密成功（DID=${info.optJSONObject("ppcs")?.optString("p2pid").orEmpty()}）")
         return info
     }
 
@@ -301,6 +301,19 @@ class WoseeAdapter : AggAdapter {
         }
     }
 
+    // 解析设备型号（优先顶层 model 字段，缺失时从嵌套的 ext_attrs JSON 中提取）
+    private fun parseModel(x: JSONObject): String {
+        /** 解析 Wosee 设备型号
+         *
+         * :param x: /v2/device/list 返回的单条设备对象
+         * :return: 设备型号字符串（无法解析返回空串）
+         */
+        val direct = AggPrefs.cleanName(x.optString("model"))
+        if (direct.isNotEmpty()) return direct
+        val ext = runCatching { JSONObject(x.optString("ext_attrs")) }.getOrNull() ?: return ""
+        return AggPrefs.cleanName(ext.optString("model"))
+    }
+
     /** 拉取设备列表（uuid 设备 + 在线状态）。 */
     override fun listDevices(context: Context): List<AggDevice> {
         val obj = postWithAuth(context, "/v2/device/list", JSONObject().put("offset", 0).put("limit", 100))
@@ -335,24 +348,25 @@ class WoseeAdapter : AggAdapter {
                     onlineMap[id] = isOn to offlineStr
                 }
             } catch (e: Exception) {
-                DiagLog.w(TAG, "[爱国者] 在线状态查询失败：${e.message}")
+                DiagLog.w(TAG, "[Wosee] 在线状态查询失败：${e.message}")
             }
         }
         val out = rawItems.map { x ->
             val id = x.optString("device_id")
             val pair = onlineMap[id]
+            val model = parseModel(x)
             AggDevice(
                 platform = platform,
                 deviceId = id,
-                name = x.optString("device_name").ifBlank { "(未命名)" },
+                name = AggPrefs.cleanName(x.optString("device_name")).ifBlank { model }.ifBlank { "(未命名)" },
                 online = pair?.first ?: x.optBoolean("is_online", false),
-                model = x.optString("model"),
+                model = model,
                 offlineTime = pair?.second.orEmpty(),
             )
         }
         DiagLog.i(
             TAG,
-            "[爱国者] 设备列表 ${out.size} 台（在线 ${out.count { it.online }}）：" +
+            "[Wosee] 设备列表 ${out.size} 台（在线 ${out.count { it.online }}）：" +
                 out.joinToString("、") { "${it.name}(${it.deviceId})${if (it.online) "在线" else "离线"}" },
         )
         return out
@@ -371,7 +385,7 @@ class WoseeAdapter : AggAdapter {
         )
         val obj = JSONObject(text)
         if (obj.optInt("code", -1) != 200) {
-            DiagLog.w(TAG, "[爱国者] 消息云 $path 失败：code=${obj.optInt("code", -1)} msg=${obj.optString("msg")}")
+            DiagLog.w(TAG, "[Wosee] 消息云 $path 失败：code=${obj.optInt("code", -1)} msg=${obj.optString("msg")}")
             throw IllegalStateException("$path 失败 code=${obj.optInt("code", -1)} ${obj.optString("msg")}")
         }
         return obj.optJSONObject("data") ?: JSONObject()
@@ -387,7 +401,7 @@ class WoseeAdapter : AggAdapter {
         }
         val user = cred["username"].orEmpty()
         val pwd = cred["password"].orEmpty()
-        if (user.isBlank() || pwd.isBlank()) throw IllegalStateException("爱国者消息令牌不可用，请重新登录")
+        if (user.isBlank() || pwd.isBlank()) throw IllegalStateException("Wosee消息令牌不可用，请重新登录")
         val body = JSONObject().apply {
             put("X-Tg-App-Sdk-Version", "21558")
             put("X-Tg-Sdk-Version", "21558")
@@ -403,10 +417,10 @@ class WoseeAdapter : AggAdapter {
             put("version", "3.53.4")
             put("version_no", "29539")
         }
-        DiagLog.i(TAG, "[爱国者] 消息云 JWT 过期/缺失，自动续期")
+        DiagLog.i(TAG, "[Wosee] 消息云 JWT 过期/缺失，自动续期")
         val d = msgCall(context, "/app/user/login", body)
         val newTok = d.optString("token")
-        if (newTok.isBlank()) throw IllegalStateException("爱国者消息登录未返回 token")
+        if (newTok.isBlank()) throw IllegalStateException("Wosee消息登录未返回 token")
         val updated = cred.toMutableMap()
         updated["msg_jwt"] = newTok
         updated["msg_jwt_saved_at"] = (System.currentTimeMillis() / 1000).toString()
@@ -459,7 +473,13 @@ class WoseeAdapter : AggAdapter {
             val x = list.optJSONObject(i) ?: continue
             val id = x.opt("id")?.toString() ?: continue
             if (id.isBlank() || id == "null") continue
-            out.add(Triple(id, x.optString("name"), x.optBoolean("is_online", false)))
+            out.add(
+                Triple(
+                    id,
+                    AggPrefs.cleanName(x.optString("name")),
+                    x.optBoolean("is_online", false),
+                ),
+            )
         }
         return out
     }
@@ -508,12 +528,12 @@ class WoseeAdapter : AggAdapter {
         }
     }
 
-    /** 消息体系设备列表：爱国者消息接口需用 /app/v1/device/list 数字设备 ID，不能用普通设备 uuid。 */
+    /** 消息体系设备列表：Wosee消息接口需用 /app/v1/device/list 数字设备 ID，不能用普通设备 uuid。 */
     override fun messageDevices(context: Context, devices: List<AggDevice>): List<Pair<String, String>> =
         runCatching { msgDevices(context).map { it.first to it.second } }.getOrDefault(emptyList())
 
     /**
-     * 拉取爱国者告警（按消息体系数字设备逐台翻页，锚点双判停 + 逐页落库与回调）。
+     * 拉取Wosee告警（按消息体系数字设备逐台翻页，锚点双判停 + 逐页落库与回调）。
      *
      * 增量规则（对齐参考项目 wosee_adapter.alarm_messages）：
      * - 首次无锚点：拉最近 7 天全量；
@@ -533,7 +553,7 @@ class WoseeAdapter : AggAdapter {
         if (targets.isEmpty()) return 0
         val now = System.currentTimeMillis() / 1000
         var totalAdded = 0
-        DiagLog.i(TAG, "[爱国者] 消息云设备 ${targets.size} 台：${targets.joinToString("、") { it.second.ifBlank { it.first } }}")
+        DiagLog.i(TAG, "[Wosee] 消息云设备 ${targets.size} 台：${targets.joinToString("、") { it.second.ifBlank { it.first } }}")
         for ((did, name, _) in targets) {
             val last = anchor(did)
             val lastMid = last?.first.orEmpty()
@@ -541,7 +561,7 @@ class WoseeAdapter : AggAdapter {
             val startTs = if (lastTs > 0) lastTs else now - 7 * 86400
             DiagLog.i(
                 TAG,
-                "[爱国者] 拉取告警：${name.ifBlank { did }}（id=$did）锚点=${lastMid.ifBlank { "无" }} ts=$lastTs 起始=$startTs",
+                "[Wosee] 拉取告警：${name.ifBlank { did }}（id=$did）锚点=${lastMid.ifBlank { "无" }} ts=$lastTs 起始=$startTs",
             )
             var page = 1
             var deviceTop: AggMessage? = null
@@ -568,13 +588,15 @@ class WoseeAdapter : AggAdapter {
                             tag = tag,
                             tagName = m.optString("tag_name").ifBlank { TAG_LABELS[tag] ?: tag.ifBlank { "告警" } },
                             thumbnail = m.optString("thumbnail").ifBlank { imagePath },
-                            nickname = m.optString("nickname").ifBlank { name },
+                            nickname = AggPrefs.cleanName(m.optString("nickname"))
+                                .ifBlank { AggPrefs.cleanName(name) }
+                                .ifBlank { did },
                             imagePath = imagePath,
                             tagIcon = m.optString("tag_icon"),
                         )
                     )
                 }
-                DiagLog.i(TAG, "[爱国者] 告警 ${name.ifBlank { did }} 第 $page 页：原始 ${items.length()} 条，有效 ${batch.size} 条")
+                DiagLog.i(TAG, "[Wosee] 告警 ${name.ifBlank { did }} 第 $page 页：原始 ${items.length()} 条，有效 ${batch.size} 条")
                 var stop = false
                 if (batch.isNotEmpty()) {
                     val ordered = batch.sortedWith(compareByDescending<AggMessage> { it.startTs }.thenBy { it.msgId })
@@ -585,11 +607,11 @@ class WoseeAdapter : AggAdapter {
                     onDevice(did, ordered)
                     if (lastMid.isNotBlank() && ordered.any { it.msgId == lastMid }) {
                         stop = true
-                        DiagLog.i(TAG, "[爱国者] 命中锚点消息，停止翻页（设备=$did 第 $page 页）")
+                        DiagLog.i(TAG, "[Wosee] 命中锚点消息，停止翻页（设备=$did 第 $page 页）")
                     }
                     if (!stop && lastTs > 0 && ordered.minOf { it.startTs } < lastTs) {
                         stop = true
-                        DiagLog.i(TAG, "[爱国者] 本页最早早于锚点，停止翻页（设备=$did 第 $page 页）")
+                        DiagLog.i(TAG, "[Wosee] 本页最早早于锚点，停止翻页（设备=$did 第 $page 页）")
                     }
                 }
                 if (stop) break
@@ -599,10 +621,10 @@ class WoseeAdapter : AggAdapter {
             val top = deviceTop
             if (top != null && (lastTs <= 0 || top.startTs >= lastTs)) {
                 AggMessageStore.setLastComplete(context, platform, did, top.msgId, top.startTs)
-                DiagLog.i(TAG, "[爱国者] 锚点更新：设备=$did msg=${top.msgId} ts=${top.startTs}")
+                DiagLog.i(TAG, "[Wosee] 锚点更新：设备=$did msg=${top.msgId} ts=${top.startTs}")
             }
         }
-        DiagLog.i(TAG, "[爱国者] 告警拉取完成：新增 $totalAdded 条")
+        DiagLog.i(TAG, "[Wosee] 告警拉取完成：新增 $totalAdded 条")
         return totalAdded
     }
 
@@ -622,14 +644,14 @@ class WoseeAdapter : AggAdapter {
         var page = 1
         while (page <= 10) {
             if (System.currentTimeMillis() - t0 > 45_000L) {
-                DiagLog.w(TAG, "[爱国者] 重签翻页超时止损：设备=$did 已翻 $page 页")
+                DiagLog.w(TAG, "[Wosee] 重签翻页超时止损：设备=$did 已翻 $page 页")
                 break
             }
             val arr = try {
                 alarmPage(context, did, page, 50, targetTs - 3600, targetTs + 3600)
                     .optJSONArray("items") ?: JSONArray()
             } catch (e: Exception) {
-                DiagLog.w(TAG, "[爱国者] 重签翻页异常止损：设备=$did 第 $page 页 ${e.message}")
+                DiagLog.w(TAG, "[Wosee] 重签翻页异常止损：设备=$did 第 $page 页 ${e.message}")
                 break
             }
             if (arr.length() == 0) break
@@ -657,7 +679,7 @@ class WoseeAdapter : AggAdapter {
             context, platform, did, message.msgId,
             mapOf("thumbnail" to newThumb, "image_path" to freshPath),
         )
-        DiagLog.i(TAG, "[爱国者] 媒体重签成功：${message.msgId}")
+        DiagLog.i(TAG, "[Wosee] 媒体重签成功：${message.msgId}")
         return message.copy(thumbnail = newThumb, imagePath = freshPath)
     }
 
@@ -674,7 +696,7 @@ class WoseeAdapter : AggAdapter {
             val arr = try {
                 alarmPage(context, deviceId, page, 50, minTs, now).optJSONArray("items") ?: JSONArray()
             } catch (e: Exception) {
-                DiagLog.w(TAG, "[爱国者] 批量重签失败（第 $page 页）：${e.message}")
+                DiagLog.w(TAG, "[Wosee] 批量重签失败（第 $page 页）：${e.message}")
                 break
             }
             if (arr.length() == 0) break
@@ -694,7 +716,7 @@ class WoseeAdapter : AggAdapter {
             if (arr.length() < 50) break
             page += 1
         }
-        DiagLog.i(TAG, "[爱国者] 批量重签：翻 $page 页，覆盖 ${out.size} 条消息")
+        DiagLog.i(TAG, "[Wosee] 批量重签：翻 $page 页，覆盖 ${out.size} 条消息")
         return out
     }
 

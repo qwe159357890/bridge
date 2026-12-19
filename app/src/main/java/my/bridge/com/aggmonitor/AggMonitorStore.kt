@@ -521,7 +521,7 @@ object AggMonitorStore {
             if (!maintenanceDone && errors.size < targets.size) {
                 maintenanceDone = true
                 DiagLog.i(TAG, "首轮轮询成功：后台线程执行每会话一次的缓存维护（清过期→清剪辑→历史补齐）")
-                // 放到独立后台线程：爱国者批量重签可能翻数百页，不能阻塞 45 秒轮询节奏
+                // 放到独立后台线程：Wosee批量重签可能翻数百页，不能阻塞 45 秒轮询节奏
                 Thread({
                     runCatching {
                         val expired = AggMessageWarmer.cleanupExpired(context)

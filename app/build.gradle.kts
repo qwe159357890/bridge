@@ -65,10 +65,10 @@ android {
         // relay 实时直播 + 自研 MPEG-TS 复用（A-law→AAC，本地 HTTP 供 ExoPlayer）、nhe 事件告警、
         // SD 卡远程回放 + MediaCodec HEVC 解码生成告警缩略图。
         // v0.3.035：聚合监控六平台直播全接入——卡片对齐参考布局（左上刷新按钮/左下刷新时间角标/
-        // 封面下方平台名+昵称+在线状态）、默认昵称映射内置；新增小翼管家（ICE/TURN）、爱国者（PPCS UDP）、
+        // 封面下方平台名+昵称+在线状态）、默认昵称映射内置；新增小翼管家（ICE/TURN）、Wosee（PPCS UDP）、
         // 大华云联（getRtspUrl + DHAV 解密）、乔安智联（arm64 JNI：TUTK 老款 + JaRTC/OVT 新款 I420→H264）
         // 实时观看；小翼新增 ehomeToken 默认值；旧监控页零改动。
-        // v0.3.036：聚合监控兜底补齐——爱国者直连失败自动转 cs2pppp relay 兜底（wosee_prop_table.bin 资产 +
+        // v0.3.036：聚合监控兜底补齐——Wosee直连失败自动转 cs2pppp relay 兜底（wosee_prop_table.bin 资产 +
         //   RLY_HELLO/RLY_PORT/RLY_REQ/RLY_PKT/RLY_RDY/REPORT_SESSION_RDY/ALIVE 握手与 loopback 检测）；
         //   乔安 OVT 音频——native hook librtcsdk SRTP 解密出口抓取 PT=100 RTP（AAC-ADTS），
         //   Kotlin 按 RTP seq 排序去重提取 ADTS 并按实际采样率写入 TS 音轨（16kHz→5760 tick/帧）。
@@ -216,8 +216,8 @@ android {
         //   根因是隐藏/恢复系统栏后 Compose WindowInsets 残留横屏方向（导航栏 inset 在右侧而非底部）；
         //   AggMonitorUiState 缓存竖屏真实状态栏/导航栏高度（MainActivity 启动/onResume/onWindowFocusChanged 抓取），
         //   MainScreen 竖屏直接按缓存高度 padding(top/bottom，左右 0)，不再依赖可能脏掉的 Compose insets。
-        versionCode = 3074
-        versionName = "0.3.074"
+        versionCode = 3075
+        versionName = "0.3.075"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

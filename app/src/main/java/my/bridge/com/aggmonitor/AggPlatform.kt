@@ -16,7 +16,7 @@ enum class AggPlatform(
     val color: Color,
     val hasAlarm: Boolean,
 ) {
-    WOSEE("wosee", "爱国者", Color(0xFF2F9BFF), true),
+    WOSEE("wosee", "Wosee", Color(0xFF2F9BFF), true),
     DAHUA("dahua", "大华云联", Color(0xFFE8833A), true),
     XIAOYI("xiaoyi", "小翼管家", Color(0xFF34C77B), true),
     QIAOAN("qiaoan", "乔安智联", Color(0xFF8B6BF2), true),
@@ -84,7 +84,7 @@ data class AggMessage(
     val tagName: String,
     val thumbnail: String = "",
     val nickname: String = "",
-    /** 原图直链（爱国者 image_path / 大华 _0.jpg / 乔安同 thumbnail 等）。 */
+    /** 原图直链（Wosee image_path / 大华 _0.jpg / 乔安同 thumbnail 等）。 */
     val imagePath: String = "",
     /** 媒体重签用消息 ID（大华 messageId / 小翼 message_id）。 */
     val messageId: String = "",

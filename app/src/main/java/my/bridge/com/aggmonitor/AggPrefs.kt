@@ -294,10 +294,17 @@ object AggPrefs {
         sp(context).edit().putString(KEY_NICKNAMES, root.toString()).apply()
     }
 
+    /** 清洗名称文本：去首尾空白，并把常见占位符（-、—、--、null 等）视为空串。 */
+    fun cleanName(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty() || s == "-" || s == "—" || s == "--" || s.equals("null", ignoreCase = true)) return ""
+        return s
+    }
+
     /** 设备显示名：自定义昵称优先，其次原名，再兜底设备 ID（对齐参考项目 display_name）。 */
     fun displayName(context: Context, platform: AggPlatform, deviceId: String, original: String): String {
-        val nick = nickname(context, platform, deviceId)
-        return nick.ifBlank { original.ifBlank { deviceId } }
+        val nick = cleanName(nickname(context, platform, deviceId))
+        return nick.ifBlank { cleanName(original).ifBlank { deviceId } }
     }
 
     // ---- GST nhe 会话缓存（对齐参考项目 session_cache.json：防频繁重登顶掉手机 App） ----

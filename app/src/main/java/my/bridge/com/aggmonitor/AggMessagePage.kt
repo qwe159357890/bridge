@@ -112,7 +112,7 @@ private sealed class MsgManageConfirm {
 }
 
 /**
- * 告警消息页面主体（五个告警平台：爱国者/大华/小翼/乔安/和家亲；千里眼不接入）。
+ * 告警消息页面主体（五个告警平台：Wosee/大华/小翼/乔安/和家亲；千里眼不接入）。
  *
  * 数据流对齐参考项目 messages_page.py：
  * - 首次进入：本地先行秒开 → 后台联网增量同步（逐设备回调即时刷新）；
@@ -120,6 +120,29 @@ private sealed class MsgManageConfirm {
  * - 缩略图本地缓存优先，未命中入队预热器并轮询点亮；
  * - 点击卡片打开发大图查看器（缩放/拖动/查看原图/重新下载/保存/查看事件录像）。
  */
+// 解析消息设备显示名（昵称/原名占位符时回退消息体系设备目录真实名称，最后回退设备标识）
+private fun resolveMsgDisplayName(
+    context: Context,
+    platform: AggPlatform,
+    deviceId: String,
+    original: String,
+): String {
+    /** 解析告警消息的设备显示名
+     *
+     * :param context: 应用上下文
+     * :param platform: 所属平台
+     * :param deviceId: 消息体系设备标识
+     * :param original: 消息自带昵称/原名
+     * :return: 最终显示名字符串
+     */
+    val clean = AggPrefs.cleanName(original)
+    val base = clean.ifBlank {
+        AggMonitorStore.messageDeviceCatalog[platform]
+            ?.firstOrNull { it.first == deviceId }?.second.orEmpty()
+    }
+    return AggPrefs.messageDisplayName(context, platform, deviceId, base).ifBlank { deviceId }
+}
+
 @Composable
 internal fun MessagesPageContent(context: Context, platformFilter: String) {
     val all = AggMonitorStore.messages
@@ -175,7 +198,7 @@ internal fun MessagesPageContent(context: Context, platformFilter: String) {
                 if (!seen.containsKey(m.deviceId)) seen[m.deviceId] = m.nickname
             }
             for ((did, nick) in seen) {
-                val display = AggPrefs.messageDisplayName(context, p, did, nick).ifBlank { did }
+                val display = resolveMsgDisplayName(context, p, did, nick)
                 out.add("${p.id}:$did" to "${p.label} · $display")
             }
         }
@@ -670,9 +693,7 @@ private fun MessageCard(
                 )
             }
             Spacer(Modifier.height(4.dp))
-            val display = remember(msg.platform, msg.deviceId, msg.nickname, nicknameVersion) {
-                AggPrefs.messageDisplayName(context, msg.platform, msg.deviceId, msg.nickname).ifBlank { msg.deviceId }
-            }
+            val display = resolveMsgDisplayName(context, msg.platform, msg.deviceId, msg.nickname)
             Text(
                 "${msg.platform.label} · $display",
                 fontSize = 12.sp,
@@ -817,9 +838,7 @@ private fun MessageBigDialog(
     val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val adapter = remember(msg.platform) { AggMonitorStore.adapter(msg.platform) }
-    val displayName = remember(msg.platform, msg.deviceId, msg.nickname) {
-        AggPrefs.messageDisplayName(context, msg.platform, msg.deviceId, msg.nickname).ifBlank { msg.deviceId }
-    }
+    val displayName = resolveMsgDisplayName(context, msg.platform, msg.deviceId, msg.nickname)
 
     // 打开即优先原图：原图缓存秒显；有缩略图先占位预览；任何有图消息自动加载原图并显示可见进度
     LaunchedEffect(msgIn.platform, msgIn.deviceId, msgIn.msgId) {
@@ -860,7 +879,7 @@ private fun MessageBigDialog(
             hint = if (thumbShown) "当前为缩略图" else ""
             return@LaunchedEffect
         }
-        // 3) 所有有图消息打开即自动优先加载原图（大华/爱国者同样直接触发，无需再点按钮）
+        // 3) 所有有图消息打开即自动优先加载原图（大华/Wosee同样直接触发，无需再点按钮）
         loadingOriginal = true
         statusText = "正在加载原图…"
         if (thumbShown) {

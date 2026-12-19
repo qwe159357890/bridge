@@ -14,7 +14,7 @@ private const val TAG = "聚合监控"
 /**
  * 告警消息媒体落盘缓存预热器（移植参考项目 client/msg_cache_warmer.py）。
  *
- * 背景：爱国者 OSS 签名约 7 天（实测更短）、乔安 OBS 约 90 分钟、大华保留期约 20 分钟，
+ * 背景：Wosee OSS 签名约 7 天（实测更短）、乔安 OBS 约 90 分钟、大华保留期约 20 分钟，
  * 不立即缓存则过期后永久丢图；本预热器在消息落库后后台串行下载/解密到本地缓存目录。
  *
  * 关键机制：
@@ -665,7 +665,7 @@ object AggMessageWarmer {
     /**
      * 历史缺口补齐（每会话一次，首轮轮询成功后调用）。
      *
-     * 扫描本地库缺图历史消息入队；爱国者缺图先按最旧时刻批量重签回写存储。
+     * 扫描本地库缺图历史消息入队；Wosee缺图先按最旧时刻批量重签回写存储。
      */
     fun warmMissing(context: Context): Int {
         appContext = context.applicationContext
@@ -703,7 +703,7 @@ object AggMessageWarmer {
         return todo.size
     }
 
-    /** 内部：爱国者缺图按最旧时刻批量重签一次，新 URL 原位回写存储后返回可继续下载的列表。 */
+    /** 内部：Wosee缺图按最旧时刻批量重签一次，新 URL 原位回写存储后返回可继续下载的列表。 */
     private fun woseeBulkRefresh(ctx: Context, deviceId: String, missing: List<AggMessage>): List<AggMessage> {
         return try {
             val adapter = AggMonitorStore.adapter(AggPlatform.WOSEE) as? WoseeAdapter ?: return missing
@@ -721,10 +721,10 @@ object AggMessageWarmer {
                 )
                 kept.add(m.copy(thumbnail = thumb, imagePath = path))
             }
-            DiagLog.i(TAG, "[消息缓存] 爱国者批量重签：${kept.size} 条缺图消息拿到新签名")
+            DiagLog.i(TAG, "[消息缓存] Wosee批量重签：${kept.size} 条缺图消息拿到新签名")
             kept
         } catch (e: Exception) {
-            DiagLog.w(TAG, "[消息缓存] 爱国者批量重签失败（回退单条直下）：${e.message}")
+            DiagLog.w(TAG, "[消息缓存] Wosee批量重签失败（回退单条直下）：${e.message}")
             missing
         }
     }
@@ -797,7 +797,7 @@ object AggMessageWarmer {
             }
         }
         var bytes: ByteArray? = attempt()
-        // URL 过期重签一次再取（爱国者/乔安/大华/小翼；与参考端 _fetch_msg_big 对齐并补齐小翼/乔安自动重签）
+        // URL 过期重签一次再取（Wosee/乔安/大华/小翼；与参考端 _fetch_msg_big 对齐并补齐小翼/乔安自动重签）
         val retryRefresh = setOf(
             AggPlatform.WOSEE, AggPlatform.QIAOAN, AggPlatform.DAHUA, AggPlatform.XIAOYI,
         )

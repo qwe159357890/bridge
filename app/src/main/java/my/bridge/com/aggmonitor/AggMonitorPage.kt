@@ -1370,7 +1370,7 @@ private fun AggDeviceCard(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            device.model.ifBlank { "—" },
+                            device.model.ifBlank { displayName },
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

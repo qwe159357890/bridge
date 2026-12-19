@@ -318,6 +318,11 @@ private class QlyTalkSession(
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    // 记录服务端文本消息（媒体质量指标每 2 秒一条，仅记调试级避免刷屏）
+                    val cmd = runCatching { JSONObject(text).optString("cmd") }.getOrDefault("")
+                    if (cmd != "mediaQualityMetrics") {
+                        DiagLog.i(QLY_TALK_TAG, "[千里眼对讲] 收到文本：${text.take(240)}")
+                    }
                     if (!textQueue.offer(text)) {
                         textQueue.poll()
                         textQueue.offer(text)
@@ -366,10 +371,23 @@ private class QlyTalkSession(
             Thread.sleep(1500)
             if (stopFlag.get()) return
             sendText(JSONObject().put("cmd", "talkStart").put("deviceId", sn).toString())
-            val ack = awaitText(5000) { it.optString("cmd") == "talkStart" }
-                ?: throw IllegalStateException("talkStart 等待回执超时")
-            if (ack.optString("resultCode") != "000000") {
-                throw IllegalStateException("talkStart 被拒：${ack.optString("resultMsg").ifBlank { ack.optString("resultCode") }}")
+            // 等待 talkStart 回执：参考端仅以「明确被拒」作为失败，部分机型/网络下回执可能延迟或不返回；
+            // 这里放宽为等待 8 秒，超时不直接判失败，按兼容策略继续启动麦克风上行并保留诊断日志。
+            val ack = awaitText(8000) { it.optString("cmd") == "talkStart" }
+            if (ack != null) {
+                if (ack.optString("resultCode") != "000000") {
+                    val code = ack.optString("resultCode")
+                    val hint = if (code == "004") "（其他客户端正在对讲）" else ""
+                    throw IllegalStateException(
+                        "talkStart 被拒：${ack.optString("resultMsg").ifBlank { code }}$hint",
+                    )
+                }
+                DiagLog.i(QLY_TALK_TAG, "[千里眼对讲] talkStart 回执成功（${ack.optString("resultCode")}）")
+            } else {
+                DiagLog.w(
+                    QLY_TALK_TAG,
+                    "[千里眼对讲] talkStart 等待回执超时（8s），按参考端兼容策略继续启动麦克风上行",
+                )
             }
             // 启动麦克风采集（8k 帧长 640 样本 = 80ms）
             val queue = LinkedBlockingQueue<ByteArray>(8)

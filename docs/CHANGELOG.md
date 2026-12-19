@@ -24,6 +24,27 @@
 
 ---
 
+## 2026-12-19 · 🧹 千里眼对讲回执超时修复 + Wosee 平台改名与设备名称显示修复（v0.3.075）
+
+**日志定位**：拉取 0.3.074 日志（19:11:41 点击 C4651-V10s 云对讲），WSS 取址/登录/playLiveStart 均正常，发送 talkStart 后 5 秒内未匹配到 `cmd=talkStart` 回执 → `talkStart 等待回执超时`；Python 参考端 `client/qly/talk.py` 对 talkStart 回执并不强制校验 `cmd`，仅在 `resultCode != 000000` 时判拒绝。同时对照 Python 参考端，Wosee 平台显示名已改为 `Wosee`；Android 列表模式卡片元信息行显示 `—`，根因是 Wosee `/v2/device/list` 未返回顶层 `model`，实际型号嵌在 `ext_attrs` JSON 内（`model=CloudCam`）。
+
+### 修复
+- **千里眼对讲 talkStart 兼容（`QlyTalk.kt`）**：回执等待由 5 秒放宽到 8 秒；明确收到 `cmd=talkStart` 且 `resultCode != 000000` 时仍报“talkStart 被拒”（`004` 提示其他客户端正在对讲）；超时不再直接判失败，按参考端兼容策略记录告警日志后继续启动麦克风上行；新增服务端文本帧（非 `mediaQualityMetrics`）中文诊断日志，便于后续定位。
+- **Wosee 平台显示名统一改名**：`AggPlatform.WOSEE.label` 由旧称改为 `Wosee`；同步更新 `WoseeAdapter.kt`、`WoseeLive.kt`、`AggMessagePage.kt`、`AggMessageWarmer.kt`、`AggMonitorStore.kt`、`AggAdapter.kt`、`AggDefaults.kt`、`build.gradle.kts` 注释/日志/错误提示，以及三个交互演示 HTML 原型与 `docs/` 相关文档（保留参考端真实目录路径 `docs/爱国者/`）。
+- **Wosee 设备名称/型号显示修复**：`WoseeAdapter.parseModel` 优先读取顶层 `model`，缺失时解析 `ext_attrs` JSON 中 `model`（Wosee 实测为 `CloudCam`）；列表模式设备卡片元信息行空型号时回退显示设备名不再显示 `—`；`AggPrefs.cleanName` 统一过滤空白与 `-`/`—`/`--`/`null` 占位符，设备显示名与告警消息显示名在昵称为占位符时回退消息体系设备目录真实名称，避免出现 “-”。
+
+### 仓库同步锚点（v0.3.075 定档）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条锚点提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.075.apk`，sha256 `5664087B9251B4B97A7632A865790CC7A25A12EA0684BEB5E4D30DB096CE07B1`，95,585,812 字节 |
+| aapt 验证 | `versionCode=3075` / `versionName=0.3.075` |
+| 构建 | `BUILD SUCCESSFUL in 4m 14s`（assembleDebug 通过） |
+| 验证 | 0.3.074 设备日志定位 talkStart 无回执超时；Python 参考端实测 WSS 回执 `{"resultCode":"000000","cmd":"talkStart","resultMsg":"成功"}` 约 31ms 返回；Wosee 接口实测 `device_name=爱国者`、`ext_attrs.model=CloudCam`；更新通道文件已上传 mbh 且 sha256 一致，服务 RUNNING，`/d` 返回 206 |
+
+---
+
 ## 2026-12-19 · 🧪 GST 缩略图 HEVC 解码改 ByteBuffer 输出（彻底去掉 Surface/ImageReader）（v0.3.074）
 
 **0.3.073 复测结论**：拉取 0.3.073 日志，仍在新 GST 事件缩略图 HEVC 解码后进程消失（无 Java Crash）：
@@ -123,12 +144,12 @@
 
 ## 2026-12-19 · 🔧 云对讲真机问题修复 + 千里眼云对讲补齐（v0.3.070）
 
-**里程碑结论**：按用户真机反馈修复云对讲三处关键问题，并补齐参考端已实现的千里眼云对讲（千里眼仅事件不接入，对讲正常支持）。爱国者/乔安/和家亲/千里眼四平台云对讲均已上线。
+**里程碑结论**：按用户真机反馈修复云对讲三处关键问题，并补齐参考端已实现的千里眼云对讲（千里眼仅事件不接入，对讲正常支持）。Wosee/乔安/和家亲/千里眼四平台云对讲均已上线。
 
 ### 修复与新增
 - **乔安 OVT 新款崩溃 + 无上行**：根因是 `org.webrtc.audio.WebRtcAudioRecord` 仅占位实现（`startRecording` 直接返回 true 不采集，且缺少 JNI 必需的 `getSampleRate` 导致 RTCFATAL 崩溃）。改为完整真实采集：VOICE_COMMUNICATION（回退 MIC）创建 AudioRecord → 采集线程读 10ms PCM → `nativeDataIsRecorded` 送入 SDK；补齐 `getSampleRate`；OVT 对讲线程所有等待改为可中断分段等待，停止/销毁时不再操作已释放句柄，消除退出崩溃。
 - **和家亲 CM2P-S 握手超时**：原实现登录①固定等 3 秒、登录②固定等 4 秒、心跳固定等 1 秒、收到 200OK 再固定等 3 秒，累计超过 UI 12 秒超时导致摄像头刚提示对讲即被 BYE 结束。改为 `CmccRx` 流式收包器：收到 Nonce/登录通过/200OK 音频媒体块立即进入下一步，心跳不再空等，ACK 后立即开始上行；总握手缩短到约 1~2 秒。
-- **爱国者杂音大、静音无效**：静音只影响本机下行播放，杂音来自摄像头上行的麦克风声音。改进 `TalkMic`：优先 `VOICE_COMMUNICATION` 音源（系统预处理，失败回退 MIC）；去掉额外 4x 增益（WebRTC APM 已有 AGC，叠加放大导致削波）；对讲上行改用不带 AEC 的 APM 降噪/AGC 处理链（高通+NS+AGC，避免无参考信号时 AEC 异常）；新增每 5 秒 APM 统计日志便于核对降噪生效。
+- **Wosee杂音大、静音无效**：静音只影响本机下行播放，杂音来自摄像头上行的麦克风声音。改进 `TalkMic`：优先 `VOICE_COMMUNICATION` 音源（系统预处理，失败回退 MIC）；去掉额外 4x 增益（WebRTC APM 已有 AGC，叠加放大导致削波）；对讲上行改用不带 AEC 的 APM 降噪/AGC 处理链（高通+NS+AGC，避免无参考信号时 AEC 异常）；新增每 5 秒 APM 统计日志便于核对降噪生效。
 - **对讲“开启中…”瞬间跳过**：`AggLivePlayer` 增加最短 650ms 预热展示，协议受理再快也会先显示“开启中…”，随后进入对讲中。
 - **千里眼云对讲（`QlyTalk.kt` + `QlyAdapter`）**：移植参考端 `client/qly/talk.py`：vnplayer BFF 取 `wss/address` → OkHttp WebSocket 登录(vnspType=media) → playLiveStart → talkStart → 麦克风经 TalkMic 降噪转 8k A-law → mini-FLV 首帧(157+640)/后续帧(16+640) 80ms 上行（首帧 onMetaData 模板及封帧与 Python 逐字节一致）→ talkStop；15 秒 JSON ping 保活。千里眼对讲入口解除置灰；原型同步更新。
 
@@ -140,18 +161,18 @@
 | 更新通道产物（mbh） | `bridge-v0.3.070.apk`，sha256 `FD349D63E6B136C714D1A30318A712AE3527EF801E3A252F40E2502A12BDAAA0`，95,553,044 字节 |
 | aapt 验证 | `versionCode=3070` / `versionName=0.3.070` |
 | 构建 | `BUILD SUCCESSFUL in 6m 48s` |
-| 验证 | Kotlin+Java 编译通过；千里眼 mini-FLV 封帧与 Python 逐字节一致；待真机复验乔安 OVT/和家亲/爱国者降噪/千里眼对讲 |
+| 验证 | Kotlin+Java 编译通过；千里眼 mini-FLV 封帧与 Python 逐字节一致；待真机复验乔安 OVT/和家亲/Wosee降噪/千里眼对讲 |
 
 ---
 
-## 2026-12-19 · 🎙️ 云对讲上线：爱国者/乔安/和家亲三平台实装（v0.3.069）
+## 2026-12-19 · 🎙️ 云对讲上线：Wosee/乔安/和家亲三平台实装（v0.3.069）
 
-**里程碑结论**：按“简单纯粹”定案实现云对讲——对讲只做一件事：采集手机麦克风 → WebRTC APM 降噪/AGC → 发送给摄像头播放；不做本地监听、不自动暂停摄像头下行声音，用户如需安静可手动点底部「静音」（仅影响本机播放）。爱国者、乔安（TUTK+OVT）、和家亲（GST-G360-CM+CM2P-S）已接入，大华/小翼/千里眼入口置灰并提示原因。
+**里程碑结论**：按“简单纯粹”定案实现云对讲——对讲只做一件事：采集手机麦克风 → WebRTC APM 降噪/AGC → 发送给摄像头播放；不做本地监听、不自动暂停摄像头下行声音，用户如需安静可手动点底部「静音」（仅影响本机播放）。Wosee、乔安（TUTK+OVT）、和家亲（GST-G360-CM+CM2P-S）已接入，大华/小翼/千里眼入口置灰并提示原因。
 
 ### 主要变更
 - **播放器交互**：底部工具栏改为五键竖排等分（复位/隐藏/横屏/静音/对讲）；对讲三态（待机“对讲”→ 开启中“开启中…”琥珀态 12 秒超时兜底 → 对讲中“结束对讲”绿色呼吸态）；对讲中顶部常驻横幅显示红点脉冲、“对讲中”、计时、麦克风电平驱动波形与「结束」；首次点击申请麦克风权限；离开页面/直播断开/出错/返回关闭自动结束并发出结束包；不支持平台置灰并 Toast 原因。
 - **统一采集与降噪（`TalkAudio.kt`）**：48kHz 单声道 AudioRecord → WebRTC APM 采集模式（沿用音频增强档位）→ 增益 → 降采样 8kHz → 按平台帧长编码 G.711 A-law；A-law 编码与 Python `audioop.lin2alaw` 逐样本比对完全一致。
-- **爱国者（`WoseeLive.kt`）**：复用直播 UDP 会话，32818 → 250ms → 818[5][0] 启流，ch5 每 44ms 上行 352B A-law，seq 会话内延续、会话相对毫秒时间戳，退出 849 重发 3 次收尾。
+- **Wosee（`WoseeLive.kt`）**：复用直播 UDP 会话，32818 → 250ms → 818[5][0] 启流，ch5 每 44ms 上行 352B A-law，seq 会话内延续、会话相对毫秒时间戳，退出 849 重发 3 次收尾。
 - **乔安（`QiaoanLive.kt` + `qiaoan_jni.cpp`）**：TUTK 老款走 848/849 起停流 + 每 20ms/160B A-law `avSendAudioData`（JNI 新增桥接与 -20006 缓冲重置，NDK r27c 重编 `libqiaoan_jni.so`）；OVT 新款按官方两步序 `848 + EnableMicrophone(1)`、8 秒 848 保活、延迟补发 `EnableSpeaker` 保持下行播放，采集/编码由 SDK 内部完成。
 - **和家亲（`HejiaqinTalk.kt` + `assets/hejiaqin_invite_tree.json`）**：GST-G360-CM 独立 relay 连接登录+StartLive+BeginAudioTalk，40ms/320B A-law 上行 + 15s Ping + 结束包；老款 CM2P-S 移植 8887 CMCC 全链（登录①→Nonce→登录②→心跳→INVITE→200OK 解析音频媒体块→ACK→RTP PT=8 160B/20ms→BYE），INVITE 模板固化资产并与 Python 生成结果逐字节一致。
 - **适配接口（`AggAdapter.kt`）**：新增 `supportsTalk / startTalk / stopTalk`，三平台适配器接入；`AggLivePlayer` 在离开/断开时先停对讲再停直播。
@@ -193,8 +214,8 @@
 ### 修复与优化
 - **补图统计与清理彻底联动**：`deepCleanup`/`purgeLedgerMsgs` 清理时同步排空快慢队列中已删消息的残留任务、重置本轮补图统计并按清理后的库重新核算缺口；文案防线保证“共 ≥ 剩”，彻底消除“剩 2606 张 / 共 474 张”；修复队列任务完成后未移除已入队标记的问题。
 - **列表卡片缩略图即时加载与联动刷新**：新增 `AggMessageWarmer.fetchCardThumb`，可见卡片立即直下（不必排历史补齐长队，与 Python 卡片线程对齐），显示“加载中”状态；支持缩略图损坏时用大图缓存兜底；原图加载成功后同步补写缩略图（缺失或损坏时），列表卡片 0.9 秒内自动点亮；重新下载清缓存→下载→回填全链路联动，不再出现查看器里成功、列表仍缺图。
-- **大图查看器原图优先与反馈强化**：打开查看器只要有原图能力就立即后台加载原图（爱国者/大华同样自动发起，无需先点按钮）；有缩略图时先秒显缩略图并在画布底部显示“正在加载原图…”进度胶囊，加载完成显示“当前为原图”、按钮变为“已显示原图”，失败则保留缩略图并明确失败原因可重试；「查看原图」/「重新下载」均有可见加载态、完成 Toast 与状态刷新；重新下载期间保留旧图不闪空。
-- **原图过期自动重签**：`fetchBigImage` 对爱国者/大华/乔安/小翼失败后自动重签一次再取并回写本地，与参考端对齐并补齐乔安/小翼；大华大图重签后仍失败给出解密/版本原因。
+- **大图查看器原图优先与反馈强化**：打开查看器只要有原图能力就立即后台加载原图（Wosee/大华同样自动发起，无需先点按钮）；有缩略图时先秒显缩略图并在画布底部显示“正在加载原图…”进度胶囊，加载完成显示“当前为原图”、按钮变为“已显示原图”，失败则保留缩略图并明确失败原因可重试；「查看原图」/「重新下载」均有可见加载态、完成 Toast 与状态刷新；重新下载期间保留旧图不闪空。
+- **原图过期自动重签**：`fetchBigImage` 对Wosee/大华/乔安/小翼失败后自动重签一次再取并回写本地，与参考端对齐并补齐乔安/小翼；大华大图重签后仍失败给出解密/版本原因。
 - **其他体验细节**：GST 缩略图被前台事件录像抢占后自动回队重试且不记失败台账；事件录像拉取按钮增加逐秒读秒兜底；封面截取提示胶囊移至底部避免遮挡标题与页签。
 
 ### 仓库同步锚点（v0.3.067 定档）
@@ -211,7 +232,7 @@
 
 ## 2026-12-19 · 📡 消息告警页面完整上线：大华图片解密打通 + 双机型事件录像补齐（v0.3.066）
 
-**里程碑结论**：聚合监控「消息告警」页面已完成五平台（爱国者、大华云联、小翼管家、乔安智联、和家亲）全功能实现并打包上传；大华告警图片 DHAV/HSEncrypt 解密、和家亲两款机型（GST-G360-CM / 老款 CM2P-S）事件录像均已补齐。
+**里程碑结论**：聚合监控「消息告警」页面已完成五平台（Wosee、大华云联、小翼管家、乔安智联、和家亲）全功能实现并打包上传；大华告警图片 DHAV/HSEncrypt 解密、和家亲两款机型（GST-G360-CM / 老款 CM2P-S）事件录像均已补齐。
 
 ### 主要变更
 - **消息页整套能力**：五平台增量拉取与锚点双判停、本地先行秒开、设备/动态类型筛选记忆、本地分页加载更多、缩略图预热器（快慢队列/120秒超时/失败台账/30天清理/历史缺口补齐）、大图查看器（缩放拖动/查看原图/重新下载/保存/事件录像）、管理四项清理（含锚点修复与按天数深度清理）、45 秒前台轮询与应用内新告警横幅。
@@ -219,7 +240,7 @@
 - **和家亲事件录像全覆盖**：
   - GST-G360-CM：relay SD 回放收集 HEVC + A-law → 本地 TS（含 AAC）→ 应用内 ExoPlayer 播放；
   - 老款 CM2P-S：`HejiaqinOldClipRecorder.kt` 移植区域 DCS 卡回放链路（getDeviceTFInfo 查分段 → getTFLiveAddress/playTFLive seek → 按 TS PTS 计数拉流 → 本地 TS），含 ±5 秒补边、进度读秒、无卡 5 分钟负缓存、无录像单条单飞、缓存命中与清理接入。
-- **细节补齐**：GST 前台事件录像抢占后台缩略图（取消后可重试且不记失败台账）；轮询遇到「长期未登录/令牌」自动止损暂停，重新登录或手动刷新后恢复；设备筛选下拉补全各平台消息体系设备目录（含暂无消息设备，爱国者使用数字设备 ID）。
+- **细节补齐**：GST 前台事件录像抢占后台缩略图（取消后可重试且不记失败台账）；轮询遇到「长期未登录/令牌」自动止损暂停，重新登录或手动刷新后恢复；设备筛选下拉补全各平台消息体系设备目录（含暂无消息设备，Wosee使用数字设备 ID）。
 
 ### 仓库同步锚点（v0.3.066 定档）
 
@@ -235,7 +256,7 @@
 
 ## 2026-12-19 · 🏆 阶段性胜利锚点：六大平台音视频全部打通（v0.3.065 真机验收）
 
-**里程碑结论**：六大平台（千里眼、和家亲、小翼管家、爱国者、大华云联、乔安智联）的**音视频直播功能全部打通**，这是聚合监控首个完整收尾的大类功能，特立此锚点定档。
+**里程碑结论**：六大平台（千里眼、和家亲、小翼管家、Wosee、大华云联、乔安智联）的**音视频直播功能全部打通**，这是聚合监控首个完整收尾的大类功能，特立此锚点定档。
 
 **六平台音视频打通证据**：
 
@@ -244,13 +265,13 @@
 | 千里眼 | 中转直播地址（relay RTSP，H.265 + G.711A） | ✅ 已打通（画面与声音正常） |
 | 和家亲 | 老款 HTTP TS + GST-G360-CM 中转+自研 TS/事件 | ✅ 已打通（本地 TS 含音频，日志已见就绪） |
 | 小翼管家 | 纯协议 ICE/TURN 直拉 HEVC + G.711A，189 账密登录与令牌自动维护 | ✅ 已打通（v0.3.055 真机验收，用户确认音画正常；令牌自动续期待 12-25 观察） |
-| 爱国者 | PPCS UDP 直连 + cs2pppp 中转兜底，HEVC + G.711 | ✅ 已打通（直连日志已就绪；中转兜底已实现，待对称型网络环境实测） |
+| Wosee | PPCS UDP 直连 + cs2pppp 中转兜底，HEVC + G.711 | ✅ 已打通（直连日志已就绪；中转兜底已实现，待对称型网络环境实测） |
 | 大华云联 | 云端取流地址 + DHAV 解密 + 标准 RTSP | ✅ 已打通（日志已见就绪，本地 TS 播放） |
 | 乔安智联 | 老款 TUTK + 新款 JaRTC/OVT 原生库（双镜头、I420→H264、音频 AAC） | ✅ 已打通并定档（v0.3.053 真机验收，用户确认老款与新款音画均正常） |
 
 **同时收尾**：v0.3.065 已修复直播播放器横屏返回竖屏后右侧白边及底部工具栏与系统导航栏重叠问题，用户真机复测确认已修复；横屏返回、控制栏显隐、音频增强（WebRTC APM）、乔安快速重开不崩溃等均保持在位。
 
-**后续待办（不属于音视频大类）**：消息页逐平台真机复验、六平台云对讲移植、六平台云台控制移植、爱国者对称型网络中转实测、小翼令牌自动续期观察。
+**后续待办（不属于音视频大类）**：消息页逐平台真机复验、六平台云对讲移植、六平台云台控制移植、Wosee对称型网络中转实测、小翼令牌自动续期观察。
 
 ### 仓库同步锚点（六大平台音视频全打通里程碑）
 
@@ -1107,10 +1128,10 @@ TUTK 音频原始包确认 8B 头（4B 零 + 4B Unix 秒时间戳）+ 非 ADTS �
 
 ---
 
-## 2026-12-18 · 🐞 修复乔安 OVT 点击崩溃 + 爱国者日志复核（v0.3.037）
+## 2026-12-18 · 🐞 修复乔安 OVT 点击崩溃 + Wosee日志复核（v0.3.037）
 
 **节点意义**：v0.3.036 真机验证暴露乔安 OVT 新款点击卡片即原生崩溃；经云端日志 + 官方 Android arm64 库
-反汇编定位为 `RtcForappInitiate` 参数签名与 Windows 版不同（Android 为 5 参），本次修复并复核爱国者播放链路。
+反汇编定位为 `RtcForappInitiate` 参数签名与 Windows 版不同（Android 为 5 参），本次修复并复核Wosee播放链路。
 
 **问题排查（云端日志实证）**：
 - 08:08:38 点击乔安 OVT 卡片（`0VTDTO0STH0NGN4RY11B`，型号 `JA-J12`）→ 08:08:42 设备离线/进程重启（`version=0.3.036`），无 Java `Crash` 上报，判定为原生 SIGSEGV。
@@ -1125,7 +1146,7 @@ TUTK 音频原始包确认 8B 头（4B 零 + 4B Unix 秒时间戳）+ 非 ADTS �
   调用 `RtcForappInitiate(vm, context, cfg, g_cbs, nullptr)`；按 Android 默认补齐配置字段
   `log_enable_console=1 / enable_ulpfec=1 / fec_rate=80 / max_fec_frames=4 / disable_lan_detect=0` 等。
 - `QiaoanNative.kt` / `QiaoanLive.kt`：`ovtInit(context, certDir, logDir)` 透传应用 Context。
-- 爱国者日志复核：07:29 与 08:08 两次播放均为**直连成功**（`对称NAT=false`，`通道=direct`，
+- Wosee日志复核：07:29 与 08:08 两次播放均为**直连成功**（`对称NAT=false`，`通道=direct`，
   首帧渲染 READY，视频包 547/163、音频包 829/282），`relay 兜底`未触发（当前网络为锥型 NAT，直连即可）。
 
 ### 仓库同步锚点（v0.3.037 定档）
@@ -1140,13 +1161,13 @@ TUTK 音频原始包确认 8B 头（4B 零 + 4B Unix 秒时间戳）+ 非 ADTS �
 
 ---
 
-## 2026-12-18 · 🔧 聚合监控兜底补齐：爱国者 relay + 乔安 OVT 音频（v0.3.036）
+## 2026-12-18 · 🔧 聚合监控兜底补齐：Wosee relay + 乔安 OVT 音频（v0.3.036）
 
-**节点意义**：补上 v0.3.035 首版两处已知限制——魔百盒等对称 NAT 下爱国者直连打洞失败时自动走 cs2pppp
+**节点意义**：补上 v0.3.035 首版两处已知限制——魔百盒等对称 NAT 下Wosee直连打洞失败时自动走 cs2pppp
 relay 兜底；乔安 OVT 新款从「仅视频」升级为视频 + AAC 音频。小翼管家 ehomeToken 经核对参考客户端
 同样没有账号密码自动续期（仅 tyToken 可切），按用户决定跳过。
 
-**爱国者 cs2pppp relay 兜底（`WoseeLive.kt`）**：
+**Wosee cs2pppp relay 兜底（`WoseeLive.kt`）**：
 - `WoseeUdpClient` 增加 `openAny(directMs=6000, relayMs=25000)`：先走原直连打洞（含对称 NAT 端口预测），
   失败后自动转 relay 路径；记录 `via`（direct/relay）与 `loopback`。
 - 移植 `cs2pppp_src/session.py`：HELLO 取公网映射 → P2P_REQ 唤醒设备 → LIST_REQ1/LIST_REQ 获取 relay 列表
@@ -1155,7 +1176,7 @@ relay 兜底；乔安 OVT 新款从「仅视频」升级为视频 + AAC 音频�
   REPORT_SESSION_RDY/ALIVE 8 连发，6 秒收敛并识别自己 marker 的 loopback 回声）。
 - 新增资产 `app/src/main/assets/wosee_prop_table.bin`（256B，来自参考 `docs/爱国者/prop_table.bin`），
   实现 `prop_select4key/prop_enc/prop_dec` 与 `REPORT_SESSION_RDY(0xF9)` 加密；relay 会话跳过直连 `hello()`。
-- 失败时明确报错：`爱国者 P2P 建链失败：全部 relay 建链失败…` 或 `relay 会话是回声（loopback），非真实设备会话`。
+- 失败时明确报错：`Wosee P2P 建链失败：全部 relay 建链失败…` 或 `relay 会话是回声（loopback），非真实设备会话`。
 
 **乔安 OVT 音频（`qiaoan_jni.cpp` + `QiaoanLive.kt` + `GstLive.kt`）**：
 - 反汇编 Android arm64 `librtcsdk.so` 定位 SRTP 音频的解密出口：`0xed15b4` 内 `0xed1720: bl 0xed4e1c`
@@ -1188,14 +1209,14 @@ relay 兜底；乔安 OVT 新款从「仅视频」升级为视频 + AAC 音频�
 | 更新通道产物（mbh） | `bridge-v0.3.036.apk`，sha256 `2952C09BFA5C79529D543250C7408407FF12B5C81E07CF8B4C1B484C6F400AEB`，93,502,896 字节 |
 | aapt 验证 | `versionCode=3036` / `versionName=0.3.036` |
 | 定档文档 | `docs/research/聚合监控集成设计.md`（v1.4，SSOT） |
-| 真机装机 | 待用户真机验证（检查更新 v0.3.036 后验证爱国者 relay / 乔安 OVT 音频） |
+| 真机装机 | 待用户真机验证（检查更新 v0.3.036 后验证Wosee relay / 乔安 OVT 音频） |
 
 ---
 
 ## 2026-12-18 · 📹 聚合监控六平台直播全接入（v0.3.035）
 
 **节点意义**：聚合监控完成参考 Python 客户端全平台对照——六平台实时观看全部接入（千里眼、和家亲老款+GST、
-小翼管家、爱国者、大华云联、乔安智联），设备卡片交互/布局与参考客户端对齐，并首次将乔安官方 arm64
+小翼管家、Wosee、大华云联、乔安智联），设备卡片交互/布局与参考客户端对齐，并首次将乔安官方 arm64
 原生 SDK 通过自研 JNI 桥接纳入 Android 客户端。
 
 **设备卡片与昵称对齐（v0.3.035）**：
@@ -1209,7 +1230,7 @@ relay 兜底；乔安 OVT 新款从「仅视频」升级为视频 + AAC 音频�
 - **小翼管家**（`XiaoyiLive.kt`）：自签注册 6210→6213 信令→6415 P2P→TURN Allocate/SRFLX/CreatePermission→
   6422/6424 SDP/媒体密钥→ICE 打洞→5010 媒体解密（AES/参数集缓存/首 IDR 对齐/音频 320B 块）→
   HEVC AnnexB AU 组装 + G.711A→MediaCodec AAC→本地 TS；默认凭据补齐 `ehomeToken`（参考当前值 2026-12-28 到期）。
-- **爱国者**（`WoseeLive.kt`）：`/v2/device/connection` XOR 解密密钥/ppcs.p2pid→PPCS UDP HELLO/P2P_REQ/
+- **Wosee**（`WoseeLive.kt`）：`/v2/device/connection` XOR 解密密钥/ppcs.p2pid→PPCS UDP HELLO/P2P_REQ/
   PUNCH_TO/顺序型对称 NAT 端口预测→32770 登录/768/511→DRW 收包 20ms 批量 ACK + ALIVE + 帧重组/音频重组→TS。
   当前仅直连打洞，随机端口对称 NAT 无 relay 兜底（日志会明确提示）。
 - **大华云联**（`DahuaLive.kt`）：St_ 票据缓存/失败重登→乐橙开放平台 getRtspUrl（HMAC-SHA256 信封）→
@@ -1254,7 +1275,7 @@ v0.3.034 补齐和家亲新款 GST-G360-CM 直播/告警/缩略图、设备卡�
 
 **v0.3.033 · 聚合监控独立页首包（根治）**：
 - 新增 `app/.../aggmonitor/` 包与主页顶部 Tab（id=9，默认排在「监控」后，旧排序自动迁移）：
-  六平台账号登录/自动登录/设备列表（爱国者、大华云联、小翼管家、乔安智联、和家亲、千里眼）；
+  六平台账号登录/自动登录/设备列表（Wosee、大华云联、小翼管家、乔安智联、和家亲、千里眼）；
 - 五平台告警消息（SQLite 幂等落库 + 增量水位线 + 筛选 + 缩略图缓存；千里眼按免费原则不接告警）；
 - 实时观看：千里眼 relay RTSP（Media3 RTSP TCP）、和家亲老款 HTTP MPEG-TS；
 - 直播首帧抓取保存为设备封面并回填卡片。

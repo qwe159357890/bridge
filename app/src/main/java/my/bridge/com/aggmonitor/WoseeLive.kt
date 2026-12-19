@@ -11,9 +11,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
-private const val TAG = "聚合监控[爱国者]"
+private const val TAG = "聚合监控[Wosee]"
 
-/** 爱国者 PPCS 协议常量（移植自 cs2pppp_src/_protocol.py）。 */
+/** Wosee PPCS 协议常量（移植自 cs2pppp_src/_protocol.py）。 */
 private object WoseeCfg {
     const val MAGIC = 0xF1
     const val DIR_PORT = 32100
@@ -57,7 +57,7 @@ private object WoseeCfg {
     val servers = listOf("8.133.176.72", "47.106.109.158", "8.140.211.129")
 }
 
-/** 爱国者底层工具：帧头、sockaddr、UID 打包。 */
+/** Wosee底层工具：帧头、sockaddr、UID 打包。 */
 private object WoseeCodec {
 
     /** 4 字节帧头 F1 | type | len(u16 BE)。 */
@@ -86,14 +86,14 @@ private object WoseeCodec {
     /** 把设备 DID "PREFIX-serial-check" 打成 20 字节 UID。 */
     fun packUid(did: String): ByteArray {
         val parts = did.split("-")
-        if (parts.size != 3) throw IllegalStateException("爱国者 DID 格式非法：$did")
+        if (parts.size != 3) throw IllegalStateException("Wosee DID 格式非法：$did")
         val prefix = parts[0].toByteArray(Charsets.US_ASCII).let {
             ByteArray(8).also { out -> System.arraycopy(it, 0, out, 0, minOf(8, it.size)) }
         }
         val check = parts[2].toByteArray(Charsets.US_ASCII).let {
             ByteArray(8).also { out -> System.arraycopy(it, 0, out, 0, minOf(8, it.size)) }
         }
-        val serial = parts[1].toLongOrNull() ?: throw IllegalStateException("爱国者 DID 序列号非法：$did")
+        val serial = parts[1].toLongOrNull() ?: throw IllegalStateException("Wosee DID 序列号非法：$did")
         val serialB = byteArrayOf(
             ((serial shr 24) and 0xFF).toByte(), ((serial shr 16) and 0xFF).toByte(),
             ((serial shr 8) and 0xFF).toByte(), (serial and 0xFF).toByte(),
@@ -181,7 +181,7 @@ private object WoseeCodec {
     }
 }
 
-/** 爱国者 UDP 打洞客户端（移植自 wosee_pull.WoseeClient + wosee_udp_pull.UdpClient + cs2pppp relay）。 */
+/** Wosee UDP 打洞客户端（移植自 wosee_pull.WoseeClient + wosee_udp_pull.UdpClient + cs2pppp relay）。 */
 private class WoseeUdpClient(
     private val did: String,
     private val pwd: String,
@@ -266,7 +266,7 @@ private class WoseeUdpClient(
         ourWan = wan
         val ports = seen.values.map { it.second }.sorted()
         val symmetric = ports.distinct().size > 1
-        DiagLog.i(TAG, "[爱国者] 本地 UDP 端口=${sock.localPort} 公网=${wan.first}:${wan.second} 对称NAT=$symmetric 观测端口=$ports")
+        DiagLog.i(TAG, "[Wosee] 本地 UDP 端口=${sock.localPort} 公网=${wan.first}:${wan.second} 对称NAT=$symmetric 观测端口=$ports")
 
         fun sendReq(port: Int) {
             val sa = WoseeCodec.packSockaddr(wan.first, port)
@@ -292,9 +292,9 @@ private class WoseeUdpClient(
                 predicted = true
                 if (ports.last() - ports.first() <= WoseeCfg.PREDICT_SPAN_MAX) {
                     q = ports.last() + 1
-                    DiagLog.i(TAG, "[爱国者] 对称 NAT 启用端口预测：从 $q 起扫描 ${WoseeCfg.PREDICT_TRIES} 个")
+                    DiagLog.i(TAG, "[Wosee] 对称 NAT 启用端口预测：从 $q 起扫描 ${WoseeCfg.PREDICT_TRIES} 个")
                 } else {
-                    DiagLog.w(TAG, "[爱国者] 随机端口型对称 NAT：无法预测，直连打洞失败（需 relay 兜底）")
+                    DiagLog.w(TAG, "[Wosee] 随机端口型对称 NAT：无法预测，直连打洞失败（需 relay 兜底）")
                     return false
                 }
             }
@@ -311,12 +311,12 @@ private class WoseeUdpClient(
                 if (data.size < 2 || (data[0].toInt() and 0xFF) != WoseeCfg.MAGIC) continue
                 val t = data[1].toInt() and 0xFF
                 if (t == WoseeCfg.MSG_P2P_REQ_ACK && data.size >= 5) {
-                    if (data[4].toInt() == 0) DiagLog.i(TAG, "[爱国者] 打洞服务返回设备在线（via ${addr.first}）")
+                    if (data[4].toInt() == 0) DiagLog.i(TAG, "[Wosee] 打洞服务返回设备在线（via ${addr.first}）")
                 } else if (t == WoseeCfg.MSG_PUNCH_TO && data.size >= 20) {
                     val ep = WoseeCodec.parseSockaddr(data, 4)
                     if (ep !in punchTargets) {
                         punchTargets.add(ep)
-                        DiagLog.i(TAG, "[爱国者] 收到 PUNCH_TO 目标：${ep.first}:${ep.second}")
+                        DiagLog.i(TAG, "[Wosee] 收到 PUNCH_TO 目标：${ep.first}:${ep.second}")
                     }
                 } else if (t == WoseeCfg.MSG_PUNCH_PKT || t == WoseeCfg.MSG_P2P_RDY ||
                     t == WoseeCfg.MSG_ALIVE || t == WoseeCfg.MSG_DRW
@@ -325,14 +325,14 @@ private class WoseeUdpClient(
                     if (qSent != null) ourWan = wan.first to qSent!!
                     DiagLog.i(
                         TAG,
-                        "[爱国者] 打洞成功 peer=${addr.first}:${addr.second} type=0x${t.toString(16)}（${if (qSent != null) "端口预测 $qSent" else "常规打洞"}）",
+                        "[Wosee] 打洞成功 peer=${addr.first}:${addr.second} type=0x${t.toString(16)}（${if (qSent != null) "端口预测 $qSent" else "常规打洞"}）",
                     )
                     aliveBurst()
                     return true
                 }
             }
         }
-        DiagLog.w(TAG, "[爱国者] 打洞超时 targets=${punchTargets.joinToString { "${it.first}:${it.second}" }}")
+        DiagLog.w(TAG, "[Wosee] 打洞超时 targets=${punchTargets.joinToString { "${it.first}:${it.second}" }}")
         return false
     }
 
@@ -344,12 +344,12 @@ private class WoseeUdpClient(
             loopback = false
             return true
         }
-        DiagLog.w(TAG, "[爱国者] 直连打洞失败，转 relay 兜底路径")
+        DiagLog.w(TAG, "[Wosee] 直连打洞失败，转 relay 兜底路径")
         ensureHello()
         if (!openRelay(relayTimeoutMs)) return false
         if (loopback) {
             lastError = "relay 会话是回声（loopback），非真实设备会话"
-            DiagLog.e(TAG, "[爱国者] $lastError")
+            DiagLog.e(TAG, "[Wosee] $lastError")
             return false
         }
         return true
@@ -377,7 +377,7 @@ private class WoseeUdpClient(
                     ourWan = WoseeCodec.parseSockaddr(data, 4)
                     DiagLog.i(
                         TAG,
-                        "[爱国者] relay 建链取得公网映射 ${ourWan!!.first}:${ourWan!!.second}（via ${addr.first}）",
+                        "[Wosee] relay 建链取得公网映射 ${ourWan!!.first}:${ourWan!!.second}（via ${addr.first}）",
                     )
                     break
                 }
@@ -391,7 +391,7 @@ private class WoseeUdpClient(
             ?: WoseeCodec.packSockaddr("0.0.0.0", localPort)
         val req = WoseeCodec.header(WoseeCfg.MSG_P2P_REQ, 36) + uid + sa
         for (ip in WoseeCfg.servers) send(req, ip to WoseeCfg.DIR_PORT)
-        DiagLog.i(TAG, "[爱国者] relay 前唤醒设备（P2P_REQ）")
+        DiagLog.i(TAG, "[Wosee] relay 前唤醒设备（P2P_REQ）")
         val deadline = System.currentTimeMillis() + waitMs
         while (System.currentTimeMillis() < deadline) {
             for ((data, addr) in recv(350)) {
@@ -400,13 +400,13 @@ private class WoseeUdpClient(
                 if (t == WoseeCfg.MSG_P2P_REQ_ACK && data.size >= 5) {
                     DiagLog.i(
                         TAG,
-                        "[爱国者] 唤醒应答 result=0x${(data[4].toInt() and 0xFF).toString(16)}（via ${addr.first}）",
+                        "[Wosee] 唤醒应答 result=0x${(data[4].toInt() and 0xFF).toString(16)}（via ${addr.first}）",
                     )
                 } else if (t == WoseeCfg.MSG_PUNCH_TO && data.size >= 20) {
                     val ep = WoseeCodec.parseSockaddr(data, 4)
                     if (ep !in punchTargets) {
                         punchTargets.add(ep)
-                        DiagLog.i(TAG, "[爱国者] 收到 PUNCH_TO 目标：${ep.first}:${ep.second}")
+                        DiagLog.i(TAG, "[Wosee] 收到 PUNCH_TO 目标：${ep.first}:${ep.second}")
                     }
                     sendPunches()
                 }
@@ -442,11 +442,11 @@ private class WoseeUdpClient(
         }
         DiagLog.i(
             TAG,
-            "[爱国者] relay 列表：${relays.size} 个 ${relays.joinToString { "${it.first}:${it.second}" }}",
+            "[Wosee] relay 列表：${relays.size} 个 ${relays.joinToString { "${it.first}:${it.second}" }}",
         )
         if (relays.isEmpty()) {
             lastError = "relay 目录未返回可用中继"
-            DiagLog.w(TAG, "[爱国者] $lastError")
+            DiagLog.w(TAG, "[Wosee] $lastError")
             return false
         }
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -461,7 +461,7 @@ private class WoseeUdpClient(
             }
         }
         lastError = "全部 relay 建链失败（${errors.take(8).joinToString("; ")}）"
-        DiagLog.w(TAG, "[爱国者] $lastError")
+        DiagLog.w(TAG, "[Wosee] $lastError")
         return false
     }
 
@@ -484,14 +484,14 @@ private class WoseeUdpClient(
             ) {
                 magic = data.copyOfRange(4, 8)
                 aport = ((data[8].toInt() and 0xFF) shl 8) or (data[9].toInt() and 0xFF)
-                DiagLog.i(TAG, "[爱国者] RLY_PORT_ACK $rip aport=$aport")
+                DiagLog.i(TAG, "[Wosee] RLY_PORT_ACK $rip aport=$aport")
                 break
             }
         }
         val m = magic
         if (m == null || aport == 0) {
             errors.add("$rip:$rport:lb=$allowLoopback:no RLY_PORT_ACK")
-            DiagLog.w(TAG, "[爱国者] relay $rip:$rport 未返回 RLY_PORT_ACK")
+            DiagLog.w(TAG, "[Wosee] relay $rip:$rport 未返回 RLY_PORT_ACK")
             return false
         }
         val body = uid + WoseeCodec.packSockaddr(rip, rport) + m
@@ -506,20 +506,20 @@ private class WoseeUdpClient(
             val t = data[1].toInt() and 0xFF
             if (t == WoseeCfg.MSG_RLY_REQ_ACK && data.size >= 5 && data[4].toInt() == 0) {
                 ok = true
-                DiagLog.i(TAG, "[爱国者] RLY_REQ_ACK 成功（via ${addr.first}）")
+                DiagLog.i(TAG, "[Wosee] RLY_REQ_ACK 成功（via ${addr.first}）")
             }
             if (t == WoseeCfg.MSG_RLY_RDY && addr.first == rip) {
                 peer = addr
                 via = "relay"
                 loopback = false
-                DiagLog.i(TAG, "[爱国者] 中继提前就绪（RLY_RDY）peer=${addr.first}:${addr.second}")
+                DiagLog.i(TAG, "[Wosee] 中继提前就绪（RLY_RDY）peer=${addr.first}:${addr.second}")
                 relayAliveBurst()
                 return true
             }
         }
         if (!ok) {
             errors.add("$rip:$rport:lb=$allowLoopback:RLY_REQ failed")
-            DiagLog.w(TAG, "[爱国者] relay $rip:$rport RLY_REQ 失败")
+            DiagLog.w(TAG, "[Wosee] relay $rip:$rport RLY_REQ 失败")
             return false
         }
         val phases = mutableListOf<Triple<List<Int>, Long, Boolean>>()
@@ -528,7 +528,7 @@ private class WoseeUdpClient(
         for ((flags, wait, loopbackPhase) in phases) {
             if (System.currentTimeMillis() >= deadline) break
             val phaseName = if (loopbackPhase) "loopback" else "client"
-            DiagLog.i(TAG, "[爱国者] RLY_PKT 阶段=$phaseName flags=$flags")
+            DiagLog.i(TAG, "[Wosee] RLY_PKT 阶段=$phaseName flags=$flags")
             val t0 = System.currentTimeMillis()
             var lastReq = 0L
             while (System.currentTimeMillis() < minOf(deadline, t0 + wait)) {
@@ -556,7 +556,7 @@ private class WoseeUdpClient(
                         loopback = loopbackPhase
                         DiagLog.i(
                             TAG,
-                            "[爱国者] 中继就绪 peer=${addr.first}:${addr.second} 阶段=$phaseName loopback=$loopbackPhase",
+                            "[Wosee] 中继就绪 peer=${addr.first}:${addr.second} 阶段=$phaseName loopback=$loopbackPhase",
                         )
                         relayAliveBurst()
                         return true
@@ -570,7 +570,7 @@ private class WoseeUdpClient(
                         loopback = loopbackPhase
                         DiagLog.i(
                             TAG,
-                            "[爱国者] 中继对端已响应 type=0x${t.toString(16)} peer=${addr.first}:${addr.second} " +
+                            "[Wosee] 中继对端已响应 type=0x${t.toString(16)} peer=${addr.first}:${addr.second} " +
                                 "阶段=$phaseName loopback=$loopbackPhase",
                         )
                         relayAliveBurst()
@@ -582,7 +582,7 @@ private class WoseeUdpClient(
         errors.add("$rip:$rport:lb=$allowLoopback:timeout waiting RLY_RDY")
         DiagLog.w(
             TAG,
-            "[爱国者] relay $rip:$rport 等待 RLY_RDY 超时（loopback=${if (allowLoopback) "已尝试" else "未尝试"}）",
+            "[Wosee] relay $rip:$rport 等待 RLY_RDY 超时（loopback=${if (allowLoopback) "已尝试" else "未尝试"}）",
         )
         return false
     }
@@ -611,7 +611,7 @@ private class WoseeUdpClient(
         val ct = if (table != null && table.size == 256) {
             WoseeCodec.propEnc(body, WoseeCfg.CS2_SESSION_KEY.toByteArray(Charsets.US_ASCII), table)
         } else {
-            DiagLog.w(TAG, "[爱国者] 缺少有效的 prop_table，RSR 未加密（relay 可能无法通过校验）")
+            DiagLog.w(TAG, "[Wosee] 缺少有效的 prop_table，RSR 未加密（relay 可能无法通过校验）")
             body
         }
         return WoseeCodec.header(WoseeCfg.MSG_REPORT_SESSION_RDY, ct.size) + ct
@@ -625,7 +625,7 @@ private class WoseeUdpClient(
         send(WoseeCodec.header(WoseeCfg.MSG_PUNCH_PKT, 20) + uid, p)
         val rsr = buildReportSessionRdy()
         send(rsr, p)
-        DiagLog.i(TAG, "[爱国者] 已发送 REPORT_SESSION_RDY（${rsr.size}B），开始 relay 握手收敛")
+        DiagLog.i(TAG, "[Wosee] 已发送 REPORT_SESSION_RDY（${rsr.size}B），开始 relay 握手收敛")
         repeat(8) { send(WoseeCodec.header(WoseeCfg.MSG_ALIVE, 0), p) }
         var answeredRdy = false
         var peerRsr = false
@@ -656,7 +656,7 @@ private class WoseeUdpClient(
                         val marker = rsrMarker
                         if (pt != null && marker != null && WoseeCodec.indexOfBytes(pt, marker) >= 0) {
                             loopback = true
-                            DiagLog.w(TAG, "[爱国者] 收到含本端标记的 REPORT_SESSION_RDY，判定为 loopback 回声")
+                            DiagLog.w(TAG, "[Wosee] 收到含本端标记的 REPORT_SESSION_RDY，判定为 loopback 回声")
                         } else {
                             peerRsr = true
                         }
@@ -674,7 +674,7 @@ private class WoseeUdpClient(
                 }
             }
         }
-        DiagLog.i(TAG, "[爱国者] relay 握手收敛：peer_rsr=$peerRsr alive_acks=$aliveAcks loopback=$loopback")
+        DiagLog.i(TAG, "[Wosee] relay 握手收敛：peer_rsr=$peerRsr alive_acks=$aliveAcks loopback=$loopback")
     }
 
     // 兼容记录 HELLO_ACK 首次 WAN
@@ -691,12 +691,12 @@ private class WoseeUdpClient(
                     (data[1].toInt() and 0xFF) == WoseeCfg.MSG_HELLO_ACK
                 ) {
                     peer = addr
-                    DiagLog.i(TAG, "[爱国者] 设备 HELLO_ACK ${addr.first}:${addr.second}")
+                    DiagLog.i(TAG, "[Wosee] 设备 HELLO_ACK ${addr.first}:${addr.second}")
                     return true
                 }
             }
         }
-        DiagLog.w(TAG, "[爱国者] 未收到设备 HELLO_ACK（继续尝试）")
+        DiagLog.w(TAG, "[Wosee] 未收到设备 HELLO_ACK（继续尝试）")
         return false
     }
 
@@ -722,19 +722,19 @@ private class WoseeUdpClient(
             ByteArray(48).also { out -> System.arraycopy(b, 0, out, 0, minOf(48, b.size)) }
         }
         sendIoctrl(32770, ByteArray(8) + pwdBytes)
-        DiagLog.i(TAG, "[爱国者] 已发送 32770 登录密码包")
+        DiagLog.i(TAG, "[Wosee] 已发送 32770 登录密码包")
     }
 
     /** 768 开声音（必须在 511 启流前发）。 */
     fun sendStartAudio() {
         sendIoctrl(768, WoseeCodec.le32(1) + WoseeCodec.le32(0))
-        DiagLog.i(TAG, "[爱国者] 已发送 768 开声音")
+        DiagLog.i(TAG, "[Wosee] 已发送 768 开声音")
     }
 
     /** 511 启流（channel=2, mode=0）。 */
     fun sendStartVideo() {
         sendIoctrl(511, WoseeCodec.le32(2) + WoseeCodec.le32(0))
-        DiagLog.i(TAG, "[爱国者] 已发送 511 启流")
+        DiagLog.i(TAG, "[Wosee] 已发送 511 启流")
     }
 
     /** 发送 ALIVE 保活。 */
@@ -815,7 +815,7 @@ private class WoseeUdpClient(
     fun getPeer(): Pair<String, Int>? = peer
 }
 
-/** 爱国者视频帧重组器（移植 wosee_udp_pull.UdpVideoFramer）。 */
+/** Wosee视频帧重组器（移植 wosee_udp_pull.UdpVideoFramer）。 */
 private class WoseeVideoFramer(private val waitMs: Long = 1500) {
 
     data class Frame(val tsMs: Long, val data: ByteArray, val key: Boolean)
@@ -978,7 +978,7 @@ private class WoseeVideoFramer(private val waitMs: Long = 1500) {
     fun stats(): String = "bad=$bad dropped=$dropped dups=$dups"
 }
 
-/** 爱国者音频重组器（移植 wosee_udp_pull.AudioAssembler）。 */
+/** Wosee音频重组器（移植 wosee_udp_pull.AudioAssembler）。 */
 private class WoseeAudioAssembler(private val onBlock: (Long, ByteArray) -> Unit) {
 
     private val buf = mutableMapOf<Int, Pair<Long, ByteArray>>()
@@ -1034,7 +1034,7 @@ private class WoseeAudioAssembler(private val onBlock: (Long, ByteArray) -> Unit
 }
 
 /**
- * 爱国者实时直播会话：云端取连接密钥→UDP 打洞→32770 登录→768/511 启流→DRW 收流重组
+ * Wosee实时直播会话：云端取连接密钥→UDP 打洞→32770 登录→768/511 启流→DRW 收流重组
  * → HEVC AnnexB + G.711A → 本地 MPEG-TS HTTP（ExoPlayer 播放）。
  */
 class WoseeLiveSession(private val context: Context, private val device: AggDevice) {
@@ -1058,33 +1058,33 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
     @Volatile
     private var connWallMs = System.currentTimeMillis()
 
-    /** 同步建立爱国者直播会话并返回本地 TS 地址。 */
+    /** 同步建立Wosee直播会话并返回本地 TS 地址。 */
     fun start(): String {
         try {
             val adapter = AggMonitorStore.adapter(AggPlatform.WOSEE) as? WoseeAdapter
-                ?: throw IllegalStateException("爱国者适配器不可用")
-            DiagLog.i(TAG, "[爱国者] 开始建立直播会话：${device.name}（${device.deviceId}）")
+                ?: throw IllegalStateException("Wosee适配器不可用")
+            DiagLog.i(TAG, "[Wosee] 开始建立直播会话：${device.name}（${device.deviceId}）")
             val info = adapter.getConnectionInfo(context, device.deviceId)
             val pwd = info.optString("pwd")
-            if (pwd.isBlank()) throw IllegalStateException("爱国者连接信息缺少登录密钥")
+            if (pwd.isBlank()) throw IllegalStateException("Wosee连接信息缺少登录密钥")
             val ppcs = info.optJSONObject("ppcs")
             val p2pid = ppcs?.optString("p2pid").orEmpty().substringBefore(",").trim()
-            if (p2pid.isBlank()) throw IllegalStateException("爱国者连接信息缺少 ppcs.p2pid")
-            DiagLog.i(TAG, "[爱国者] 已获取连接信息：DID=$p2pid 密钥长度=${pwd.length}")
+            if (p2pid.isBlank()) throw IllegalStateException("Wosee连接信息缺少 ppcs.p2pid")
+            DiagLog.i(TAG, "[Wosee] 已获取连接信息：DID=$p2pid 密钥长度=${pwd.length}")
             val propTable = runCatching {
                 context.assets.open("wosee_prop_table.bin").use { it.readBytes() }
             }.getOrNull()
             if (propTable == null || propTable.size != 256) {
-                DiagLog.w(TAG, "[爱国者] 读取 prop_table 失败或长度非 256（${propTable?.size ?: -1}），relay RSR 可能无法加密")
+                DiagLog.w(TAG, "[Wosee] 读取 prop_table 失败或长度非 256（${propTable?.size ?: -1}），relay RSR 可能无法加密")
             }
             val c = WoseeUdpClient(p2pid, pwd, propTable)
             client = c
             if (!c.openAny(WoseeCfg.DIRECT_TIMEOUT_MS, WoseeCfg.RELAY_TIMEOUT_MS)) {
                 val reason = c.getLastError().ifBlank { "直连打洞与 relay 兜底均超时" }
-                throw IllegalStateException("爱国者 P2P 建链失败：$reason")
+                throw IllegalStateException("Wosee P2P 建链失败：$reason")
             }
             val peerAddr = c.getPeer()?.let { "${it.first}:${it.second}" } ?: "未知"
-            DiagLog.i(TAG, "[爱国者] 建链成功：通道=${c.getVia()} peer=$peerAddr loopback=${c.isLoopback()}")
+            DiagLog.i(TAG, "[Wosee] 建链成功：通道=${c.getVia()} peer=$peerAddr loopback=${c.isLoopback()}")
             if (c.getVia() == "direct") c.hello(1500)
             val enc = GstAudioEncoder(muxer)
             if (enc.start()) {
@@ -1095,7 +1095,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
             }
             val port = server.start()
             val url = "http://127.0.0.1:$port/live.ts"
-            DiagLog.i(TAG, "[爱国者] 本地 TS 播放地址：$url")
+            DiagLog.i(TAG, "[Wosee] 本地 TS 播放地址：$url")
             streamThread = Thread({ streamLoop(c) }, "wosee-live").apply {
                 isDaemon = true
                 start()
@@ -1128,10 +1128,10 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
             while (!stopped) {
                 val now = System.currentTimeMillis()
                 if (firstVideo == 0L && now - start > WoseeCfg.NO_VIDEO_TIMEOUT_MS) {
-                    throw IllegalStateException("爱国者登录后 30 秒仍未收到视频")
+                    throw IllegalStateException("Wosee登录后 30 秒仍未收到视频")
                 }
                 if (firstVideo != 0L && now - lastRx > WoseeCfg.STALL_TIMEOUT_MS) {
-                    throw IllegalStateException("爱国者连接中断（10 秒没有收到设备数据）")
+                    throw IllegalStateException("Wosee连接中断（10 秒没有收到设备数据）")
                 }
                 if (now - lastAlive >= 1000) {
                     lastAlive = now
@@ -1170,7 +1170,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
                             if (firstVideo == 0L) {
                                 firstVideo = lastRx
                                 firstVideoSeen = true
-                                DiagLog.i(TAG, "[爱国者] 收到首个视频包，开始收流")
+                                DiagLog.i(TAG, "[Wosee] 收到首个视频包，开始收流")
                             }
                             for (frame in framer.feed(seq, payload, lastRx)) {
                                 muxer.writeVideo(frame.data, frame.tsMs, frame.key)
@@ -1182,31 +1182,31 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
                             WoseeCodec.readLe32(payload, 0) == 32771L
                         ) {
                             loginStatus = WoseeCodec.readLe32(payload, 8)
-                            DiagLog.i(TAG, "[爱国者] 设备登录应答 status=$loginStatus")
+                            DiagLog.i(TAG, "[Wosee] 设备登录应答 status=$loginStatus")
                             if (loginStatus == 0L) {
                                 connWallMs = System.currentTimeMillis()
                                 c.sendStartAudio()
                                 c.sendStartVideo()
                             } else {
-                                throw IllegalStateException("爱国者设备拒绝登录（status=$loginStatus，密钥可能已轮换）")
+                                throw IllegalStateException("Wosee设备拒绝登录（status=$loginStatus，密钥可能已轮换）")
                             }
                         }
                         if (videoPkts > 0 && videoPkts % 200 == 0 && audioPkts % 200 == 0) {
-                            DiagLog.i(TAG, "[爱国者] 直播转发中：视频包 $videoPkts 音频包 $audioPkts（${framer.stats()} ${audio.stats()}）")
+                            DiagLog.i(TAG, "[Wosee] 直播转发中：视频包 $videoPkts 音频包 $audioPkts（${framer.stats()} ${audio.stats()}）")
                         }
                     }
                     WoseeCfg.MSG_CLOSE -> {
-                        DiagLog.w(TAG, "[爱国者] 设备发送 CLOSE 关闭会话")
-                        throw IllegalStateException("爱国者设备关闭了会话")
+                        DiagLog.w(TAG, "[Wosee] 设备发送 CLOSE 关闭会话")
+                        throw IllegalStateException("Wosee设备关闭了会话")
                     }
                 }
             }
         } catch (e: Exception) {
-            if (!stopped) DiagLog.e(TAG, "[爱国者] 直播流异常：${e.message}", e)
+            if (!stopped) DiagLog.e(TAG, "[Wosee] 直播流异常：${e.message}", e)
         } finally {
             runCatching { stopTalk() }
             runCatching { c.close() }
-            DiagLog.i(TAG, "[爱国者] 直播流结束：视频包 $videoPkts 音频包 $audioPkts ack包 $ackPkts")
+            DiagLog.i(TAG, "[Wosee] 直播流结束：视频包 $videoPkts 音频包 $audioPkts ack包 $ackPkts")
             buffer.close()
             runCatching { encoder?.stop() }
             runCatching { server.stop() }
@@ -1215,7 +1215,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
 
     /** 开始云对讲：818 启流 → 48k 采集降噪转 8k A-law → ch5 44ms 定拍上行。 */
     fun startTalk(onEvent: (Boolean, String) -> Unit, onLevel: (Float) -> Unit): Boolean {
-        /** 启动爱国者对讲上行线程
+        /** 启动Wosee对讲上行线程
          *
          * :param onEvent: 对讲状态回调（true=已开始，false=失败/结束）
          * :param onLevel: 麦克风电平回调（0~1）
@@ -1264,7 +1264,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
                 Thread.sleep(250)
                 c.sendIoctrl(818, concatBytes(WoseeCodec.le32(5), WoseeCodec.le32(0)))
                 if (stopped || stop.get()) return@Thread
-                DiagLog.i(TAG, "[爱国者] 对讲已开始：818 [5][0] 已发出，开始上行麦克风")
+                DiagLog.i(TAG, "[Wosee] 对讲已开始：818 [5][0] 已发出，开始上行麦克风")
                 onEvent(true, "")
                 // 首帧延迟 400ms：等设备对讲缓冲就绪，避免立即灌帧破音
                 Thread.sleep(400)
@@ -1285,7 +1285,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
                 }
             } catch (e: Exception) {
                 if (!stopped && !stop.get()) {
-                    DiagLog.w(TAG, "[爱国者] 对讲发送失败：${e.message}")
+                    DiagLog.w(TAG, "[Wosee] 对讲发送失败：${e.message}")
                     onEvent(false, "对讲发送失败：${e.message ?: "未知错误"}")
                 }
             } finally {
@@ -1298,8 +1298,8 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
                         c.sendIoctrl(849, concatBytes(WoseeCodec.le32(0), WoseeCodec.le32(0)))
                         Thread.sleep(50)
                     }
-                    DiagLog.i(TAG, "[爱国者] 对讲已结束，849 收尾完成")
-                }.onFailure { DiagLog.w(TAG, "[爱国者] 对讲 849 发送失败：${it.message}") }
+                    DiagLog.i(TAG, "[Wosee] 对讲已结束，849 收尾完成")
+                }.onFailure { DiagLog.w(TAG, "[Wosee] 对讲 849 发送失败：${it.message}") }
                 onEvent(false, "")
             }
         }, "wosee-talk").apply {
@@ -1312,7 +1312,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
 
     // 结束对讲（置停止位并等待发送线程发出 849 收尾）
     fun stopTalk() {
-        /** 请求结束爱国者对讲并等待收尾
+        /** 请求结束Wosee对讲并等待收尾
          *
          * :return: 无
          */
@@ -1331,7 +1331,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
     fun stop() {
         if (stopped) return
         stopped = true
-        DiagLog.i(TAG, "[爱国者] 停止直播会话：${device.name}（${device.deviceId}）")
+        DiagLog.i(TAG, "[Wosee] 停止直播会话：${device.name}（${device.deviceId}）")
         runCatching { stopTalk() }
         runCatching { client?.close() }
         buffer.close()
@@ -1341,13 +1341,13 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
     }
 }
 
-/** 爱国者直播会话管理器（同时只保留一路）。 */
+/** Wosee直播会话管理器（同时只保留一路）。 */
 object WoseeLiveManager {
 
     private val lock = Any()
     private var session: WoseeLiveSession? = null
 
-    /** 启动某设备的爱国者直播会话并返回本地 TS URL。 */
+    /** 启动某设备的Wosee直播会话并返回本地 TS URL。 */
     fun start(context: Context, device: AggDevice): String {
         val s = WoseeLiveSession(context.applicationContext, device)
         val old: WoseeLiveSession?
@@ -1367,7 +1367,7 @@ object WoseeLiveManager {
         }
     }
 
-    /** 开始当前爱国者会话的云对讲。 */
+    /** 开始当前Wosee会话的云对讲。 */
     fun startTalk(
         onEvent: (Boolean, String) -> Unit,
         onLevel: (Float) -> Unit,
@@ -1386,7 +1386,7 @@ object WoseeLiveManager {
         return s.startTalk(onEvent, onLevel)
     }
 
-    // 结束当前爱国者会话的对讲
+    // 结束当前Wosee会话的对讲
     fun stopTalk() {
         /** 停止当前直播会话的云对讲
          *
@@ -1395,7 +1395,7 @@ object WoseeLiveManager {
         synchronized(lock) { session }?.stopTalk()
     }
 
-    /** 停止当前爱国者直播会话。 */
+    /** 停止当前Wosee直播会话。 */
     fun stop() {
         val s = synchronized(lock) {
             val cur = session
