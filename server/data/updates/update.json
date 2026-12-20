@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.083",
-    "versionCode":  3083,
-    "sha256":  "64BC7D3B3B32B0115B180C5BA0673AE5782FA626FCDCB574E0DBFE9ABEF9F98C",
+    "version":  "0.3.084",
+    "versionCode":  3084,
+    "sha256":  "7F65B0188999C4138E75B8194E35FFDB42C76081635D4594FBB74E890EEE7354",
     "size":  95782420,
-    "url":  "/api/updates/bridge-v0.3.083.apk",
-    "notes":  "修复录像 MP4 视频轨 codec=none（VLC 无画面）：AOSP MPEG4Writer::makeHEVCCodecSpecificData 从 csd-0 读取以 4 字节起始码开头的 VPS+SPS+PPS 拼接数据并构造 hvcC；之前拆成 csd-0/1/2 导致缺少 SPS/PPS，视频轨无法识别。现改为将 VPS+SPS+PPS（AVC 为 SPS+PPS）统一规范为 4 字节起始码后合并写入 csd-0。",
-    "released_at":  "2026-12-20T18:18:21+08:00"
+    "url":  "/api/updates/bridge-v0.3.084.apk",
+    "notes":  "修复手机端播放录像卡在 1 秒：剔除 Media3 H265Reader 提取 CSD 参数集时带入的尾部多余 0x00（此前 hvcC 的 PPS 比码流内多 1 字节，部分手机硬件解码器解析异常卡死）。同时把直播旁路录像改为独立写盘线程+事件队列，收流线程只入队不做文件 IO，消除点击录制时直播卡顿/短暂缓冲。",
+    "released_at":  "2026-12-20T19:45:33+08:00"
 }

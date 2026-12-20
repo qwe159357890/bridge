@@ -12,6 +12,9 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 import my.bridge.com.core.common.DiagLog
 
@@ -302,160 +305,290 @@ object LiveRecorder {
 class LiveFrameRecorder(private val videoH264: Boolean) {
 
     private val lock = Any()
-    private var out: BufferedOutputStream? = null
-    private var muxer: GstTsMuxer? = null
-    private var activePath: String? = null
 
-    /** 最近一次见到的参数集（含起始码），用于补到录像首个关键帧前。 */
+    /** 是否正在录像（收流线程只读）。 */
+    @Volatile
+    private var active = false
+
+    /** 写盘线程收尾后写回的原始 TS 路径。 */
+    @Volatile
+    private var resultPath: String? = null
+
+    /** 录像事件队列：收流/编码线程只入队，独立写盘线程负责复用与落盘，避免磁盘 IO 拖慢直播。 */
+    private val queue = LinkedBlockingQueue<Event>(4096)
+
+    /** 独立写盘线程（仅录像期间存活）。 */
+    private var writer: Thread? = null
+
+    /** 队列满时丢弃的事件计数。 */
+    private var dropped = 0
+
+    /** 最近一次见到的参数集（含起始码），用于补到录像首个关键帧前（仅收流线程读写）。 */
+    @Volatile
     private var vps: ByteArray? = null
+    @Volatile
     private var sps: ByteArray? = null
+    @Volatile
     private var pps: ByteArray? = null
 
-    private var audioOn = false
-    private var videoStartTs = 0L
-    private var audioBaseMs: Long? = null
-    private var audioIdx = 0
-    private var lastVideoTs = 0L
-    private var videoFrames = 0
-    private var audioFrames = 0
-
     /** 当前是否正在录像。 */
-    val isRecording: Boolean get() = synchronized(lock) { muxer != null }
+    val isRecording: Boolean get() = active
+
+    /** 录像写盘事件：Start 建立文件与复用器，Video/Audio 写入样本，Stop 收尾，Exit 退出写盘线程。 */
+    private sealed class Event {
+        class Start(
+            val path: String,
+            val vps: ByteArray?,
+            val sps: ByteArray?,
+            val pps: ByteArray?,
+        ) : Event()
+
+        class Video(
+            val payload: ByteArray,
+            val tsMs: Long,
+            val isKey: Boolean,
+            val nals: List<NalUnit>,
+        ) : Event()
+
+        class Audio(val f6Ms: Long, val adts: ByteArray, val frameTicks: Long) : Event()
+
+        class Stop(val latch: CountDownLatch) : Event()
+
+        object Exit : Event()
+    }
 
     /**
-     * 开始录像：打开缓冲文件并创建独立 TS 复用器（等下一个关键帧真正起写）。
+     * 开始录像：登记会话并在独立写盘线程打开缓冲文件与 TS 复用器（等下一个关键帧真正起写）。
      *
      * @param path 输出文件路径
      * @return 是否成功开始
      */
     fun start(path: String): Boolean {
         synchronized(lock) {
-            if (muxer != null) return false
-            val os = try {
-                BufferedOutputStream(FileOutputStream(path), 256 * 1024)
-            } catch (e: Exception) {
-                DiagLog.w(LIVE_RECORD_TAG, "[直播录像] 打开录像文件失败：${e.message}")
+            if (active) return false
+            val v = vps?.copyOf()
+            val s = sps?.copyOf()
+            val p = pps?.copyOf()
+            ensureWriterLocked()
+            if (!queue.offer(Event.Start(path, v, s, p))) {
+                DiagLog.w(LIVE_RECORD_TAG, "[直播录像] 写盘队列已满，无法启动录像：$path")
                 return false
             }
-            val m = GstTsMuxer(null, videoH264) { bytes -> runCatching { os.write(bytes) } }
-            // PMT 从首个关键帧起就声明音频轨（即使首帧音频稍后才到），保证重封装能识别音频轨
-            m.audioEnabled = true
-            out = os
-            muxer = m
-            activePath = path
-            audioOn = true
-            videoStartTs = 0L
-            audioBaseMs = null
-            audioIdx = 0
-            lastVideoTs = 0L
-            videoFrames = 0
-            audioFrames = 0
+            active = true
+            resultPath = null
             DiagLog.i(
                 LIVE_RECORD_TAG,
-                "[直播录像] 启动旁路录像：$path（H264=$videoH264，已缓存参数集 VPS=${vps?.size ?: 0}B SPS=${sps?.size ?: 0}B PPS=${pps?.size ?: 0}B）",
+                "[直播录像] 启动旁路录像：$path（H264=$videoH264，已缓存参数集 VPS=${v?.size ?: 0}B SPS=${s?.size ?: 0}B PPS=${p?.size ?: 0}B）",
             )
             return true
         }
     }
 
     /**
-     * 处理一帧视频：始终更新参数集缓存；录像中则写入独立复用器。
+     * 处理一帧视频：始终更新参数集缓存；录像中把帧交给独立写盘线程（不阻塞收流）。
      *
      * @param payload Annex B 裸帧（H.264 或 H.265）
      * @param tsMs 帧时间戳（毫秒）
      * @param isKey 是否关键帧
      */
     fun onVideoFrame(payload: ByteArray, tsMs: Long, isKey: Boolean) {
-        synchronized(lock) {
-            val nals = parseNals(payload)
-            for (n in nals) {
-                when (nalClass(n.type)) {
-                    0 -> vps = payload.copyOfRange(n.start, n.end)
-                    1 -> sps = payload.copyOfRange(n.start, n.end)
-                    2 -> pps = payload.copyOfRange(n.start, n.end)
-                }
+        val nals = parseNals(payload)
+        for (n in nals) {
+            when (nalClass(n.type)) {
+                0 -> vps = payload.copyOfRange(n.start, n.end)
+                1 -> sps = payload.copyOfRange(n.start, n.end)
+                2 -> pps = payload.copyOfRange(n.start, n.end)
             }
-            val m = muxer ?: return
-            var f6 = tsMs
-            if (f6 <= lastVideoTs) f6 = lastVideoTs + 33L
-            lastVideoTs = f6
-            if (!m.isStarted) {
-                if (!isKey) return
-                val data = withParamSets(nals, payload)
-                m.writeVideo(data, f6, true)
-                videoStartTs = f6
-                DiagLog.i(
-                    LIVE_RECORD_TAG,
-                    "[直播录像] 首个关键帧已写入：ts=${f6}ms 原帧=${payload.size}B 补参数后=${data.size}B " +
-                        "NAL类型=${nals.map { it.type }} 缓存VPS=${vps?.size ?: 0}B SPS=${sps?.size ?: 0}B PPS=${pps?.size ?: 0}B",
-                )
-            } else {
-                m.writeVideo(payload, f6, isKey)
-            }
-            videoFrames++
-            if (videoFrames > 1 && videoFrames % 200 == 0) {
-                DiagLog.i(
-                    LIVE_RECORD_TAG,
-                    "[直播录像] 写入进度：视频=$videoFrames 帧 音频=$audioFrames 包 最近视频ts=${f6}ms 最近音频ts=${audioBaseMs ?: 0}ms",
-                )
+        }
+        if (!active) return
+        if (!queue.offer(Event.Video(payload.copyOf(), tsMs, isKey, nals))) {
+            dropped++
+            if (dropped == 1 || dropped % 100 == 0) {
+                DiagLog.w(LIVE_RECORD_TAG, "[直播录像] 写盘队列已满，丢弃视频帧（累计=$dropped）")
             }
         }
     }
 
     /**
-     * 处理一帧 ADTS 音频：录像视频已起写后转发到独立复用器（首帧自动启用音频轨）。
+     * 处理一帧 ADTS 音频：录像中把音频帧交给独立写盘线程。
      *
      * @param f6Ms 音频帧时间戳（毫秒）
      * @param adts ADTS 音频帧
      * @param frameTicks 每帧 90kHz 时长（默认 11520）
      */
     fun onAudioAdts(f6Ms: Long, adts: ByteArray, frameTicks: Long = 11520L) {
-        synchronized(lock) {
-            val m = muxer ?: return
-            if (!m.isStarted) return
-            if (audioFrames == 0) {
-                DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 首个音频帧到达：ts=${f6Ms}ms ADTS=${adts.size}B，开始写录像音频")
-            }
-            if (audioBaseMs == null) audioBaseMs = maxOf(f6Ms, videoStartTs)
-            m.writeAudioAdts(audioBaseMs!!, audioIdx, adts, frameTicks)
-            audioIdx++
-            audioFrames++
-            if (audioFrames > 1 && audioFrames % 500 == 0) {
-                DiagLog.i(
-                    LIVE_RECORD_TAG,
-                    "[直播录像] 音频写入进度：$audioFrames 包 最近ts=${f6Ms}ms 视频=$videoFrames 帧",
-                )
-            }
+        if (!active) return
+        if (!queue.offer(Event.Audio(f6Ms, adts.copyOf(), frameTicks))) {
+            dropped++
         }
     }
 
     /**
-     * 停止录像：刷盘并关闭文件。
+     * 停止录像：等待写盘线程处理完已入队帧并刷盘关闭文件。
      *
      * @return 原始 TS 文件路径；未在录像返回 null
      */
     fun stop(): String? {
-        var os: BufferedOutputStream? = null
-        var path: String? = null
+        var latch: CountDownLatch? = null
+        var w: Thread? = null
         synchronized(lock) {
-            os = out
-            path = activePath
-            out = null
-            muxer = null
-            activePath = null
-            DiagLog.i(
-                LIVE_RECORD_TAG,
-                "[直播录像] 结束旁路录像：$path（视频 $videoFrames 帧，音频 $audioFrames 包，" +
-                    "视频ts=${lastVideoTs}ms 音频base=${audioBaseMs ?: 0}ms 音频帧=$audioIdx）",
-            )
+            if (active) {
+                active = false
+                val l = CountDownLatch(1)
+                latch = l
+                if (!queue.offer(Event.Stop(l))) {
+                    DiagLog.w(LIVE_RECORD_TAG, "[直播录像] 写盘队列已满，录像收尾事件入队失败")
+                }
+            }
+            val cur = writer
+            if (cur != null && cur.isAlive) {
+                if (!queue.offer(Event.Exit)) cur.interrupt()
+            }
+            w = cur
         }
-        runCatching { os?.flush() }
-        runCatching { os?.close() }
+        val l = latch
+        if (l != null) runCatching { l.await(8, TimeUnit.SECONDS) }
+        runCatching { w?.join(2000) }
+        synchronized(lock) {
+            if (writer === w && w?.isAlive == false) writer = null
+        }
+        val path = resultPath
+        resultPath = null
         if (path != null) {
             val f = File(path)
             DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 原始 TS 落盘：${f.name}（${f.length()}B）")
         }
         return path
+    }
+
+    /** 确保独立写盘线程已启动（仅录像期间存活）。 */
+    private fun ensureWriterLocked() {
+        val cur = writer
+        if (cur != null && cur.isAlive) return
+        writer = Thread({ writerLoop() }, "agg-record-writer").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    /** 写盘线程主循环：顺序消费事件，完成文件打开、TS 复用、刷盘收尾与日志统计。 */
+    private fun writerLoop() {
+        var out: BufferedOutputStream? = null
+        var muxer: GstTsMuxer? = null
+        var activePath: String? = null
+        var recVps: ByteArray? = null
+        var recSps: ByteArray? = null
+        var recPps: ByteArray? = null
+        var videoStartTs = 0L
+        var audioBaseMs: Long? = null
+        var audioIdx = 0
+        var lastVideoTs = 0L
+        var videoFrames = 0
+        var audioFrames = 0
+        try {
+            while (true) {
+                val ev = try {
+                    queue.take()
+                } catch (e: InterruptedException) {
+                    break
+                }
+                try {
+                    when (ev) {
+                        is Event.Start -> {
+                            try {
+                                val os = BufferedOutputStream(FileOutputStream(ev.path), 256 * 1024)
+                                val m = GstTsMuxer(null, videoH264) { bytes -> runCatching { os.write(bytes) } }
+                                // PMT 从首个关键帧起就声明音频轨（即使首帧音频稍后才到），保证重封装能识别音频轨
+                                m.audioEnabled = true
+                                out = os
+                                muxer = m
+                                activePath = ev.path
+                                recVps = ev.vps
+                                recSps = ev.sps
+                                recPps = ev.pps
+                                videoStartTs = 0L
+                                audioBaseMs = null
+                                audioIdx = 0
+                                lastVideoTs = 0L
+                                videoFrames = 0
+                                audioFrames = 0
+                            } catch (e: Exception) {
+                                DiagLog.w(LIVE_RECORD_TAG, "[直播录像] 打开录像文件失败：${e.message}")
+                                out = null
+                                muxer = null
+                                activePath = null
+                            }
+                        }
+                        is Event.Video -> {
+                            val m = muxer ?: continue
+                            var f6 = ev.tsMs
+                            if (f6 <= lastVideoTs) f6 = lastVideoTs + 33L
+                            lastVideoTs = f6
+                            if (!m.isStarted) {
+                                if (!ev.isKey) continue
+                                val data = withParamSets(ev.nals, ev.payload, recVps, recSps, recPps)
+                                m.writeVideo(data, f6, true)
+                                videoStartTs = f6
+                                DiagLog.i(
+                                    LIVE_RECORD_TAG,
+                                    "[直播录像] 首个关键帧已写入：ts=${f6}ms 原帧=${ev.payload.size}B 补参数后=${data.size}B " +
+                                        "NAL类型=${ev.nals.map { it.type }} 缓存VPS=${recVps?.size ?: 0}B SPS=${recSps?.size ?: 0}B PPS=${recPps?.size ?: 0}B",
+                                )
+                            } else {
+                                m.writeVideo(ev.payload, f6, ev.isKey)
+                            }
+                            videoFrames++
+                            if (videoFrames > 1 && videoFrames % 200 == 0) {
+                                DiagLog.i(
+                                    LIVE_RECORD_TAG,
+                                    "[直播录像] 写入进度：视频=$videoFrames 帧 音频=$audioFrames 包 最近视频ts=${f6}ms 最近音频ts=${audioBaseMs ?: 0}ms",
+                                )
+                            }
+                        }
+                        is Event.Audio -> {
+                            val m = muxer ?: continue
+                            if (!m.isStarted) continue
+                            if (audioFrames == 0) {
+                                DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 首个音频帧到达：ts=${ev.f6Ms}ms ADTS=${ev.adts.size}B，开始写录像音频")
+                            }
+                            if (audioBaseMs == null) audioBaseMs = maxOf(ev.f6Ms, videoStartTs)
+                            m.writeAudioAdts(audioBaseMs!!, audioIdx, ev.adts, ev.frameTicks)
+                            audioIdx++
+                            audioFrames++
+                            if (audioFrames > 1 && audioFrames % 500 == 0) {
+                                DiagLog.i(
+                                    LIVE_RECORD_TAG,
+                                    "[直播录像] 音频写入进度：$audioFrames 包 最近ts=${ev.f6Ms}ms 视频=$videoFrames 帧",
+                                )
+                            }
+                        }
+                        is Event.Stop -> {
+                            DiagLog.i(
+                                LIVE_RECORD_TAG,
+                                "[直播录像] 结束旁路录像：$activePath（视频 $videoFrames 帧，音频 $audioFrames 包，" +
+                                    "视频ts=${lastVideoTs}ms 音频base=${audioBaseMs ?: 0}ms 音频帧=$audioIdx）",
+                            )
+                            runCatching { out?.flush() }
+                            runCatching { out?.close() }
+                            out = null
+                            muxer = null
+                            resultPath = activePath
+                            activePath = null
+                            ev.latch.countDown()
+                        }
+                        Event.Exit -> break
+                    }
+                } catch (e: Exception) {
+                    DiagLog.w(LIVE_RECORD_TAG, "[直播录像] 写盘处理异常：${e.message}")
+                }
+            }
+        } finally {
+            runCatching { out?.flush() }
+            runCatching { out?.close() }
+            synchronized(lock) {
+                if (writer === Thread.currentThread()) writer = null
+            }
+        }
     }
 
     /** NAL 单元位置（类型 + 含起始码的起止下标，避免每帧复制全部载荷）。 */
@@ -518,16 +651,22 @@ class LiveFrameRecorder(private val videoH264: Boolean) {
     }
 
     /** 若首个关键帧缺少参数集，则把缓存参数集补在前面。 */
-    private fun withParamSets(nals: List<NalUnit>, payload: ByteArray): ByteArray {
+    private fun withParamSets(
+        nals: List<NalUnit>,
+        payload: ByteArray,
+        vpsData: ByteArray?,
+        spsData: ByteArray?,
+        ppsData: ByteArray?,
+    ): ByteArray {
         val present = nals.map { it.type }.toSet()
         val prefix = ByteArrayOutputStream()
         if (videoH264) {
-            if (7 !in present) sps?.let { prefix.write(it) }
-            if (8 !in present) pps?.let { prefix.write(it) }
+            if (7 !in present) spsData?.let { prefix.write(it) }
+            if (8 !in present) ppsData?.let { prefix.write(it) }
         } else {
-            if (32 !in present) vps?.let { prefix.write(it) }
-            if (33 !in present) sps?.let { prefix.write(it) }
-            if (34 !in present) pps?.let { prefix.write(it) }
+            if (32 !in present) vpsData?.let { prefix.write(it) }
+            if (33 !in present) spsData?.let { prefix.write(it) }
+            if (34 !in present) ppsData?.let { prefix.write(it) }
         }
         if (prefix.size() == 0) return payload
         prefix.write(payload)

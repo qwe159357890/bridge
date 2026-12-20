@@ -218,8 +218,11 @@ android {
         //   MainScreen 竖屏直接按缓存高度 padding(top/bottom，左右 0)，不再依赖可能脏掉的 Compose insets。
         // v0.3.083：修复 MP4 视频轨 codec=none——AOSP MPEG4Writer::makeHEVCCodecSpecificData 从 csd-0
         //   读取以 4 字节起始码开头的 VPS+SPS+PPS 拼接数据并构造 hvcC；改为合并写入 csd-0（AVC 为 SPS+PPS）。
-        versionCode = 3083
-        versionName = "0.3.083"
+        // v0.3.084：修复手机硬件解码器卡在 1 秒——剔除 CSD 参数集尾部多余 0x00（Media3 H265Reader 会带入
+        //   下一个起始码首字节，导致 hvcC 的 PPS 比码流内多 1 字节）；同时把旁路录像改为独立写盘线程+事件队列，
+        //   收流线程只入队不做文件 IO，消除点击录像时直播卡顿/BUFFERING。
+        versionCode = 3084
+        versionName = "0.3.084"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

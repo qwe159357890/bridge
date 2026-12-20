@@ -24,6 +24,38 @@
 
 ---
 
+## 2026-12-20 · 📱 手机硬件解码卡 1 秒修复 + 录像写盘异步化（v0.3.084）
+
+**现场排查结论**：v0.3.083 爱国者录像 MP4 用 ffmpeg 已能识别 `hevc (Main) hvc1 640x360 8fps 120 帧 + AAC 8kHz 单声道 92 帧`，电脑可播，但手机自带播放器黑屏卡在约 1 秒：
+- 手机 logcat 显示高通硬件解码器 `hevcD_1135` 停在 `Q:31/Done 29 Pending(4)`，输出帧率 `0.000/s`（解码器卡死）；
+- 解析 MP4 `hvcC` 发现 PPS 为 9 字节，比码流内实际 PPS（8 字节）多一个尾部 `0x00`：Media3 `H265Reader` 提取 CSD 时把下一个起始码的首个 `0x00` 带入了 NAL 尾部；
+- 点击录像后日志出现 `聚合直播状态 BUFFERING`，约 5.3 秒后才恢复 `READY`：旧实现把旁路录像的文件打开/TS 复用/写盘都放在收流线程并持锁执行，与直播播放竞争。
+
+### 对照实验
+
+在手机同目录放置 4 个对照文件：ffmpeg 重封装、仅修正 `hvcC` 的 PPS 长度、转码 H.264、仅视频无音频。真机手动播放结果：测试 1/2/4 与原视频均可正常播放。选择改动最小的方案：**剔除 CSD 参数集尾部多余零字节**。
+
+### 修复内容
+
+- [Media3TsRemuxer.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/Media3TsRemuxer.kt)：
+  - `normalizeNalAnnexB4` 在规范为 4 字节 Annex-B 前剔除 NAL 尾部多余 `0x00`（RBSP 以 `rbsp_trailing_bits` 的非零字节结尾），使 `hvcC` 的 PPS 与码流内一致（8 字节）；
+- [LiveRecorder.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/LiveRecorder.kt)：
+  - `LiveFrameRecorder` 改为「收流/编码线程只入队 + 独立写盘线程 `agg-record-writer` 顺序处理」的事件队列模型；
+  - 文件打开、TS 复用、刷盘关闭全部移出收流线程，`onVideoFrame`/`onAudioAdts` 不再持锁做文件 IO，消除点击录像时直播卡顿与 BUFFERING；
+  - 参数集缓存仍由收流线程更新，开始录像时快照传给写盘线程；`stop()` 等待写盘线程处理完队列并刷盘后再返回路径。
+
+### 仓库同步锚点（v0.3.084 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.084.apk`，sha256 `7F65B0188999C4138E75B8194E35FFDB42C76081635D4594FBB74E890EEE7354`，95,782,420 字节 |
+| aapt 验证 | `versionCode=3084` / `versionName=0.3.084` |
+| 构建 | `BUILD SUCCESSFUL in 8m 7s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160；待真机复测点击录像不卡顿、手机可正常播放新录像 |
+
+---
+
 ## 2026-12-20 · 📹 录像 MP4 视频轨 codec=none 修复：CSD 合并写入 csd-0（v0.3.083）
 
 **现场排查结论**：v0.3.082 不再崩溃，但录出的 MP4 手机不能播、VLC 只能播声音无画面；ffmpeg 检查：

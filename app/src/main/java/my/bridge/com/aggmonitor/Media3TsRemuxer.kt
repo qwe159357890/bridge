@@ -296,7 +296,11 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
 
         /** 把单个 NAL 统一成 4 字节 Annex-B 起始码（MediaMuxer 的 addMultipleLengthPrefixedSamples 按 4 字节处理）。 */
         private fun normalizeNalAnnexB4(n: ByteArray, headerOffset: Int): ByteArray {
-            val rawLen = n.size - headerOffset
+            var rawLen = n.size - headerOffset
+            // Media3 H265Reader 提取参数集时会把下一个起始码的首个 0x00 带入 NAL 尾部；
+            // 尾部零字节不属于 RBSP（RBSP 以 rbsp_trailing_bits 的非零字节结尾），需剔除，
+            // 否则 hvcC 中的 PPS 会比码流内 PPS 多一字节，部分手机硬件解码器会解析异常卡死。
+            while (rawLen > 0 && n[headerOffset + rawLen - 1].toInt() == 0) rawLen--
             val out = ByteArray(4 + rawLen)
             out[3] = 1
             if (rawLen > 0) System.arraycopy(n, headerOffset, out, 4, rawLen)
