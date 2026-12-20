@@ -221,8 +221,9 @@ android {
         // v0.3.084：修复手机硬件解码器卡在 1 秒——剔除 CSD 参数集尾部多余 0x00（Media3 H265Reader 会带入
         //   下一个起始码首字节，导致 hvcC 的 PPS 比码流内多 1 字节）；同时把旁路录像改为独立写盘线程+事件队列，
         //   收流线程只入队不做文件 IO，消除点击录像时直播卡顿/BUFFERING。
-        versionCode = 3084
-        versionName = "0.3.084"
+        // v0.3.085：补齐录像读秒显示（对齐 Python 客户端“录像中 m:ss”），顶部栏红点+已录时长 250ms 采样刷新。
+        versionCode = 3085
+        versionName = "0.3.085"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

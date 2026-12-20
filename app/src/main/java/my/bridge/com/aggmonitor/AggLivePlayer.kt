@@ -244,6 +244,9 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     var recording by remember { mutableStateOf(false) }
     var recordBusy by remember { mutableStateOf(false) }
     var recordPath by remember { mutableStateOf<String?>(null) }
+    // 录像读秒：开始录像时的单调时钟基准与当前已录秒数（顶部栏显示“录像中 m:ss”）
+    var recordStartAt by remember { mutableLongStateOf(0L) }
+    var recordElapsed by remember { mutableIntStateOf(0) }
     // 横屏播放状态：以实际屏幕方向为准（点击底部横屏/竖屏按钮切换，退出直播恢复自动旋转）
     val activity = remember(context) { context.findActivity() }
     val configuration = LocalConfiguration.current
@@ -555,6 +558,8 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                     if (path != null) {
                         recording = true
                         recordPath = path
+                        recordStartAt = SystemClock.elapsedRealtime()
+                        recordElapsed = 0
                         controlsVisible = true
                         controlsTick++
                         Toast.makeText(context, "开始录像", Toast.LENGTH_SHORT).show()
@@ -710,6 +715,19 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     // 录像中锁定控制栏常驻（与对讲模式一致，禁止自动隐藏/点屏隐藏）
     LaunchedEffect(recording) {
         if (recording) controlsVisible = true
+    }
+
+    // 录像读秒：250ms 采样一次（对齐 Python 客户端，避免 1 秒定时器漂移导致跳格）
+    LaunchedEffect(recording) {
+        if (!recording) {
+            recordElapsed = 0
+            return@LaunchedEffect
+        }
+        val startAt = if (recordStartAt > 0L) recordStartAt else SystemClock.elapsedRealtime()
+        while (true) {
+            recordElapsed = ((SystemClock.elapsedRealtime() - startAt) / 1000L).toInt().coerceAtLeast(0)
+            delay(250)
+        }
     }
 
     // 云台面板位置初始化/恢复：按平台+设备+横竖屏读取记忆位置，无记录时用默认位置
@@ -1121,14 +1139,37 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                         tint = Color.White,
                     )
                 }
-                Text(
-                    device.platform.label,
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .background(device.platform.color, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                if (recording) {
+                    // 录像中顶部栏读秒标识（与 Python 客户端“录像中 m:ss”对齐）
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .background(Color(0x33FF453A), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .background(Color(0xFFFF453A), CircleShape),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            String.format(Locale.US, "录像中 %d:%02d", recordElapsed / 60, recordElapsed % 60),
+                            color = Color(0xFFFFB4AE),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                } else {
+                    Text(
+                        device.platform.label,
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .background(device.platform.color, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
                 Spacer(Modifier.width(10.dp))
             }
         }

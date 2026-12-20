@@ -24,6 +24,29 @@
 
 ---
 
+## 2026-12-20 · ⏱️ 直播录像读秒显示补齐（v0.3.085）
+
+**需求对照**：Python 客户端点击录像后在顶部状态栏追加 `· 录像中 m:ss`（250ms 采样避免跳格），停止/退出时清除；安卓客户端此前只有录像图标变红和“开始录像”Toast，没有时长显示。
+
+### 修复内容
+
+- [AggLivePlayer.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/AggLivePlayer.kt)：
+  - 新增 `recordStartAt` / `recordElapsed` 状态，开始录像成功时记录 `SystemClock.elapsedRealtime()` 基准；
+  - 新增 `LaunchedEffect(recording)` 每 250ms 刷新已录秒数，停止录像后清零；
+  - 录像中顶部栏显示红点 + `录像中 m:ss`（替换平台角标），停止后恢复平台角标。
+
+### 仓库同步锚点（v0.3.085 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.085.apk`，sha256 `12610567C54EF1F785927729A8D7CC88A876007168D90336A6E5A09CC4D2B901`，95,798,804 字节 |
+| aapt 验证 | `versionCode=3085` / `versionName=0.3.085` |
+| 构建 | `BUILD SUCCESSFUL in 8m 49s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160；待真机确认录像中顶部栏读秒正常 |
+
+---
+
 ## 2026-12-20 · 📱 手机硬件解码卡 1 秒修复 + 录像写盘异步化（v0.3.084）
 
 **现场排查结论**：v0.3.083 爱国者录像 MP4 用 ffmpeg 已能识别 `hevc (Main) hvc1 640x360 8fps 120 帧 + AAC 8kHz 单声道 92 帧`，电脑可播，但手机自带播放器黑屏卡在约 1 秒：
