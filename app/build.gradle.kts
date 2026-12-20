@@ -216,8 +216,11 @@ android {
         //   根因是隐藏/恢复系统栏后 Compose WindowInsets 残留横屏方向（导航栏 inset 在右侧而非底部）；
         //   AggMonitorUiState 缓存竖屏真实状态栏/导航栏高度（MainActivity 启动/onResume/onWindowFocusChanged 抓取），
         //   MainScreen 竖屏直接按缓存高度 padding(top/bottom，左右 0)，不再依赖可能脏掉的 Compose insets。
-        versionCode = 3076
-        versionName = "0.3.076"
+        // v0.3.077：千里眼跟进参考端最新更新（closeli 协议栈 E437 直播/封面/对讲/在线同步、SD 卡回放双栈、
+        //   直播录像/截图）；并将六平台直播录像/截图全部对齐 Python 客户端（GstStreamBuffer 录像旁路 +
+        //   和家亲老款本地中转 + LiveRecorder 统一 TS→MP4 重封装）。
+        versionCode = 3077
+        versionName = "0.3.077"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

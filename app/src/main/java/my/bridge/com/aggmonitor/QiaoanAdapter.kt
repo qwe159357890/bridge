@@ -670,6 +670,21 @@ class QiaoanAdapter : AggAdapter {
         QiaoanLiveManager.stop()
     }
 
+    /** 乔安支持直播录像（本地 TS 字节旁路写文件，收尾转 MP4）。 */
+    override fun supportsRecord(device: AggDevice): Boolean = true
+
+    /** 开始乔安录像：生成路径并在当前直播会话上开启旁路录像。 */
+    override fun startRecord(context: Context, device: AggDevice): String? {
+        val path = LiveRecorder.newPath(context, device)
+        return if (QiaoanLiveManager.startRecord(path)) path else null
+    }
+
+    /** 结束乔安录像：停止旁路录像并收尾为 MP4/TS/FLV。 */
+    override fun stopRecord(deviceId: String): String? {
+        val raw = QiaoanLiveManager.stopRecord() ?: return null
+        return LiveRecorder.finalizeFile(raw)
+    }
+
     /** 乔安支持云对讲（TUTK 老款自采上行、OVT 新款走 SDK 麦克风）。 */
     override fun supportsTalk(context: Context, device: AggDevice): Boolean = true
 

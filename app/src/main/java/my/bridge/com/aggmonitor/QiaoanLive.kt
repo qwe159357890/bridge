@@ -1163,6 +1163,12 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
 
     fun isStopped(): Boolean = stopped
 
+    /** 开始录像：把本地 TS 字节旁路写入文件。 */
+    fun startRecord(path: String): Boolean = buffer.startRecording(path)
+
+    /** 结束录像，返回原始 TS 文件路径（未在录像返回 null）。 */
+    fun stopRecord(): String? = buffer.stopRecording()
+
     /** 停止直播会话并释放全部资源（幂等）。 */
     fun stop() {
         if (stopped) return
@@ -1271,6 +1277,18 @@ object QiaoanLiveManager {
         val s = synchronized(lock) { session } ?: return false
         if (!s.matches(deviceId)) return false
         return s.sendPtz(h, v)
+    }
+
+    /** 开始当前乔安直播会话录像（把本地 TS 字节旁路写入文件）。 */
+    fun startRecord(path: String): Boolean {
+        val s = synchronized(lock) { session } ?: return false
+        return s.startRecord(path)
+    }
+
+    /** 结束当前乔安直播会话录像，返回原始 TS 文件路径。 */
+    fun stopRecord(): String? {
+        val s = synchronized(lock) { session } ?: return null
+        return s.stopRecord()
     }
 
     /** 停止当前乔安直播会话。 */

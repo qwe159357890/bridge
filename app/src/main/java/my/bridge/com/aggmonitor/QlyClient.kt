@@ -204,6 +204,20 @@ class QlyClient {
         return this
     }
 
+    /** 调官方在线状态同步接口刷新单台设备的服务端缓存状态（对齐参考端 sync_online_status）。 */
+    fun syncOnlineStatus(deviceId: String) {
+        val fields = linkedMapOf<String, Any>(
+            "region" to region,
+            "deviceId" to deviceId,
+        )
+        val d = businessPost("/hoa-api-proxy/v3/qly/fdms/device/online/status/sync", fields)
+        if (d.optString("resultCode") != "000000") {
+            throw QlyException(
+                "同步在线状态失败：${d.optString("resultMsg").ifBlank { d.optString("resultCode") }}",
+            )
+        }
+    }
+
     /** 拉取设备列表（type=0 需 storeId/region，参数对齐参考实现）。 */
     fun deviceList(page: Int = 1, pageSize: Int = 10): List<QlyDeviceRow> {
         val fields = linkedMapOf<String, Any>(
@@ -229,18 +243,73 @@ class QlyClient {
             val it = arr.optJSONObject(i) ?: continue
             val sn = it.optString("deviceId")
             if (sn.isBlank()) continue
+            val pp = it.optJSONObject("playParams")
+            // closeli 栈设备（videoPlatform=10）顶层无 deviceToken，取流 token 在 playParams.token
+            val token = it.optString("deviceToken").ifBlank { pp?.optString("token").orEmpty() }
+            val videoPlatform = pp?.optInt("videoPlatform", 0)?.takeIf { v -> v != 0 }
+                ?: it.optInt("videoPlatform", 0)
+            val productKey = pp?.optString("productKey").orEmpty()
             val row = QlyDeviceRow(
                 deviceId = sn,
                 model = it.optString("deviceType"),
                 online = it.optInt("onlineStatus", 0) == 1,
-                deviceToken = it.optString("deviceToken"),
+                deviceToken = token,
                 rawName = it.optString("deviceName"),
+                videoPlatform = videoPlatform,
+                productKey = productKey,
             )
             out.add(row)
-            DiagLog.i(TAG, "[千里眼] 设备：${row.model}·${sn.takeLast(4)}（SN=$sn，在线=${row.online}，原始名=${row.rawName}）")
+            DiagLog.i(
+                TAG,
+                "[千里眼] 设备：${row.model}·${sn.takeLast(4)}（SN=$sn，在线=${row.online}，协议栈=${row.videoPlatform}，原始名=${row.rawName}）",
+            )
         }
         DiagLog.i(TAG, "[千里眼] 设备列表接口返回 ${out.size} 台（total=${d.optInt("total", -1)}）")
         return out
+    }
+
+    /** 调 vnplayer BFF live/url（urlType=6）取 vnsp WSS 直播地址（录像旁路拉流用）。 */
+    fun getLiveWssUrl(sn: String, deviceToken: String): String {
+        if (deviceToken.isBlank()) throw QlyException("设备 token 缺失，请刷新设备列表")
+        val parameters = JSONObject()
+            .put("urlType", 6)
+            .put("effectiveTime", 3600)
+            .put("deviceSn", sn)
+        val body = JSONObject()
+            .put("parameters", parameters)
+            .put("path", "/cmiot/v2/api/device/live/url")
+            .put("method", "GET")
+            .put("token", deviceToken)
+            .put("type", "0")
+            .put("appid", VNPLAYER_APPID)
+            .toString()
+        val req = Request.Builder()
+            .url(VNPLAYER_BFF)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .header("Origin", "https://open.cmviot.cn")
+            .header("Referer", "https://open.cmviot.cn/websdk/2.57.0/main.html")
+            .header("User-Agent", FINGERPRINT_UA)
+            .header("Content-Type", "application/json")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val text = resp.body?.string() ?: ""
+            if (!resp.isSuccessful) throw QlyException("取录像拉流地址失败：HTTP ${resp.code}")
+            val d = try {
+                JSONObject(text)
+            } catch (e: Exception) {
+                throw QlyException("取录像拉流地址响应解析失败")
+            }
+            if (d.optString("resultCode") != "000000") {
+                throw QlyException(
+                    "取录像拉流地址失败：${d.optString("resultMsg").ifBlank { d.optString("resultCode") }}",
+                )
+            }
+            val data = d.optJSONObject("data")
+            val url = data?.optString("url").takeUnless { it.isNullOrBlank() }
+                ?: data?.optString("liveUrl").orEmpty()
+            if (url.isBlank()) throw QlyException("录像拉流地址为空")
+            return url
+        }
     }
 
     /**
@@ -299,6 +368,135 @@ class QlyClient {
         }
     }
 
+    /** 调 vnplayer BFF api-biz 通用接口（统一走公开 BFF 转发，返回响应 JSON）。 */
+    private fun apiBiz(path: String, parameters: JSONObject, token: String): JSONObject {
+        if (token.isBlank()) throw QlyException("设备 token 缺失，请刷新设备列表")
+        val body = JSONObject()
+            .put("parameters", parameters)
+            .put("path", path)
+            .put("method", "GET")
+            .put("token", token)
+            .put("type", "0")
+            .put("appid", VNPLAYER_APPID)
+            .toString()
+        val req = Request.Builder()
+            .url(VNPLAYER_BFF)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .header("Origin", "https://open.cmviot.cn")
+            .header("Referer", "https://open.cmviot.cn/websdk/2.57.0/main.html")
+            .header("User-Agent", FINGERPRINT_UA)
+            .header("Content-Type", "application/json")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val text = resp.body?.string() ?: ""
+            if (!resp.isSuccessful) throw QlyException("请求失败：HTTP ${resp.code}")
+            return try {
+                JSONObject(text)
+            } catch (e: Exception) {
+                throw QlyException("响应解析失败：${text.take(120)}")
+            }
+        }
+    }
+
+    /** 查询 vnsp 栈设备（C4651）指定时间范围的 SD 卡录像分段（含 hasMore 翻页与重叠合并）。 */
+    fun listRecordSegments(
+        sn: String,
+        startMs: Long,
+        endMs: Long,
+        token: String,
+    ): List<QlyRecordSegment> {
+        if (token.isBlank()) throw QlyException("设备 token 缺失，请刷新设备列表")
+        val all = mutableListOf<QlyRecordSegment>()
+        var curEnd = endMs
+        for (page in 0 until 10) {
+            val params = JSONObject()
+                .put("deviceSn", sn)
+                .put("storageType", "1")
+                .put("streamType", 1)
+                .put("recordType", 1)
+                .put("startTime", startMs.toString())
+                .put("endTime", curEnd.toString())
+            val d = apiBiz("/cmiot/v2/device/record/list", params, token)
+            val rc = d.optString("resultCode")
+            if (rc != "000000") {
+                val msg = d.optString("resultMsg").ifBlank { rc }
+                if (rc == "200001" || msg.contains("不在线")) {
+                    throw QlyException("设备不在线，无法查询 SD 卡录像")
+                }
+                throw QlyException("查询 SD 卡录像失败：$msg")
+            }
+            val data = d.optJSONObject("data")
+            val recs = data?.optJSONArray("recordList") ?: JSONArray()
+            if (recs.length() == 0) break
+            var gotAny = false
+            var oldest = Long.MAX_VALUE
+            for (i in 0 until recs.length()) {
+                val item = recs.optJSONObject(i) ?: continue
+                val st = item.optString("startTime").toLongOrNull() ?: 0L
+                val en = item.optString("endTime").toLongOrNull() ?: 0L
+                if (st > 0 && st < oldest) oldest = st
+                if (en > st) {
+                    all.add(QlyRecordSegment(st, en))
+                    gotAny = true
+                }
+            }
+            val hasMoreRaw = data?.opt("hasMore")
+            val hasMore = when (hasMoreRaw) {
+                is Boolean -> hasMoreRaw
+                is Number -> hasMoreRaw.toInt() != 0
+                is String -> hasMoreRaw == "true" || hasMoreRaw == "1"
+                else -> false
+            }
+            if (!gotAny || !hasMore) break
+            if (oldest == Long.MAX_VALUE || oldest >= curEnd) break
+            curEnd = oldest
+        }
+        all.sortBy { it.startMs }
+        val merged = mutableListOf<QlyRecordSegment>()
+        for (seg in all) {
+            val last = merged.lastOrNull()
+            if (last != null && seg.startMs <= last.endMs + 1000L) {
+                if (seg.endMs > last.endMs) merged[merged.size - 1] = last.copy(endMs = seg.endMs)
+            } else {
+                merged.add(seg)
+            }
+        }
+        DiagLog.i(TAG, "[千里眼] vnsp SD 录像分段 ${merged.size} 段（$startMs ~ $endMs）")
+        return merged
+    }
+
+    /** 调 api-biz `/cmiot/v2/api/device/record/address/time` 取 vnsp 栈设备的 SD 回放地址。 */
+    fun getVnspPlaybackTarget(
+        sn: String,
+        startMs: Long,
+        endMs: Long,
+        token: String,
+    ): QlyPlaybackTarget {
+        if (token.isBlank()) throw QlyException("设备 token 缺失，请刷新设备列表")
+        val params = JSONObject()
+            .put("deviceSn", sn)
+            .put("startTime", startMs.toString())
+            .put("endTime", endMs.toString())
+            .put("type", "VNSP")
+            .put("storageType", "1")
+        val d = apiBiz("/cmiot/v2/api/device/record/address/time", params, token)
+        val rc = d.optString("resultCode")
+        if (rc != "000000") {
+            val msg = d.optString("resultMsg").ifBlank { rc }
+            if (rc == "200001" || msg.contains("不在线")) throw QlyException("设备不在线，无法回放")
+            throw QlyException("获取回放地址失败：$msg")
+        }
+        val arr = d.optJSONArray("data")
+        if (arr == null || arr.length() == 0) throw QlyException("该时间点没有可回放的录像")
+        val addr = arr.optJSONObject(0)
+        val url = addr?.optString("url").orEmpty()
+        if (url.isBlank()) throw QlyException("回放地址为空")
+        val realStart = addr?.optString("startTime")?.toLongOrNull() ?: startMs
+        val realEnd = addr?.optString("endTime")?.toLongOrNull() ?: endMs
+        DiagLog.i(TAG, "[千里眼] vnsp 回放地址已获取（$realStart ~ $realEnd）")
+        return QlyPlaybackTarget(url, realStart, realEnd)
+    }
+
     /** 千里眼设备行（原始字段子集）。 */
     data class QlyDeviceRow(
         val deviceId: String,
@@ -306,6 +504,10 @@ class QlyClient {
         val online: Boolean,
         val deviceToken: String,
         val rawName: String,
+        /** 协议栈标识（10=closeli，20=vnsp，0=未知）。 */
+        val videoPlatform: Int = 0,
+        /** closeli 设备 productKey（非 closeli 为空）。 */
+        val productKey: String = "",
     )
 
     companion object {
@@ -331,3 +533,16 @@ class QlyClient {
                 "Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0"
     }
 }
+
+/** 千里眼 SD 卡录像分段（毫秒时间戳，起止左闭右开语义由调用方按段判断）。 */
+data class QlyRecordSegment(
+    val startMs: Long,
+    val endMs: Long,
+)
+
+/** 千里眼 vnsp 栈 SD 回放地址（WSS 地址与实际上/下界毫秒时间戳）。 */
+data class QlyPlaybackTarget(
+    val url: String,
+    val startMs: Long,
+    val endMs: Long,
+)

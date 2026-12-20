@@ -105,6 +105,7 @@ class HejiaqinAdapter : AggAdapter {
     /** 退出登录：丢弃会话、JWT 缓存与 GST nhe 缓存（保留账号密码供下次自动登录）。 */
     override fun logout(context: Context) {
         GstLiveManager.stop()
+        HejiaqinOldLiveManager.stop()
         HejiaqinTalkManager.stop()
         AggPrefs.clearGstNheCache(context)
         synchronized(lock) {
@@ -414,13 +415,35 @@ class HejiaqinAdapter : AggAdapter {
             ?: data.optString("url").takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("和家亲直播地址为空")
         DiagLog.i(TAG, "[和家亲] 直播券已签发：${device.name}")
-        return AggLiveSource(AggLiveKind.MPEG_TS, flv)
+        val local = HejiaqinOldLiveManager.start(context, device, flv)
+        DiagLog.i(TAG, "[和家亲] 老款直播本地中转地址已就绪：$local")
+        return AggLiveSource(AggLiveKind.MPEG_TS, local)
     }
 
-    /** 停止直播会话：GST 本地 TS 转发会话需要显式关闭 relay 与编码器。 */
+    /** 停止直播会话：GST 本地 TS 转发与老款本地中转均需显式关闭。 */
     override fun stopLive(deviceId: String) {
         DiagLog.i(TAG, "[和家亲] 请求停止直播会话：$deviceId")
         GstLiveManager.stop()
+        HejiaqinOldLiveManager.stop()
+    }
+
+    /** 和家亲支持直播录像（GST 与老款 CM2P-S 均旁路本地中转 TS 字节写文件）。 */
+    override fun supportsRecord(device: AggDevice): Boolean = true
+
+    /** 开始和家亲录像：按 GST/老款 CM2P-S 分流。 */
+    override fun startRecord(context: Context, device: AggDevice): String? {
+        val path = LiveRecorder.newPath(context, device)
+        if (isGstDevice(device)) {
+            return if (GstLiveManager.startRecord(path)) path else null
+        }
+        return if (HejiaqinOldLiveManager.startRecord(path)) path else null
+    }
+
+    /** 结束和家亲录像：优先收尾 GST 旁路，其次收尾老款中转旁路。 */
+    override fun stopRecord(deviceId: String): String? {
+        GstLiveManager.stopRecord()?.let { raw -> return LiveRecorder.finalizeFile(raw) }
+        HejiaqinOldLiveManager.stopRecord()?.let { raw -> return LiveRecorder.finalizeFile(raw) }
+        return null
     }
 
     /** 和家亲支持云对讲（GST 走 relay 对讲，老款 CM2P-S 走 8887 喊话）。 */

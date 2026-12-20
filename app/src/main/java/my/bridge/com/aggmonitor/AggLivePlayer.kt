@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.os.Environment
 import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.Surface
@@ -43,7 +44,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeOff
@@ -116,7 +120,10 @@ import kotlinx.coroutines.withContext
 import my.bridge.com.R
 import my.bridge.com.core.common.DiagLog
 import my.bridge.com.ui.BackPressPrefs
+import java.io.File
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -233,6 +240,10 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
     var talkStartAt by remember { mutableLongStateOf(0L) }
     var talkElapsed by remember { mutableIntStateOf(0) }
     var wavePhase by remember { mutableFloatStateOf(0f) }
+    // 直播录像状态（当前仅千里眼双协议栈支持：closeli 旁路直播流、vnsp 另取 WSS 直播流）
+    var recording by remember { mutableStateOf(false) }
+    var recordBusy by remember { mutableStateOf(false) }
+    var recordPath by remember { mutableStateOf<String?>(null) }
     // 横屏播放状态：以实际屏幕方向为准（点击底部横屏/竖屏按钮切换，退出直播恢复自动旋转）
     val activity = remember(context) { context.findActivity() }
     val configuration = LocalConfiguration.current
@@ -471,6 +482,92 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         controlsVisible = true
         controlsTick++
         DiagLog.i(TAG, "点击云台：展开云台面板（控制栏锁定显示，${device.platform.label} $title）")
+    }
+
+    // 直播截图：抓取当前 TextureView 画面保存为 JPEG（应用外部 Pictures 目录）
+    fun captureScreenshot() {
+        val tv = playerView?.videoSurfaceView as? android.view.TextureView
+        val bmp = runCatching { tv?.bitmap }.getOrNull()
+        if (bmp == null) {
+            Toast.makeText(context, "画面尚未就绪，暂时无法截图", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val base = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir
+                    val dir = File(base, "聚合监控/截图").apply { mkdirs() }
+                    val safe = device.deviceId.replace(Regex("[^0-9A-Za-z._-]"), "_")
+                    val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+                    val file = File(dir, "${device.platform.id}_${safe}_$ts.jpg")
+                    FileOutputStream(file).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, out) }
+                    file.absolutePath
+                }.getOrNull()
+            }
+            if (saved != null) {
+                Toast.makeText(context, "截图已保存：$saved", Toast.LENGTH_LONG).show()
+                DiagLog.i(TAG, "截图已保存（${device.platform.label} $title）：$saved")
+            } else {
+                Toast.makeText(context, "截图保存失败", Toast.LENGTH_SHORT).show()
+                DiagLog.w(TAG, "截图保存失败（${device.platform.label} $title）")
+            }
+        }
+    }
+
+    // 直播录像开关：开始/结束录像（仅支持录像的平台显示按钮）
+    fun toggleRecord() {
+        if (recordBusy) return
+        val adapter = AggMonitorStore.adapter(device.platform)
+        if (!adapter.supportsRecord(device)) {
+            Toast.makeText(context, "${device.platform.label} 暂不支持直播录像", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (recording) {
+            val oldPath = recordPath
+            recording = false
+            recordPath = null
+            recordBusy = true
+            Toast.makeText(context, "正在结束录像…", Toast.LENGTH_SHORT).show()
+            liveCleanupScope.launch {
+                val res = runCatching { adapter.stopRecord(device.deviceId) }
+                val saved = res.getOrNull()
+                withContext(Dispatchers.Main.immediate) {
+                    recordBusy = false
+                    if (saved != null) {
+                        Toast.makeText(context, "录像已保存：$saved", Toast.LENGTH_LONG).show()
+                        DiagLog.i(TAG, "录像已保存（${device.platform.label} $title）：$saved")
+                    } else {
+                        val err = res.exceptionOrNull()?.message
+                        Toast.makeText(context, "录像未保存${if (err != null) "：$err" else "（未收到有效数据）"}", Toast.LENGTH_SHORT).show()
+                        DiagLog.w(TAG, "录像未保存（${device.platform.label} $title，原路径=${oldPath ?: "无"}，错误=${err ?: "无"}）")
+                    }
+                }
+            }
+        } else {
+            if (!connected || error != null) {
+                Toast.makeText(context, "画面还没出来，等看到画面再录像", Toast.LENGTH_SHORT).show()
+                return
+            }
+            recordBusy = true
+            Toast.makeText(context, "正在开始录像…", Toast.LENGTH_SHORT).show()
+            liveCleanupScope.launch {
+                val res = runCatching { adapter.startRecord(context, device) }
+                val path = res.getOrNull()
+                withContext(Dispatchers.Main.immediate) {
+                    recordBusy = false
+                    if (path != null) {
+                        recording = true
+                        recordPath = path
+                        Toast.makeText(context, "开始录像", Toast.LENGTH_SHORT).show()
+                        DiagLog.i(TAG, "开始录像（${device.platform.label} $title）：$path")
+                    } else {
+                        val err = res.exceptionOrNull()?.message ?: "录像未启动"
+                        Toast.makeText(context, "无法开始录像：$err", Toast.LENGTH_SHORT).show()
+                        DiagLog.w(TAG, "无法开始录像（${device.platform.label} $title）：$err")
+                    }
+                }
+            }
+        }
     }
 
     // 结束对讲：立即复位界面，协议收尾放到 IO 线程（避免主线程等待握手）
@@ -733,7 +830,18 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             // 否则返回/桌面时主线程阻塞会触发 ANR 崩溃（历史“加载中返回崩溃”根因）
             val plat = device.platform
             val did = device.deviceId
+            val wasRecording = recording
             liveCleanupScope.launch {
+                // 录像中退出：自动结束并保存已录内容
+                if (wasRecording) {
+                    val saved = runCatching { AggMonitorStore.adapter(plat).stopRecord(did) }.getOrNull()
+                    DiagLog.i(TAG, "退出直播自动结束录像：${saved ?: "无有效文件"}")
+                    if (saved != null) {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            Toast.makeText(context, "录像已保存：$saved", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
                 // 先停对讲（发出结束包），再关直播会话
                 runCatching { AggMonitorStore.adapter(plat).stopTalk(did) }
                 runCatching { AggMonitorStore.adapter(plat).stopLive(did) }
@@ -974,6 +1082,34 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                IconButton(
+                    onClick = { captureScreenshot() },
+                    enabled = connected && error == null,
+                ) {
+                    Icon(
+                        Icons.Filled.PhotoCamera,
+                        contentDescription = "截图",
+                        tint = if (connected && error == null) Color.White else Color(0x66FFFFFF),
+                    )
+                }
+                if (AggMonitorStore.adapter(device.platform).supportsRecord(device)) {
+                    IconButton(
+                        onClick = { toggleRecord() },
+                        enabled = (connected && error == null) || recording,
+                    ) {
+                        Icon(
+                            if (recording) Icons.Filled.StopCircle else Icons.Filled.Videocam,
+                            contentDescription = if (recording) "结束录像" else "录像",
+                            tint = if (recording) {
+                                Color(0xFFFF453A)
+                            } else if (connected && error == null) {
+                                Color.White
+                            } else {
+                                Color(0x66FFFFFF)
+                            },
+                        )
+                    }
+                }
                 IconButton(onClick = { showAudioSettings = true }) {
                     Icon(
                         Icons.Filled.Settings,

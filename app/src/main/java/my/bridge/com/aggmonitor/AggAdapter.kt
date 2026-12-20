@@ -54,6 +54,23 @@ interface AggAdapter {
     /** 停止某设备的直播会话（GST 本地 TS 转发等有状态会话需释放资源；默认无操作）。 */
     fun stopLive(deviceId: String) {}
 
+    /** 该设备是否支持直播录像（当前仅千里眼双协议栈）。 */
+    fun supportsRecord(device: AggDevice): Boolean = false
+
+    /**
+     * 开始直播录像（阻塞调用，需在 IO 线程执行）。
+     *
+     * @return 录像文件路径；平台不支持或未成功开始返回 null（失败抛异常）
+     */
+    fun startRecord(context: Context, device: AggDevice): String? = null
+
+    /**
+     * 结束直播录像（幂等）。
+     *
+     * @return 最终录像文件路径；未在录像返回 null
+     */
+    fun stopRecord(deviceId: String): String? = null
+
     /** 该设备是否支持云对讲（默认不支持）。 */
     fun supportsTalk(context: Context, device: AggDevice): Boolean = false
 

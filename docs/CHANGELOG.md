@@ -24,6 +24,43 @@
 
 ---
 
+## 2026-12-20 · 📺 千里眼跟进参考端最新更新（closeli 协议栈 E437 + SD 卡回放双栈）+ 六平台直播录像/截图全量对齐（v0.3.077）
+
+**节点意义**：对照参考项目 `O:\pythonWork\NVR` 最新千里眼更新，补齐安卓端缺失能力；同时把六平台直播录像/截图与 Python 客户端全部对齐（满足「只能比 Python 客户端更完美，不能比它缺少」）。千里眼新增 closeli 协议栈（IPC-CMCC-E437）、SD 卡回放（vnsp C4651 + closeli E437 双栈）、在线状态同步、直播录像与截图；其余五平台补齐直播录像，截图已为通用顶栏能力。
+
+### 新增与修改
+
+- **closeli 协议栈（`QlyCloseli.kt` / `QlyCloseliLive.kt`）**：
+  - `QlyClient.deviceList` 解析 `playParams.token/productKey/videoPlatform` 并写回凭据 `device_product_keys`；对 `onlineStatus` 缓存离线的设备调 `/hoa-api-proxy/v3/qly/fdms/device/online/status/sync` 后重取列表，修复 E437 实际在线却显示离线。
+  - open api 签名（`md5(secret + 按键名排序 k=v 串联)`）、`/h5player/api/open/config` 混淆串解码（JS unescape→对半轮转→反转→逐字符差分）、`deviceDetail` / `getRelayIp`、直播与回放 WS 目标、自定义 FLV 解复用、`[100]` 时间轴查询、H.265 Annex B 关键帧判定。
+  - closeli 直播：`wss://<host>/h5player/live` 首条文本查询串 → FLV tag99 H.265 / tag98 G.711a → `GstTsMuxer`+`GstAudioEncoder` 本地 TS → ExoPlayer；断线按 1/2/4/8/15/30 秒退避重连；封面刷新复用同一直播链路。
+  - closeli 对讲：复用直播 WS，上行 `类型1 + 8kHz PCM16LE`（300ms/4800B），结束发 `类型2`；`TalkMic` 新增 PCM16 输出格式。
+  - closeli 设备隐藏「获取 RTSP 地址」菜单；设备信息弹窗展示协议栈。
+- **SD 卡回放（`QlyClient.kt` / `QlyPlayback.kt` / `QlyPlaybackPage.kt`）**：
+  - vnsp：`record/list`（`hasMore` 翻页 + 重叠/相邻合并）与 `record/address/time` → WSS `login/playBackStart` → cflv 解复用（tag9 视频带 dataType 关键帧标记 / tag8 音频）。
+  - closeli：WS `[100]` 时间轴查询 + `isSDCardPlayback=true` 回放 WS，tag88 六字节绝对毫秒时间戳作为播放位置。
+  - 回放页：日期切换（不超今天）、24 小时 Canvas 时间轴（录像分段/点击拖动跳转/当前位置线）、片段列表、播放/暂停按当前位置重建会话、播完间隔 ≤60 秒自动连播、右上角回放时刻时钟、竖屏/横屏布局。
+  - `AggMonitorPage` 设备长按菜单新增「SD 卡回放」，进入前停掉同设备直播/对讲/封面会话。
+- **直播录像与截图（六平台对齐）**：
+  - `AggAdapter` 新增 `supportsRecord/startRecord/stopRecord` 默认实现；`AggLivePlayer` 顶栏新增截图（TextureView 位图保存 JPEG）与录像按钮（录像中红色停止图标），退出直播自动结束录像并保存提示。
+  - 千里眼：closeli 在直播会话内旁路写独立 TS 复用器；vnsp 另取 `live/url urlType=6` WSS cflv 流经 `QlyVnspRecorder` 写 TS。
+  - Wosee/大华/小翼/乔安/和家亲 GST：`GstStreamBuffer` 新增录像旁路，把送往本地 TS HTTP 服务的字节同步落盘；五平台会话/管理器新增 `startRecord/stopRecord`。
+  - 和家亲老款 CM2P-S：新增 `HejiaqinOldLiveRelay.kt` 本地中转（上游直播券 HTTP 流→本地 TS 服务，录像复用同一缓冲，不另开上游连接）。
+  - 新增 `LiveRecorder.kt` 统一路径生成（`Movies/聚合监控/录像`）、FLV 头检测（保留 `.flv`）与 TS→MP4 无损重封装（失败保留 TS）。
+  - 适配器 Wosee/Dahua/Xiaoyi/Qiaoan/Hejiaqin/Qly 全部实现录像接口，`AggLivePlayer` 录像按钮自动对六平台显示。
+
+### 仓库同步锚点（v0.3.077 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.077.apk`，sha256 `AEBACE7A06483B0975046E96D2E407CCAB88C485ED4F9B4D7896B090381461D8`，95,749,652 字节 |
+| aapt 验证 | `versionCode=3077` / `versionName=0.3.077` |
+| 构建 | `BUILD SUCCESSFUL in 11m 23s`（`gradlew :app:assembleDebug`，仅既有 warning） |
+| 验证 | mbh 上传 sha256 一致，服务重启后 RUNNING，免鉴权下载接口返回 `bridge-v0.3.077.apk`（206，content-range 0-0/95749652）；待真机复验 E437 在线/直播/封面/对讲、双栈 SD 回放、六平台录像/截图 |
+
+---
+
 ## 2026-12-19 · 🏆 里程碑锚点：云台控制大类定档（Wosee/乔安/小翼真机验收通过；和家亲/千里眼全平台入口置灰）（v0.3.076 真机验收）
 
 **节点意义**：聚合监控继「音视频直播」「云对讲」之后第三个大类功能——**云台控制**正式定档。Wosee（爱国者）、乔安智联（TUTK 球机推特与 OVT 室内39）、小翼管家（客厅）三平台真机旋转云台正常并通过用户人眼验收；和家亲、千里眼下全部设备入口置灰，大华云联、乔安枪机单看同样置灰并 Toast 说明原因。产品定案：显示样式先在 HTML 原型确认后 1:1 落地；底部第 6 键「云台」+ 可自由拖动浮层面板（浅色圆盘 + 四向箭头），按住转动/松手即停，标题栏拖动并按「平台+设备+横竖屏」记忆位置；面板打开锁定控制栏、与对讲互斥（对讲优先）、返回键先收面板。

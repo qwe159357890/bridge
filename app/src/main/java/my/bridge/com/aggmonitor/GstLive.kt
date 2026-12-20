@@ -25,14 +25,61 @@ class GstStreamBuffer {
     @Volatile
     private var closed = false
 
-    /** 追加一段 TS 字节并唤醒等待读取的 HTTP 线程。 */
+    /** 录像旁路输出流（非空时把后续 TS 字节同步落盘；同一时刻仅一路录像）。 */
+    private var recOut: java.io.FileOutputStream? = null
+
+    /** 当前录像文件路径（startRecording 记录，stopRecording 返回）。 */
+    private var recPath: String? = null
+
+    /** 追加一段 TS 字节并唤醒等待读取的 HTTP 线程；录像中同时旁路写入文件。 */
     fun add(data: ByteArray) {
         if (data.isEmpty()) return
         synchronized(lock) {
             if (closed) return
             queue.addLast(data)
+            recOut?.let { os -> runCatching { os.write(data) } }
             lock.notifyAll()
         }
+    }
+
+    /**
+     * 开始录像：把后续 TS 字节旁路写入指定文件。
+     *
+     * @param path 输出文件路径（.ts）
+     * @return 是否成功开始录像
+     */
+    fun startRecording(path: String): Boolean {
+        synchronized(lock) {
+            if (closed || recOut != null) return false
+            val os = try {
+                java.io.FileOutputStream(path)
+            } catch (e: Exception) {
+                return false
+            }
+            recOut = os
+            recPath = path
+            return true
+        }
+    }
+
+    /**
+     * 结束录像：关闭旁路文件并返回文件路径。
+     *
+     * @return 原始录像文件路径；未在录像返回 null
+     */
+    fun stopRecording(): String? {
+        var os: java.io.FileOutputStream? = null
+        var path: String? = null
+        synchronized(lock) {
+            os = recOut
+            path = recPath
+            recOut = null
+            recPath = null
+        }
+        if (path == null) return null
+        runCatching { os?.flush() }
+        runCatching { os?.close() }
+        return path
     }
 
     /** 读取一段可用数据（阻塞最多 timeoutMs；关闭且无数据返回 null）。 */
@@ -49,13 +96,19 @@ class GstStreamBuffer {
     /** 判断缓冲是否已关闭。 */
     fun isClosed(): Boolean = closed
 
-    /** 关闭缓冲：唤醒所有等待线程。 */
+    /** 关闭缓冲：唤醒所有等待线程，并收尾未关闭的录像旁路文件。 */
     fun close() {
+        var os: java.io.FileOutputStream? = null
         synchronized(lock) {
             closed = true
             queue.clear()
+            os = recOut
+            recOut = null
+            recPath = null
             lock.notifyAll()
         }
+        runCatching { os?.flush() }
+        runCatching { os?.close() }
     }
 }
 
@@ -717,6 +770,12 @@ class GstLiveSession(private val context: Context, private val device: AggDevice
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
     fun isStopped(): Boolean = stopped
 
+    /** 开始录像：把本地 TS 字节旁路写入文件。 */
+    fun startRecord(path: String): Boolean = buffer.startRecording(path)
+
+    /** 结束录像，返回原始 TS 文件路径（未在录像返回 null）。 */
+    fun stopRecord(): String? = buffer.stopRecording()
+
     /** 停止直播会话并释放 relay/编码器/本地服务资源（幂等）。 */
     fun stop() {
         if (stopped) return
@@ -754,6 +813,18 @@ object GstLiveManager {
             runCatching { s.stop() }
             throw e
         }
+    }
+
+    /** 开始当前 GST 直播会话录像（把本地 TS 字节旁路写入文件）。 */
+    fun startRecord(path: String): Boolean {
+        val s = synchronized(lock) { session } ?: return false
+        return s.startRecord(path)
+    }
+
+    /** 结束当前 GST 直播会话录像，返回原始 TS 文件路径。 */
+    fun stopRecord(): String? {
+        val s = synchronized(lock) { session } ?: return null
+        return s.stopRecord()
     }
 
     /** 停止当前 GST 直播会话。 */

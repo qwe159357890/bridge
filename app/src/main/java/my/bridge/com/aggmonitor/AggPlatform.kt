@@ -66,6 +66,10 @@ data class AggDevice(
     val p2pPwd: String = "",
     /** 乔安 P2P 类型：0=TUTK 老款，1=OVT/JaRTC 新款。 */
     val p2pType: Int = 0,
+    /** 千里眼设备协议栈（playParams.videoPlatform：10=closeli，20=vnsp；其它平台为 0）。 */
+    val videoPlatform: Int = 0,
+    /** 千里眼 closeli 设备 productKey（playParams.productKey，其它平台为空）。 */
+    val productKey: String = "",
 )
 
 /**

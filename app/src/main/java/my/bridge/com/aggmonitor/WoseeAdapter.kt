@@ -220,6 +220,21 @@ class WoseeAdapter : AggAdapter {
         WoseeLiveManager.stop()
     }
 
+    /** Wosee 支持直播录像（本地 TS 字节旁路写文件，收尾转 MP4）。 */
+    override fun supportsRecord(device: AggDevice): Boolean = true
+
+    /** 开始 Wosee 录像：生成路径并在当前直播会话上开启旁路录像。 */
+    override fun startRecord(context: Context, device: AggDevice): String? {
+        val path = LiveRecorder.newPath(context, device)
+        return if (WoseeLiveManager.startRecord(path)) path else null
+    }
+
+    /** 结束 Wosee 录像：停止旁路录像并收尾为 MP4/TS/FLV。 */
+    override fun stopRecord(deviceId: String): String? {
+        val raw = WoseeLiveManager.stopRecord() ?: return null
+        return LiveRecorder.finalizeFile(raw)
+    }
+
     /** Wosee支持云对讲（依赖当前直播会话）。 */
     override fun supportsTalk(context: Context, device: AggDevice): Boolean = true
 

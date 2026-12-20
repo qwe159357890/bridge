@@ -146,6 +146,21 @@ class XiaoyiAdapter : AggAdapter {
         XiaoyiLiveManager.stop()
     }
 
+    /** 小翼管家支持直播录像（本地 TS 字节旁路写文件，收尾转 MP4）。 */
+    override fun supportsRecord(device: AggDevice): Boolean = true
+
+    /** 开始小翼录像：生成路径并在当前直播会话上开启旁路录像。 */
+    override fun startRecord(context: Context, device: AggDevice): String? {
+        val path = LiveRecorder.newPath(context, device)
+        return if (XiaoyiLiveManager.startRecord(path)) path else null
+    }
+
+    /** 结束小翼录像：停止旁路录像并收尾为 MP4/TS/FLV。 */
+    override fun stopRecord(deviceId: String): String? {
+        val raw = XiaoyiLiveManager.stopRecord() ?: return null
+        return LiveRecorder.finalizeFile(raw)
+    }
+
     /** 小翼支持云台控制（参考端 3428 协议已定案，本轮 Android 移植）。 */
     override fun supportsPtz(context: Context, device: AggDevice): Boolean = true
 

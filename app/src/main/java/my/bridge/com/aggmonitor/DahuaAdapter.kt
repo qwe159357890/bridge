@@ -162,6 +162,21 @@ class DahuaAdapter : AggAdapter {
         DahuaLiveManager.stop()
     }
 
+    /** 大华支持直播录像（本地 TS 字节旁路写文件，收尾转 MP4）。 */
+    override fun supportsRecord(device: AggDevice): Boolean = true
+
+    /** 开始大华录像：生成路径并在当前直播会话上开启旁路录像。 */
+    override fun startRecord(context: Context, device: AggDevice): String? {
+        val path = LiveRecorder.newPath(context, device)
+        return if (DahuaLiveManager.startRecord(path)) path else null
+    }
+
+    /** 结束大华录像：停止旁路录像并收尾为 MP4/TS/FLV。 */
+    override fun stopRecord(deviceId: String): String? {
+        val raw = DahuaLiveManager.stopRecord() ?: return null
+        return LiveRecorder.finalizeFile(raw)
+    }
+
     /** 内部：确保网关会话有效（token/salt 缺失时按保存的账号密码重登）。 */
     private fun ensureGatewaySession(context: Context) {
         val missing = synchronized(lock) { accessToken.isBlank() || salt.isBlank() }

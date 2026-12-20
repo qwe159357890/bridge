@@ -75,9 +75,15 @@ object G711Alaw {
     }
 }
 
+/** 对讲上行帧格式：ALAW=8kHz G.711 A-law（vnsp/Wosee/和家亲等），PCM16=8kHz 16bit 小端（closeli）。 */
+enum class TalkFrameFormat {
+    ALAW,
+    PCM16,
+}
+
 /**
  * 对讲麦克风采集与上行编码：48kHz 采集 → WebRTC APM 降噪/AGC（采集模式）→ 增益 →
- * 降采样 8kHz → 切帧编码 A-law，经回调交给各平台协议发送。
+ * 降采样 8kHz → 切帧编码（默认 A-law，closeli 用 PCM16），经回调交给各平台协议发送。
  *
  * 说明：按产品定案只做「采集本机麦克风 → 降噪 → 发往摄像头」这一件事，不做本地监听，
  * 不自动暂停下行摄像头声音；用户如需安静可手动调用播放器静音按钮。
@@ -86,6 +92,7 @@ class TalkMic(
     private val context: Context,
     private val frameSamples: Int,
     private val gain: Float = 1f,
+    private val format: TalkFrameFormat = TalkFrameFormat.ALAW,
     private val onFrame: (ByteArray) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onError: (String) -> Unit,
@@ -249,11 +256,11 @@ class TalkMic(
                     pcm8k[pcm8kLen++] = ((avg shr 8) and 0xFF).toByte()
                     i += RESAMPLE_FACTOR
                 }
-                // 达到目标帧长即编码一帧 A-law 回调
+                // 达到目标帧长即按配置编码一帧（默认 A-law；closeli 直接输出 PCM16 小端）
                 while (pcm8kLen >= framePcmBytes) {
                     val framePcm = pcm8k.copyOfRange(0, framePcmBytes)
-                    val alaw = G711Alaw.encode(framePcm)
-                    onFrame(alaw)
+                    val frame = if (format == TalkFrameFormat.PCM16) framePcm else G711Alaw.encode(framePcm)
+                    onFrame(frame)
                     val remain = pcm8kLen - framePcmBytes
                     if (remain > 0) System.arraycopy(pcm8k, framePcmBytes, pcm8k, 0, remain)
                     pcm8kLen = remain

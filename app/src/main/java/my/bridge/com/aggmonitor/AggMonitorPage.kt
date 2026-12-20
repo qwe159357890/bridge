@@ -156,6 +156,8 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
     var showSettings by remember { mutableStateOf(false) }
     var loginPlatform by remember { mutableStateOf<AggPlatform?>(null) }
     var playingDevice by remember { mutableStateOf<AggDevice?>(null) }
+    // SD 卡回放覆盖层（仅千里眼设备，右键菜单「SD 卡回放」进入）
+    var playbackDevice by remember { mutableStateOf<AggDevice?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     // 自动截取封面队列（在线设备逐台串行截取；受设置页「自动截取在线设备封面」开关或手动刷新触发）
     var autoCoverQueue by remember { mutableStateOf<List<AggDevice>>(emptyList()) }
@@ -223,8 +225,23 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                 "设备" to displayName,
                 "说明" to "大华 Web 管理页需通过 Tou 隧道（P2PDll）映射本地端口实现，Android 端暂未接入；可先在参考 PC 客户端使用该功能。",
             )
+            DeviceMenuAction.SD_PLAYBACK -> {
+                val ad = AggMonitorStore.adapter(AggPlatform.QLY)
+                if (ad.state != AggAccountState.ONLINE) {
+                    Toast.makeText(context, "千里眼平台未登录，请先登录", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                DiagLog.i(TAG, "打开 SD 卡回放：$displayName（${dev.deviceId}，协议栈=${dev.videoPlatform}）")
+                // 若该设备正在刷新封面，先停掉封面会话，避免抢占设备单路流
+                if (coverRefreshDevice?.deviceId == dev.deviceId) coverRefreshDevice = null
+                playbackDevice = dev
+            }
             DeviceMenuAction.FETCH_RTSP -> scope.launch {
                 val ad = AggMonitorStore.adapter(dev.platform)
+                if (dev.platform == AggPlatform.QLY && dev.videoPlatform == 10) {
+                    Toast.makeText(context, "该设备为 closeli 协议栈，无 RTSP 地址", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
                 if (!ad.supportsLive) {
                     Toast.makeText(context, "该平台暂不支持获取 RTSP 地址", Toast.LENGTH_SHORT).show()
                     return@launch
@@ -267,6 +284,14 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                 }
                 if (dev.platform == AggPlatform.QLY) {
                     rows += "设备凭证" to if (dev.deviceToken.isNotBlank()) "deviceToken 已缓存（${dev.deviceToken.length} 位，不展开）" else "deviceToken 缺失，请刷新设备列表"
+                    rows += "协议栈" to if (dev.videoPlatform == 10) {
+                        "closeli（IPC-CMCC-E437 等；WSS + 自定义 FLV，支持直播/封面/对讲/SD 回放）"
+                    } else {
+                        "vnsp（C4651 等；relay RTSP 直播 + vnsp WSS 对讲 + SD 回放）"
+                    }
+                    if (dev.productKey.isNotBlank()) {
+                        rows += "productKey" to "已缓存（${dev.productKey.length} 位，不展开）"
+                    }
                 }
                 if (dev.platform == AggPlatform.HEJIAQIN) {
                     rows += "型号分支" to if (dev.model == "GST-G360-CM") "新款 GST-G360-CM（独立 relay + 自研 MPEG-TS 直播；告警走 nhe 事件，缩略图走 SD 回放截帧）" else "老款 CM2P-S（komect 直播券 TS）"
@@ -340,9 +365,9 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
         autoCoverQueue = candidates
         DiagLog.i(TAG, "封面队列：${if (manual) "手动刷新" else "自动封面"}触发，在线可截取 ${candidates.size} 台")
     }
-    // 自动封面队列串行驱动：一次只截一台（复用 AggCoverRefresher 覆盖层），播直播时暂停等待
-    LaunchedEffect(autoCoverQueue, coverRefreshDevice, playingDevice) {
-        if (coverRefreshDevice != null || playingDevice != null) return@LaunchedEffect
+    // 自动封面队列串行驱动：一次只截一台（复用 AggCoverRefresher 覆盖层），播直播/回放时暂停等待
+    LaunchedEffect(autoCoverQueue, coverRefreshDevice, playingDevice, playbackDevice) {
+        if (coverRefreshDevice != null || playingDevice != null || playbackDevice != null) return@LaunchedEffect
         if (autoCoverQueue.isEmpty()) return@LaunchedEffect
         val next = autoCoverQueue.first()
         autoCoverQueue = autoCoverQueue.drop(1)
@@ -358,6 +383,10 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
     BackHandler {
         if (showSettings) {
             showSettings = false
+            return@BackHandler
+        }
+        if (playbackDevice != null) {
+            playbackDevice = null
             return@BackHandler
         }
         if (playingDevice != null) {
@@ -583,6 +612,23 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
             }
         }
 
+        // SD 卡回放覆盖层（千里眼 vnsp / closeli 双协议栈）
+        val pbd = playbackDevice
+        if (pbd != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(2f)
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                QlyPlaybackPage(
+                    device = pbd,
+                    title = AggPrefs.displayName(context, pbd.platform, pbd.deviceId, pbd.name),
+                    onClose = { playbackDevice = null },
+                )
+            }
+        }
+
         // 单台封面刷新覆盖层（透明底 + 顶部提示，首帧保存后自动结束）
         coverRefreshDevice?.let { cd ->
             AggCoverRefresher(
@@ -700,17 +746,21 @@ private enum class DeviceMenuAction(val label: String) {
     REFRESH_STATUS("刷新状态"),
     VIEW_COVER("查看封面"),
     OPEN_WEB_UI("浏览器打开设备管理页"),
+    SD_PLAYBACK("SD 卡回放"),
     FETCH_RTSP("获取 RTSP 地址"),
     DEVICE_INFO("设备信息与凭证"),
     SET_NICKNAME("设置昵称"),
     SHOW_REAL_NAME("显示实际名称"),
 }
 
-/** 按参考项目规则生成某设备卡片的菜单动作列表。 */
+/** 按参考项目规则生成某设备卡片的菜单动作列表（closeli 设备隐藏「获取 RTSP 地址」）。 */
 private fun menuActionsFor(device: AggDevice): List<DeviceMenuAction> {
     val items = mutableListOf(DeviceMenuAction.REFRESH_STATUS, DeviceMenuAction.VIEW_COVER)
     if (device.platform == AggPlatform.DAHUA) items.add(DeviceMenuAction.OPEN_WEB_UI)
-    if (device.platform == AggPlatform.QLY) items.add(DeviceMenuAction.FETCH_RTSP)
+    if (device.platform == AggPlatform.QLY) {
+        items.add(DeviceMenuAction.SD_PLAYBACK)
+        if (device.videoPlatform != 10) items.add(DeviceMenuAction.FETCH_RTSP)
+    }
     items += DeviceMenuAction.DEVICE_INFO
     items += DeviceMenuAction.SET_NICKNAME
     items += DeviceMenuAction.SHOW_REAL_NAME
