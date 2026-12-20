@@ -4,8 +4,9 @@ import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import java.io.File
-import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.io.RandomAccessFile
+import java.io.ByteArrayOutputStream
 
 import androidx.media3.common.C
 import androidx.media3.common.DataReader
@@ -227,12 +228,13 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
                 var sps: ByteArray? = null
                 var pps: ByteArray? = null
                 for (n in nals) {
-                    if (n.isEmpty()) continue
-                    val t = ((n[0].toInt() and 0xFF) shr 1) and 0x3F
+                    val h = nalHeaderOffset(n)
+                    if (h < 0 || h + 1 >= n.size) continue
+                    val t = ((n[h].toInt() and 0xFF) shr 1) and 0x3F
                     when (t) {
-                        32 -> vps = n
-                        33 -> sps = n
-                        34 -> pps = n
+                        32 -> vps = normalizeNalAnnexB4(n, h)
+                        33 -> sps = normalizeNalAnnexB4(n, h)
+                        34 -> pps = normalizeNalAnnexB4(n, h)
                     }
                 }
                 if (vps != null && sps != null && pps != null) {
@@ -253,10 +255,11 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
                 var sps: ByteArray? = null
                 var pps: ByteArray? = null
                 for (n in nals) {
-                    if (n.isEmpty()) continue
-                    val t = n[0].toInt() and 0x1F
-                    if (t == 7 && sps == null) sps = n
-                    if (t == 8 && pps == null) pps = n
+                    val h = nalHeaderOffset(n)
+                    if (h < 0 || h >= n.size) continue
+                    val t = n[h].toInt() and 0x1F
+                    if (t == 7 && sps == null) sps = normalizeNalAnnexB4(n, h)
+                    if (t == 8 && pps == null) pps = normalizeNalAnnexB4(n, h)
                 }
                 if (sps != null && pps != null) {
                     mf.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
@@ -267,6 +270,22 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
                     )
                 }
             }
+        }
+
+        /** 返回 NAL 头（NAL header 首字节）在数组中的下标；支持 3/4 字节起始码与无起始码。 */
+        private fun nalHeaderOffset(n: ByteArray): Int {
+            if (n.size >= 4 && n[0].toInt() == 0 && n[1].toInt() == 0 && n[2].toInt() == 0 && n[3].toInt() == 1) return 4
+            if (n.size >= 3 && n[0].toInt() == 0 && n[1].toInt() == 0 && n[2].toInt() == 1) return 3
+            return 0
+        }
+
+        /** 把单个 NAL 统一成 4 字节 Annex-B 起始码（MediaMuxer 的 addMultipleLengthPrefixedSamples 按 4 字节处理）。 */
+        private fun normalizeNalAnnexB4(n: ByteArray, headerOffset: Int): ByteArray {
+            val rawLen = n.size - headerOffset
+            val out = ByteArray(4 + rawLen)
+            out[3] = 1
+            if (rawLen > 0) System.arraycopy(n, headerOffset, out, 4, rawLen)
+            return out
         }
 
         /** 把 Format.initializationData 拆成单个 NAL 单元（按 Annex B 起始码切分，保留起始码）。 */
@@ -296,11 +315,67 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
                 if (start >= 0) {
                     out.add(arr.copyOfRange(start, arr.size))
                 } else {
-                    // 没有起始码时按单个 NAL 处理
-                    out.add(arr)
+                    // 没有起始码时按 4 字节长度前缀拆分，统一转为 4 字节 Annex-B
+                    var p = 0
+                    var ok = true
+                    val tmp = mutableListOf<ByteArray>()
+                    while (p + 4 <= arr.size) {
+                        val len = ((arr[p].toInt() and 0xFF) shl 24) or
+                            ((arr[p + 1].toInt() and 0xFF) shl 16) or
+                            ((arr[p + 2].toInt() and 0xFF) shl 8) or
+                            (arr[p + 3].toInt() and 0xFF)
+                        if (len <= 0 || p + 4 + len > arr.size) {
+                            ok = false
+                            break
+                        }
+                        val nal = ByteArray(4 + len)
+                        nal[3] = 1
+                        System.arraycopy(arr, p + 4, nal, 4, len)
+                        tmp.add(nal)
+                        p += 4 + len
+                    }
+                    if (ok && p == arr.size && tmp.isNotEmpty()) {
+                        out.addAll(tmp)
+                    } else {
+                        out.add(arr)
+                    }
                 }
             }
             return out
+        }
+
+        /**
+         * 把 Annex-B 视频样本中的 3 字节起始码统一成 4 字节起始码。
+         * 系统 MediaMuxer 的 addMultipleLengthPrefixedSamples 按 4 字节起始码计算 NAL 长度，
+         * 3 字节起始码会导致长度计算错误并触发 MPEG4Writer 原生崩溃。
+         */
+        private fun normalizeAnnexB4(data: ByteArray, offset: Int, size: Int): ByteArray {
+            val out = ByteArrayOutputStream(size + 64)
+            var i = offset
+            val end = offset + size
+            while (i < end) {
+                if (i + 3 < end && data[i].toInt() == 0 && data[i + 1].toInt() == 0 &&
+                    data[i + 2].toInt() == 0 && data[i + 3].toInt() == 1
+                ) {
+                    out.write(0)
+                    out.write(0)
+                    out.write(0)
+                    out.write(1)
+                    i += 4
+                } else if (i + 2 < end && data[i].toInt() == 0 && data[i + 1].toInt() == 0 &&
+                    data[i + 2].toInt() == 1
+                ) {
+                    out.write(0)
+                    out.write(0)
+                    out.write(0)
+                    out.write(1)
+                    i += 3
+                } else {
+                    out.write(data[i].toInt())
+                    i++
+                }
+            }
+            return out.toByteArray()
         }
 
         /** 写一个样本到 MediaMuxer（时间戳归零 + 单调修正 + 首视频帧强制关键帧）。 */
@@ -320,15 +395,26 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
             val forceKey = w.isVideo() && w.sampleCount == 0
             val isKey = key || forceKey
             if (isKey) w.keyCount++
-            if (size > muxBuf.capacity()) {
-                DiagLog.w(REMUX_TAG, "[Media3重封装] 样本过大（$size B），丢弃")
+            var src = data
+            var srcOff = offset
+            var srcSize = size
+            if (w.isVideo()) {
+                val norm = normalizeAnnexB4(data, offset, size)
+                if (norm.isNotEmpty()) {
+                    src = norm
+                    srcOff = 0
+                    srcSize = norm.size
+                }
+            }
+            if (srcSize > muxBuf.capacity()) {
+                DiagLog.w(REMUX_TAG, "[Media3重封装] 样本过大（$srcSize B），丢弃")
                 return
             }
             muxBuf.clear()
-            muxBuf.put(data, offset, size)
+            muxBuf.put(src, srcOff, srcSize)
             muxBuf.flip()
             info.offset = 0
-            info.size = size
+            info.size = srcSize
             info.presentationTimeUs = pts
             info.flags = if (isKey) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
             try {

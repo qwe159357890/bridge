@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.081",
-    "versionCode":  3081,
-    "sha256":  "F1A16A1EEE79761507CCE01C79037E30F7F126D9B03A1BF0ED2586EAC35BC7A5",
-    "size":  95782420,
-    "url":  "/api/updates/bridge-v0.3.081.apk",
-    "notes":  "修复 v0.3.080 爱国者等录像 MP4 只有声音没有画面：1）修正 Media3 TrackOutput 样本缓冲语义——sampleMetadata 的 offset 是尾部属于后续样本的字节数，样本位于已写入数据末尾往前 offset 处；旧逻辑从头部按 offset 切片并清空缓冲，导致只写入 4 个关键帧、大量视频帧丢失。2）HEVC CSD 拆分为 VPS/SPS/PPS 分别写入 csd-0/csd-1/csd-2，修复 MP4 视频轨 codec 被识别为 none。修复后录像 MP4 应包含完整视频帧与音频，可在手机与 VLC 正常播放。",
-    "released_at":  "2026-12-20T15:24:15+08:00"
+    "version":  "0.3.082",
+    "versionCode":  3082,
+    "sha256":  "49D0F585CBC75644928A7285A28A8A2FA32C76E0793B9B6C6D64A4DF40DB78AD",
+    "size":  95782424,
+    "url":  "/api/updates/bridge-v0.3.082.apk",
+    "notes":  "修复停止录像时崩溃（MPEG4Writer SIGABRT write count -1）：1）系统 MediaMuxer 的 addMultipleLengthPrefixedSamples 按 4 字节起始码计算 NAL 长度，而 TS 视频样本为 3 字节起始码，已将所有视频样本统一转换为 4 字节 Annex-B 起始码后再写入；2）修正 HEVC/AVC CSD 参数集类型识别（跳过起始码读取 NAL 头），并把 VPS/SPS/PPS 分别以 4 字节 Annex-B 写入 csd-0/1/2，修复视频轨 codec 为 none。",
+    "released_at":  "2026-12-20T17:39:21+08:00"
 }

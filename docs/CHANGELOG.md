@@ -24,6 +24,31 @@
 
 ---
 
+## 2026-12-20 · 🛡️ 停止录像崩溃修复：视频样本 3 字节起始码统一为 4 字节 + CSD 类型识别修正（v0.3.082）
+
+**现场排查结论**：v0.3.081 爱国者录制 17 秒正常，点击停止时崩溃。日志与 tombstone 显示：
+- 崩溃位置：`libstagefright.so MPEG4Writer::addLengthPrefixedSample_l` → `writeOrPostError`，`FORTIFY: write: count 18446744073709551615 > SSIZE_MAX`（count=-1）；
+- 同次日志：`HEVC CSD 参数集不完整：VPS=null SPS=null PPS=null`（CSD 拆分时从起始码首字节读 NAL 类型，误判为 0）；
+- 分析 AOSP `MPEG4Writer.cpp`：`addMultipleLengthPrefixedSamples_l` 按 **4 字节起始码** 计算 NAL 长度（`nextNalStart - currentNalStart - 4`），而 TS 视频样本使用 3 字节起始码，导致长度计算异常触发原生崩溃。
+
+### 修复内容
+
+- [Media3TsRemuxer.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/Media3TsRemuxer.kt)：
+  - 新增 `normalizeAnnexB4`：写入 MediaMuxer 前把视频样本中所有 3 字节起始码统一替换为 4 字节起始码；
+  - 新增 `nalHeaderOffset` / `normalizeNalAnnexB4`：CSD 拆分时跳过起始码再读取 NAL 类型，VPS/SPS/PPS 分别以 4 字节 Annex-B 写入 `csd-0/1/2`；同时兼容 4 字节长度前缀 CSD。
+
+### 仓库同步锚点（v0.3.082 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.082.apk`，sha256 `49D0F585CBC75644928A7285A28A8A2FA32C76E0793B9B6C6D64A4DF40DB78AD`，95,782,424 字节 |
+| aapt 验证 | `versionCode=3082` / `versionName=0.3.082` |
+| 构建 | `BUILD SUCCESSFUL in 7m 12s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务重启；待真机复测停止录像不再崩溃且 MP4 画面正常 |
+
+---
+
 ## 2026-12-20 · 🎞️ 录像 MP4 视频帧丢失修复：Media3 sampleMetadata offset 语义 + HEVC CSD 拆分（v0.3.081）
 
 **现场排查结论**：v0.3.080 爱国者 17 秒录像 MP4 只有声音没有画面；拉取日志与文件分析：
