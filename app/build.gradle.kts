@@ -216,11 +216,10 @@ android {
         //   根因是隐藏/恢复系统栏后 Compose WindowInsets 残留横屏方向（导航栏 inset 在右侧而非底部）；
         //   AggMonitorUiState 缓存竖屏真实状态栏/导航栏高度（MainActivity 启动/onResume/onWindowFocusChanged 抓取），
         //   MainScreen 竖屏直接按缓存高度 padding(top/bottom，左右 0)，不再依赖可能脏掉的 Compose insets。
-        // v0.3.082：修复停止录像时 MPEG4Writer 原生崩溃——视频样本 3 字节起始码统一为 4 字节起始码
-        //   （MediaMuxer addMultipleLengthPrefixedSamples 按 4 字节计算 NAL 长度）；修正 HEVC/AVC CSD
-        //   参数集类型识别（跳过起始码）并统一 CSD 为 4 字节 Annex-B，分别写入 csd-0/1/2。
-        versionCode = 3082
-        versionName = "0.3.082"
+        // v0.3.083：修复 MP4 视频轨 codec=none——AOSP MPEG4Writer::makeHEVCCodecSpecificData 从 csd-0
+        //   读取以 4 字节起始码开头的 VPS+SPS+PPS 拼接数据并构造 hvcC；改为合并写入 csd-0（AVC 为 SPS+PPS）。
+        versionCode = 3083
+        versionName = "0.3.083"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

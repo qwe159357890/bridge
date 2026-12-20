@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.082",
-    "versionCode":  3082,
-    "sha256":  "49D0F585CBC75644928A7285A28A8A2FA32C76E0793B9B6C6D64A4DF40DB78AD",
-    "size":  95782424,
-    "url":  "/api/updates/bridge-v0.3.082.apk",
-    "notes":  "修复停止录像时崩溃（MPEG4Writer SIGABRT write count -1）：1）系统 MediaMuxer 的 addMultipleLengthPrefixedSamples 按 4 字节起始码计算 NAL 长度，而 TS 视频样本为 3 字节起始码，已将所有视频样本统一转换为 4 字节 Annex-B 起始码后再写入；2）修正 HEVC/AVC CSD 参数集类型识别（跳过起始码读取 NAL 头），并把 VPS/SPS/PPS 分别以 4 字节 Annex-B 写入 csd-0/1/2，修复视频轨 codec 为 none。",
-    "released_at":  "2026-12-20T17:39:21+08:00"
+    "version":  "0.3.083",
+    "versionCode":  3083,
+    "sha256":  "64BC7D3B3B32B0115B180C5BA0673AE5782FA626FCDCB574E0DBFE9ABEF9F98C",
+    "size":  95782420,
+    "url":  "/api/updates/bridge-v0.3.083.apk",
+    "notes":  "修复录像 MP4 视频轨 codec=none（VLC 无画面）：AOSP MPEG4Writer::makeHEVCCodecSpecificData 从 csd-0 读取以 4 字节起始码开头的 VPS+SPS+PPS 拼接数据并构造 hvcC；之前拆成 csd-0/1/2 导致缺少 SPS/PPS，视频轨无法识别。现改为将 VPS+SPS+PPS（AVC 为 SPS+PPS）统一规范为 4 字节起始码后合并写入 csd-0。",
+    "released_at":  "2026-12-20T18:18:21+08:00"
 }

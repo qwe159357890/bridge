@@ -24,6 +24,36 @@
 
 ---
 
+## 2026-12-20 · 📹 录像 MP4 视频轨 codec=none 修复：CSD 合并写入 csd-0（v0.3.083）
+
+**现场排查结论**：v0.3.082 不再崩溃，但录出的 MP4 手机不能播、VLC 只能播声音无画面；ffmpeg 检查：
+- `Stream #0:0: Video: none, none, 90k tbr...`（视频轨 codec 无法识别）；
+- 日志显示 `HEVC CSD 已拆分：VPS=29B SPS=46B PPS=13B`，但 MP4 无有效 hvcC。
+
+根因（对照 AOSP `MPEG4Writer.cpp`）：
+- `getCodecSpecificDataFromInputFormatIfPossible()` 从 `kKeyHVCC`（即 `csd-0`）读取数据；
+- `makeHEVCCodecSpecificData()` 要求 `csd-0` 以 `00 00 00 01` 开头，并包含按顺序拼接的 VPS+SPS+PPS，内部 `parseHEVCCodecSpecificData` 才能构造 hvcC；
+- 之前拆成 `csd-0/1/2` 后，`csd-0` 只有 VPS，缺少 SPS/PPS，导致视频轨 codec 识别为 none；AVC 同理需要 `csd-0` 为 SPS+PPS 拼接。
+
+### 修复内容
+
+- [Media3TsRemuxer.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/Media3TsRemuxer.kt)：
+  - HEVC：VPS/SPS/PPS 统一规范为 4 字节 Annex-B 后按顺序合并写入 `csd-0`；
+  - AVC：SPS/PPS 统一规范为 4 字节 Annex-B 后合并写入 `csd-0`；
+  - 视频样本继续统一 4 字节起始码，避免 MPEG4Writer 长度计算崩溃。
+
+### 仓库同步锚点（v0.3.083 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.083.apk`，sha256 `64BC7D3B3B32B0115B180C5BA0673AE5782FA626FCDCB574E0DBFE9ABEF9F98C`，95,782,420 字节 |
+| aapt 验证 | `versionCode=3083` / `versionName=0.3.083` |
+| 构建 | `BUILD SUCCESSFUL in 6m 22s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务重启；待真机复测 MP4 视频轨 codec=hvc1 且画面正常 |
+
+---
+
 ## 2026-12-20 · 🛡️ 停止录像崩溃修复：视频样本 3 字节起始码统一为 4 字节 + CSD 类型识别修正（v0.3.082）
 
 **现场排查结论**：v0.3.081 爱国者录制 17 秒正常，点击停止时崩溃。日志与 tombstone 显示：

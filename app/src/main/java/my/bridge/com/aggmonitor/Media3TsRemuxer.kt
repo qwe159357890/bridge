@@ -238,12 +238,14 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
                     }
                 }
                 if (vps != null && sps != null && pps != null) {
-                    mf.setByteBuffer("csd-0", ByteBuffer.wrap(vps))
-                    mf.setByteBuffer("csd-1", ByteBuffer.wrap(sps))
-                    mf.setByteBuffer("csd-2", ByteBuffer.wrap(pps))
+                    // AOSP MPEG4Writer::makeHEVCCodecSpecificData 从 csd-0 读取全部参数集：
+                    // 必须以 4 字节起始码开头，且 VPS+SPS+PPS 按顺序拼接在同一个 csd-0 中，
+                    // 它会据此构造 hvcC box；拆成 csd-0/1/2 会因缺少 SPS/PPS 导致视频轨 codec=none。
+                    val combined = concatBytes(vps, sps, pps)
+                    mf.setByteBuffer("csd-0", ByteBuffer.wrap(combined))
                     DiagLog.i(
                         REMUX_TAG,
-                        "[Media3重封装] HEVC CSD 已拆分：VPS=${vps.size}B SPS=${sps.size}B PPS=${pps.size}B",
+                        "[Media3重封装] HEVC CSD 合并写入 csd-0：VPS=${vps.size}B SPS=${sps.size}B PPS=${pps.size}B 总计=${combined.size}B",
                     )
                 } else {
                     DiagLog.w(
@@ -262,14 +264,27 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
                     if (t == 8 && pps == null) pps = normalizeNalAnnexB4(n, h)
                 }
                 if (sps != null && pps != null) {
-                    mf.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
-                    mf.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                    // 同理 AVC 的 makeAVCCodecSpecificData 也从 csd-0 读取 SPS+PPS 拼接数据
+                    val combined = concatBytes(sps, pps)
+                    mf.setByteBuffer("csd-0", ByteBuffer.wrap(combined))
                     DiagLog.i(
                         REMUX_TAG,
-                        "[Media3重封装] AVC CSD 已整理：SPS=${sps.size}B PPS=${pps.size}B",
+                        "[Media3重封装] AVC CSD 合并写入 csd-0：SPS=${sps.size}B PPS=${pps.size}B 总计=${combined.size}B",
                     )
                 }
             }
+        }
+
+        /** 拼接多个字节数组。 */
+        private fun concatBytes(vararg parts: ByteArray): ByteArray {
+            val total = parts.sumOf { it.size }
+            val out = ByteArray(total)
+            var pos = 0
+            for (p in parts) {
+                System.arraycopy(p, 0, out, pos, p.size)
+                pos += p.size
+            }
+            return out
         }
 
         /** 返回 NAL 头（NAL header 首字节）在数组中的下标；支持 3/4 字节起始码与无起始码。 */
