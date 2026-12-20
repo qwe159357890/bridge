@@ -24,6 +24,28 @@
 
 ---
 
+## 2026-12-20 · 🔧 录像重封装启动时机修复：Media3 先 endTracks 后 format 导致未建轨回退 TS（v0.3.080）
+
+**现场排查结论**：v0.3.079 录制后五个平台仍全部回退为 `.ts`。拉取应用日志 `聚合监控[Media3重封装]` 发现顺序为：
+`未发现可用音视频轨` → 之后才出现 `轨道[256] ... video/hevc`。即 Media3 `TsExtractor` 先回调 `endTracks()`，再回调各轨 `format()`；旧逻辑在 `endTracks()` 里创建并启动 `MediaMuxer`，此时所有轨道 Format 仍为 null，导致未添加任何轨道、重封装失败回退 TS。
+
+### 修复内容
+
+- [Media3TsRemuxer.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/Media3TsRemuxer.kt)：`endTracks()` 不再直接建轨；新增 `ensureStarted(force)`，等所有已知音视频轨 `format()` 就绪后再创建并启动 `MediaMuxer`（启动后不可再 `addTrack`），样本先缓存、起轨后补写；收尾时强制起轨兜底。
+- [LiveRecorder.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/LiveRecorder.kt)：录像复用器从首个关键帧起就声明音频轨（PMT 含 AAC 音频轨），避免首帧 PMT 无音频导致重封装只认到视频轨；录像音频起始时间戳钳制为不早于视频首个关键帧。
+
+### 仓库同步锚点（v0.3.080 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.080.apk`，sha256 `E27A0DB8D31621EF26116BBB7CE38BBFACCF52AAF41B97E8BC760397475AF433`，95,782,420 字节 |
+| aapt 验证 | `versionCode=3080` / `versionName=0.3.080` |
+| 构建 | `BUILD SUCCESSFUL in 12m 35s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务重启；待真机复测五平台录像输出 MP4 并可正常播放 |
+
+---
+
 ## 2026-12-20 · 🛠️ 录像 MP4 重封装根因修复：改用 Media3 TsExtractor 支持 HEVC 视频轨（v0.3.079）
 
 **现场排查结论**（通过无线 ADB 拉取一加9 Pro 实际录像并用 ffmpeg 分析）：

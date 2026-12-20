@@ -78,6 +78,7 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
                     "${format.width}x${format.height} sr=${format.sampleRate} ch=${format.channelCount} " +
                     "csd=${format.initializationData.map { it.size }}",
             )
+            owner.ensureStarted()
         }
 
         override fun sampleData(
@@ -110,6 +111,7 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
             val key = (flags and C.BUFFER_FLAG_KEY_FRAME) != 0
             val safeOffset = offset.coerceIn(0, pendingSize)
             val safeSize = size.coerceIn(0, pendingSize - safeOffset)
+            owner.ensureStarted()
             if (owner.started) {
                 owner.onSample(this, timeUs, key, pending, safeOffset, safeSize)
             } else {
@@ -160,7 +162,21 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
         }
 
         override fun endTracks() {
+            // TsExtractor 会在 format() 回调之前先调 endTracks()，因此这里只尝试启动，
+            // 真正建轨/启动 muxer 由 ensureStarted() 在全部轨道 format 就绪后执行。
+            ensureStarted()
+        }
+
+        /** 等所有已知音视频轨的 Format 就绪后再创建并启动 MediaMuxer（MediaMuxer 启动后不能再 addTrack）。 */
+        fun ensureStarted(force: Boolean = false) {
             if (started) return
+            if (!force) {
+                val awaiting = writers.values.any {
+                    it.format == null && (it.type == C.TRACK_TYPE_VIDEO || it.type == C.TRACK_TYPE_AUDIO)
+                }
+                if (awaiting) return
+            }
+            if (writers.values.none { it.format != null }) return
             val m = MediaMuxer(mp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = m
             for (w in writers.values) {
@@ -188,6 +204,7 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
             }
             m.start()
             started = true
+            DiagLog.i(REMUX_TAG, "[Media3重封装] MediaMuxer 已启动（视频轨=${videoTrack?.format?.sampleMimeType} 音频轨=${audioTrack?.format?.sampleMimeType}）")
             for (w in writers.values) w.flushBuffered()
         }
 
@@ -233,6 +250,7 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
 
         /** 收尾：停止 muxer 并返回是否成功（要求至少一个视频样本）。 */
         fun finish(): Boolean {
+            ensureStarted(force = true)
             val v = videoTrack
             val a = audioTrack
             DiagLog.i(

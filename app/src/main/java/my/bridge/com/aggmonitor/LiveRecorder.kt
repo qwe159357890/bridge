@@ -312,6 +312,7 @@ class LiveFrameRecorder(private val videoH264: Boolean) {
     private var pps: ByteArray? = null
 
     private var audioOn = false
+    private var videoStartTs = 0L
     private var audioBaseMs: Long? = null
     private var audioIdx = 0
     private var lastVideoTs = 0L
@@ -337,11 +338,13 @@ class LiveFrameRecorder(private val videoH264: Boolean) {
                 return false
             }
             val m = GstTsMuxer(null, videoH264) { bytes -> runCatching { os.write(bytes) } }
-            m.audioEnabled = false
+            // PMT 从首个关键帧起就声明音频轨（即使首帧音频稍后才到），保证重封装能识别音频轨
+            m.audioEnabled = true
             out = os
             muxer = m
             activePath = path
-            audioOn = false
+            audioOn = true
+            videoStartTs = 0L
             audioBaseMs = null
             audioIdx = 0
             lastVideoTs = 0L
@@ -380,6 +383,7 @@ class LiveFrameRecorder(private val videoH264: Boolean) {
                 if (!isKey) return
                 val data = withParamSets(nals, payload)
                 m.writeVideo(data, f6, true)
+                videoStartTs = f6
                 DiagLog.i(
                     LIVE_RECORD_TAG,
                     "[直播录像] 首个关键帧已写入：ts=${f6}ms 原帧=${payload.size}B 补参数后=${data.size}B " +
@@ -409,12 +413,10 @@ class LiveFrameRecorder(private val videoH264: Boolean) {
         synchronized(lock) {
             val m = muxer ?: return
             if (!m.isStarted) return
-            if (!audioOn) {
-                m.enableAudio(true)
-                audioOn = true
-                DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 首个音频帧到达：ts=${f6Ms}ms ADTS=${adts.size}B，启用录像音频轨")
+            if (audioFrames == 0) {
+                DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 首个音频帧到达：ts=${f6Ms}ms ADTS=${adts.size}B，开始写录像音频")
             }
-            if (audioBaseMs == null) audioBaseMs = f6Ms
+            if (audioBaseMs == null) audioBaseMs = maxOf(f6Ms, videoStartTs)
             m.writeAudioAdts(audioBaseMs!!, audioIdx, adts, frameTicks)
             audioIdx++
             audioFrames++

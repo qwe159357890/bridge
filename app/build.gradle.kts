@@ -216,11 +216,10 @@ android {
         //   根因是隐藏/恢复系统栏后 Compose WindowInsets 残留横屏方向（导航栏 inset 在右侧而非底部）；
         //   AggMonitorUiState 缓存竖屏真实状态栏/导航栏高度（MainActivity 启动/onResume/onWindowFocusChanged 抓取），
         //   MainScreen 竖屏直接按缓存高度 padding(top/bottom，左右 0)，不再依赖可能脏掉的 Compose insets。
-        // v0.3.079：修复录像 MP4 重封装——改用 Media3 TsExtractor 解析 HEVC/H.264 TS + MediaFormatUtil/MediaMuxer，
-        //   解决一加9 Pro 系统 MediaExtractor 不识别 HEVC TS 导致只产出纯音频 MP4；补关键帧标记与时间戳归零；
-        //   无视频样本则保留 TS；新增录像/重封装详细诊断日志。
-        versionCode = 3079
-        versionName = "0.3.079"
+        // v0.3.080：修复 Media3 重封装启动时机——TsExtractor 先 endTracks 后 format，改为格式就绪后延迟建轨启动
+        //   MediaMuxer；录像 PMT 从首个关键帧起声明音频轨；音频起始时间戳不早于视频关键帧。
+        versionCode = 3080
+        versionName = "0.3.080"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

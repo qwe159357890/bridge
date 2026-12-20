@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.079",
-    "versionCode":  3079,
-    "sha256":  "5B069059C68A6E053063D73D6697708DB8BF38D0D5AA896882FB54EA5933F95B",
+    "version":  "0.3.080",
+    "versionCode":  3080,
+    "sha256":  "E27A0DB8D31621EF26116BBB7CE38BBFACCF52AAF41B97E8BC760397475AF433",
     "size":  95782420,
-    "url":  "/api/updates/bridge-v0.3.079.apk",
-    "notes":  "录像播放修复（重点修复大华/爱国者/小翼录像黑屏或只有声音）：1）改用 Media3 TsExtractor 解析 MPEG-TS 的 H.264/H.265 视频与 AAC 音频，再经 MediaFormatUtil + MediaMuxer 生成 MP4，解决一加9 Pro 系统 MediaExtractor 无法识别 HEVC 视频轨导致只录出纯音频 MP4 的问题；2）修复乔安录像手机只显示首帧：首个视频样本强制标记关键帧、时间戳统一归零并强制单调；3）未识别到视频轨或视频样本为 0 时不再生成纯音频 MP4，保留原始 TS；4）新增录像与重封装详细诊断日志（参数集缓存、轨道/分辨率/CSD、样本数、关键帧数、首尾 PTS、修正次数等）。",
-    "released_at":  "2026-12-20T14:29:27+08:00"
+    "url":  "/api/updates/bridge-v0.3.080.apk",
+    "notes":  "修复 v0.3.079 录像仍输出 TS 的问题：Media3 TsExtractor 先回调 endTracks 再回调各轨 format，旧逻辑在 endTracks 时建轨导致未添加任何轨道、重封装失败回退 TS。改为等所有音视频轨 Format 就绪后再创建并启动 MediaMuxer（启动后不可再 addTrack）；录像 PMT 从首个关键帧起就声明音频轨（避免首帧 PMT 无音频导致重封装丢音轨）；录像音频起始时间戳不早于视频关键帧。修复后录像应直接输出可播放 MP4（含视频+音频）。",
+    "released_at":  "2026-12-20T15:00:49+08:00"
 }
