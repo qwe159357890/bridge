@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.080",
-    "versionCode":  3080,
-    "sha256":  "E27A0DB8D31621EF26116BBB7CE38BBFACCF52AAF41B97E8BC760397475AF433",
+    "version":  "0.3.081",
+    "versionCode":  3081,
+    "sha256":  "F1A16A1EEE79761507CCE01C79037E30F7F126D9B03A1BF0ED2586EAC35BC7A5",
     "size":  95782420,
-    "url":  "/api/updates/bridge-v0.3.080.apk",
-    "notes":  "修复 v0.3.079 录像仍输出 TS 的问题：Media3 TsExtractor 先回调 endTracks 再回调各轨 format，旧逻辑在 endTracks 时建轨导致未添加任何轨道、重封装失败回退 TS。改为等所有音视频轨 Format 就绪后再创建并启动 MediaMuxer（启动后不可再 addTrack）；录像 PMT 从首个关键帧起就声明音频轨（避免首帧 PMT 无音频导致重封装丢音轨）；录像音频起始时间戳不早于视频关键帧。修复后录像应直接输出可播放 MP4（含视频+音频）。",
-    "released_at":  "2026-12-20T15:00:49+08:00"
+    "url":  "/api/updates/bridge-v0.3.081.apk",
+    "notes":  "修复 v0.3.080 爱国者等录像 MP4 只有声音没有画面：1）修正 Media3 TrackOutput 样本缓冲语义——sampleMetadata 的 offset 是尾部属于后续样本的字节数，样本位于已写入数据末尾往前 offset 处；旧逻辑从头部按 offset 切片并清空缓冲，导致只写入 4 个关键帧、大量视频帧丢失。2）HEVC CSD 拆分为 VPS/SPS/PPS 分别写入 csd-0/csd-1/csd-2，修复 MP4 视频轨 codec 被识别为 none。修复后录像 MP4 应包含完整视频帧与音频，可在手机与 VLC 正常播放。",
+    "released_at":  "2026-12-20T15:24:15+08:00"
 }

@@ -24,6 +24,34 @@
 
 ---
 
+## 2026-12-20 · 🎞️ 录像 MP4 视频帧丢失修复：Media3 sampleMetadata offset 语义 + HEVC CSD 拆分（v0.3.081）
+
+**现场排查结论**：v0.3.080 爱国者 17 秒录像 MP4 只有声音没有画面；拉取日志与文件分析：
+- 日志显示 `Media3重封装 统计：视频=4（关键帧=4） 音频=134`，即 196 帧视频只写入了 4 个关键帧；
+- ffmpeg 检查 MP4 视频轨为 `Video: none, none`（codec 无法识别）。
+
+根因：
+1. Media3 `TrackOutput.sampleMetadata(timeUs, flags, size, offset)` 的 `offset` 是**尾部属于后续样本的字节数**，样本位于已写入数据末尾往前 `offset` 处；旧实现从头部按 `offset` 切片并在 `offset=0` 时清空整个缓冲，而 `H265Reader` 会先把整段 PES `sampleData` 写入再逐个 `sampleMetadata`，导致后续视频帧数据被丢弃，只剩关键帧。
+2. Media3 对 HEVC 把 VPS/SPS/PPS 合并在一个 `csd-0`（87B）里，系统 `MediaMuxer` 需要 `csd-0/1/2` 分别放 VPS/SPS/PPS，导致视频轨 codec 为 none。
+
+### 修复内容
+
+- [Media3TsRemuxer.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/Media3TsRemuxer.kt)：
+  - 按 Media3 语义重写样本切片：`sampleEnd = pendingSize - offset`、`sampleStart = sampleEnd - size`，写入后仅保留尾部 `offset` 字节给后续样本；
+  - 新增 `fixVideoCsd` / `splitInitializationNals`：HEVC 拆分 VPS/SPS/PPS 分别写入 `csd-0/1/2`，AVC 整理 SPS/PPS 写入 `csd-0/1`。
+
+### 仓库同步锚点（v0.3.081 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.081.apk`，sha256 `F1A16A1EEE79761507CCE01C79037E30F7F126D9B03A1BF0ED2586EAC35BC7A5`，95,782,420 字节 |
+| aapt 验证 | `versionCode=3081` / `versionName=0.3.081` |
+| 构建 | `BUILD SUCCESSFUL in 6m 12s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务重启；待真机复测爱国者及其他平台录像 MP4 画面正常 |
+
+---
+
 ## 2026-12-20 · 🔧 录像重封装启动时机修复：Media3 先 endTracks 后 format 导致未建轨回退 TS（v0.3.080）
 
 **现场排查结论**：v0.3.079 录制后五个平台仍全部回退为 `.ts`。拉取应用日志 `聚合监控[Media3重封装]` 发现顺序为：

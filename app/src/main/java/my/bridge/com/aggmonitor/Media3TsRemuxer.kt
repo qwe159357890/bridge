@@ -109,23 +109,23 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
             cryptoData: TrackOutput.CryptoData?,
         ) {
             val key = (flags and C.BUFFER_FLAG_KEY_FRAME) != 0
-            val safeOffset = offset.coerceIn(0, pendingSize)
-            val safeSize = size.coerceIn(0, pendingSize - safeOffset)
+            // Media3 约定：样本数据位于已写入数据的末尾往前 offset 处，长度 size；
+            // 末尾 offset 字节属于后续样本，必须保留（H265Reader 会先整段 sampleData 再逐个 sampleMetadata）。
+            val tailKeep = offset.coerceIn(0, pendingSize)
+            val sampleEnd = pendingSize - tailKeep
+            val sampleSize = size.coerceIn(0, sampleEnd)
+            val sampleStart = sampleEnd - sampleSize
             owner.ensureStarted()
             if (owner.started) {
-                owner.onSample(this, timeUs, key, pending, safeOffset, safeSize)
+                owner.onSample(this, timeUs, key, pending, sampleStart, sampleSize)
             } else {
                 // 极少数情况样本早于 endTracks 到达：先缓存，起轨后补写
-                buffered.add(PendingSample(timeUs, key, pending.copyOfRange(safeOffset, safeOffset + safeSize)))
+                buffered.add(PendingSample(timeUs, key, pending.copyOfRange(sampleStart, sampleEnd)))
             }
-            if (safeOffset <= 0) {
-                pendingSize = 0
-            } else if (safeOffset + safeSize >= pendingSize) {
-                pendingSize = 0
-            } else {
-                System.arraycopy(pending, safeOffset + safeSize, pending, 0, pendingSize - safeOffset - safeSize)
-                pendingSize -= safeOffset + safeSize
+            if (tailKeep > 0) {
+                System.arraycopy(pending, sampleEnd, pending, 0, tailKeep)
             }
+            pendingSize = tailKeep
         }
 
         /** 起轨后补写提前到达的缓存样本。 */
@@ -192,6 +192,9 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
                     DiagLog.w(REMUX_TAG, "[Media3重封装] 轨道[$mime]转 MediaFormat 失败：${e.message}")
                     continue
                 }
+                if (mime == "video/hevc" || mime == "video/avc") {
+                    fixVideoCsd(mf, fmt, mime)
+                }
                 val outIdx = m.addTrack(mf)
                 w.outTrack = outIdx
                 if (mime.startsWith("video/") && videoTrack == null) videoTrack = w
@@ -210,6 +213,94 @@ class Media3TsRemuxer(private val ts: File, private val mp4: File) {
 
         override fun seekMap(seekMap: SeekMap) {
             // 本地文件重封装不需要 seek 映射
+        }
+
+        /**
+         * 修正视频轨 CSD：Media3 对 HEVC 常把 VPS/SPS/PPS 合并在一个 csd-0 里，
+         * 系统 MediaMuxer 需要 HEVC 的 csd-0/1/2 分别放 VPS/SPS/PPS（AVC 为 SPS/PPS）。
+         */
+        private fun fixVideoCsd(mf: MediaFormat, fmt: Format, mime: String) {
+            val nals = splitInitializationNals(fmt)
+            if (nals.isEmpty()) return
+            if (mime == "video/hevc") {
+                var vps: ByteArray? = null
+                var sps: ByteArray? = null
+                var pps: ByteArray? = null
+                for (n in nals) {
+                    if (n.isEmpty()) continue
+                    val t = ((n[0].toInt() and 0xFF) shr 1) and 0x3F
+                    when (t) {
+                        32 -> vps = n
+                        33 -> sps = n
+                        34 -> pps = n
+                    }
+                }
+                if (vps != null && sps != null && pps != null) {
+                    mf.setByteBuffer("csd-0", ByteBuffer.wrap(vps))
+                    mf.setByteBuffer("csd-1", ByteBuffer.wrap(sps))
+                    mf.setByteBuffer("csd-2", ByteBuffer.wrap(pps))
+                    DiagLog.i(
+                        REMUX_TAG,
+                        "[Media3重封装] HEVC CSD 已拆分：VPS=${vps.size}B SPS=${sps.size}B PPS=${pps.size}B",
+                    )
+                } else {
+                    DiagLog.w(
+                        REMUX_TAG,
+                        "[Media3重封装] HEVC CSD 参数集不完整：VPS=${vps?.size} SPS=${sps?.size} PPS=${pps?.size}",
+                    )
+                }
+            } else {
+                var sps: ByteArray? = null
+                var pps: ByteArray? = null
+                for (n in nals) {
+                    if (n.isEmpty()) continue
+                    val t = n[0].toInt() and 0x1F
+                    if (t == 7 && sps == null) sps = n
+                    if (t == 8 && pps == null) pps = n
+                }
+                if (sps != null && pps != null) {
+                    mf.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+                    mf.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                    DiagLog.i(
+                        REMUX_TAG,
+                        "[Media3重封装] AVC CSD 已整理：SPS=${sps.size}B PPS=${pps.size}B",
+                    )
+                }
+            }
+        }
+
+        /** 把 Format.initializationData 拆成单个 NAL 单元（按 Annex B 起始码切分，保留起始码）。 */
+        private fun splitInitializationNals(fmt: Format): List<ByteArray> {
+            val out = mutableListOf<ByteArray>()
+            for (arr in fmt.initializationData) {
+                if (arr.isEmpty()) continue
+                var start = -1
+                var i = 0
+                while (i + 3 <= arr.size) {
+                    val sc3 = (arr[i].toInt() and 0xFF) == 0 &&
+                        (arr[i + 1].toInt() and 0xFF) == 0 &&
+                        (arr[i + 2].toInt() and 0xFF) == 1
+                    val sc4 = i + 4 <= arr.size &&
+                        (arr[i].toInt() and 0xFF) == 0 &&
+                        (arr[i + 1].toInt() and 0xFF) == 0 &&
+                        (arr[i + 2].toInt() and 0xFF) == 0 &&
+                        (arr[i + 3].toInt() and 0xFF) == 1
+                    if (sc3 || sc4) {
+                        if (start >= 0) out.add(arr.copyOfRange(start, i))
+                        start = i
+                        i += if (sc3) 3 else 4
+                    } else {
+                        i++
+                    }
+                }
+                if (start >= 0) {
+                    out.add(arr.copyOfRange(start, arr.size))
+                } else {
+                    // 没有起始码时按单个 NAL 处理
+                    out.add(arr)
+                }
+            }
+            return out
         }
 
         /** 写一个样本到 MediaMuxer（时间戳归零 + 单调修正 + 首视频帧强制关键帧）。 */
