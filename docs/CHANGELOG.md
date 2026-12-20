@@ -24,6 +24,49 @@
 
 ---
 
+## 2026-12-20 · 🏆 阶段性胜利锚点：直播录像 + 截图 + 读秒全平台对齐 Python 客户端（v0.3.085 真机验收）
+
+**里程碑结论**：聚合监控「直播录像 + 截图 + 录像读秒」阶段收尾。六大平台（Wosee、大华云联、小翼管家、乔安智联、和家亲、千里眼）直播录像与截图均已打通，用户真机逐平台测试确认功能正常，客户端此阶段已对齐 Python 客户端并定档。
+
+**六平台直播录像实现与验收**：
+
+| 平台 | 录像实现路径 | 真机验收结论 |
+|---|---|---|
+| Wosee（爱国者） | `LiveFrameRecorder`（HEVC 帧级旁路 + 补 VPS/SPS/PPS）→ 独立 `GstTsMuxer` 写 TS → `Media3TsRemuxer` 无损转 MP4 | ✅ 已打通（v0.3.083 电脑可播，v0.3.084 修复手机卡 1 秒与点击卡顿） |
+| 大华云联 | DHAV 解密出 HEVC → `LiveFrameRecorder` → TS → MP4 | ✅ 已打通（用户真机确认可正常播放） |
+| 小翼管家 | HEVC AU 组装 → `LiveFrameRecorder` → TS → MP4 | ✅ 已打通（用户真机确认可正常播放） |
+| 乔安智联 | 老款 TUTK H.264（双镜头只录选中通道 `selectedCh`）/ 新款 OVT H.264 → `LiveFrameRecorder` → TS → MP4 | ✅ 已打通（用户真机确认可正常播放） |
+| 和家亲 | 新款 GST：`LiveFrameRecorder`；老款 CM2P-S：`GstStreamBuffer` 旁路写 TS → 同一重封装器 | ✅ 已打通（用户真机确认可正常播放） |
+| 千里眼 | closeli 直播会话旁路写独立 TS / vnsp 另取 `urlType=6` WSS cflv 流写 TS → `LiveRecorder.finalizeFile` 统一转 MP4 | ✅ 已打通（用户真机确认可正常播放） |
+
+**关键修复脉络（v0.3.077 → v0.3.085）**：
+
+- **v0.3.077/078**：六平台截图/录像全量补齐；设置页支持自定义截图/录像目录；录像中锁定控制栏；`LiveFrameRecorder` 帧级旁路避免从半路切 TS 黑屏与播放卡顿。
+- **v0.3.079**：新增 `Media3TsRemuxer`（Media3 `TsExtractor` 拆 H.264/H.265/AAC → `MediaFormatUtil` → `MediaMuxer`），替代无法识别 HEVC TS 的系统 `MediaExtractor`。
+- **v0.3.080**：修复 `TsExtractor` 先 `endTracks()` 后 `format()` 导致未建轨的问题（延迟到音视频 Format 就绪再启动 `MediaMuxer`）；PMT 从首个关键帧起声明音频轨。
+- **v0.3.081**：视频样本统一 4 字节起始码，修复 `MPEG4Writer::addLengthPrefixedSample_l` 原生崩溃。
+- **v0.3.082**：CSD 拆分跳过起始码识别 NAL 类型。
+- **v0.3.083**：HEVC 的 VPS+SPS+PPS（AVC 为 SPS+PPS）合并写入 `csd-0`，修复视频轨 `codec=none`、VLC 无画面。
+- **v0.3.084**：剔除 Media3 `H265Reader` 提取 CSD 时带入的尾部多余 `0x00`（修复 hvcC 的 PPS 9 字节 vs 码流内 8 字节，手机硬件解码器卡在 1 秒）；`LiveFrameRecorder` 改为独立写盘线程 + 事件队列，消除点击录像时直播 `BUFFERING` 卡顿。
+- **v0.3.085**：顶部栏新增红点 + `录像中 m:ss` 读秒（250ms 采样），对齐 Python 客户端。
+
+**与 Python 客户端的对照结论**：画面未就绪禁止录像、等待关键帧起录并补参数集、录像中锁定控制栏、录像读秒显示、停止后自动收尾保存、六平台目录/文件命名与格式均已对齐。仅保留两项不影响功能的体验差异（列为后续可选优化）：Python 对不足 1 秒的超短录像自动删除并提示“录像时间太短，未保存”；Python 保存成功提示可点击打开录像，安卓当前保存成功 Toast 不可点击、极短录像仅删除空文件。
+
+### 仓库同步锚点（直播录像 + 截图 + 读秒阶段定档）
+
+| 项 | 值 |
+|---|---|
+| 锚点性质 | 阶段性胜利锚点：聚合监控「直播录像 + 截图 + 读秒」阶段全平台对齐 Python 客户端 |
+| main 同步提交 | 本条锚点提交（GitHub API 通道，仅更新文档，不触发重新打包） |
+| 对应版本 | v0.3.085（`versionCode=3085`，sha256 `12610567C54EF1F785927729A8D7CC88A876007168D90336A6E5A09CC4D2B901`，95,798,804 字节） |
+| 更新通道产物（mbh） | `bridge-v0.3.085.apk`，已部署并重启服务，15160 端口监听正常 |
+| aapt 验证 | `versionCode=3085` / `versionName=0.3.085` |
+| 构建 | `BUILD SUCCESSFUL in 8m 49s`（`gradlew :app:assembleDebug`） |
+| 真机验收 | 用户逐平台测试确认六平台录像功能正常；v0.3.085 读秒显示已对齐 Python 客户端 |
+| 定档文档 | `docs/聚合监控功能进度表.md`（新增里程碑锚点与 v0.3.081~085 更新记录）；`docs/research/聚合监控集成设计.md`（v1.51） |
+
+---
+
 ## 2026-12-20 · ⏱️ 直播录像读秒显示补齐（v0.3.085）
 
 **需求对照**：Python 客户端点击录像后在顶部状态栏追加 `· 录像中 m:ss`（250ms 采样避免跳格），停止/退出时清除；安卓客户端此前只有录像图标变红和“开始录像”Toast，没有时长显示。
@@ -39,11 +82,11 @@
 
 | 项 | 值 |
 |---|---|
-| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| main 同步提交 | `514c8d8e724a41900f5739c8e85dc3b77e82c89e` |
 | 更新通道产物（mbh） | `bridge-v0.3.085.apk`，sha256 `12610567C54EF1F785927729A8D7CC88A876007168D90336A6E5A09CC4D2B901`，95,798,804 字节 |
 | aapt 验证 | `versionCode=3085` / `versionName=0.3.085` |
 | 构建 | `BUILD SUCCESSFUL in 8m 49s`（`gradlew :app:assembleDebug`） |
-| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160；待真机确认录像中顶部栏读秒正常 |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160；用户确认六平台录像功能正常、读秒已对齐 Python 客户端 |
 
 ---
 
@@ -71,7 +114,7 @@
 
 | 项 | 值 |
 |---|---|
-| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| main 同步提交 | `7a9203b4227fb6a6b2ecce44b795834f60b033ee` |
 | 更新通道产物（mbh） | `bridge-v0.3.084.apk`，sha256 `7F65B0188999C4138E75B8194E35FFDB42C76081635D4594FBB74E890EEE7354`，95,782,420 字节 |
 | aapt 验证 | `versionCode=3084` / `versionName=0.3.084` |
 | 构建 | `BUILD SUCCESSFUL in 8m 7s`（`gradlew :app:assembleDebug`） |
