@@ -24,6 +24,32 @@
 
 ---
 
+## 2026-12-20 · 🛠️ 录像 MP4 重封装根因修复：改用 Media3 TsExtractor 支持 HEVC 视频轨（v0.3.079）
+
+**现场排查结论**（通过无线 ADB 拉取一加9 Pro 实际录像并用 ffmpeg 分析）：
+- 大华 / 爱国者 / 小翼 三个 HEVC 平台录出的 `.mp4` 均**只有 AAC 音频轨、没有视频轨**（大华其中一条时长 0）；
+- 乔安 H.264 录像有音视频轨，但时间基/同步标记异常，手机播放器只出首帧、VLC 容错可播；
+- 根因：一加9 Pro 系统 `MediaExtractor` 无法识别本应用 MPEG-TS 中的 HEVC 视频轨，旧重封装只写出音频轨仍被当作成功。
+
+### 修复内容
+
+- 新增 [Media3TsRemuxer.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/Media3TsRemuxer.kt)：使用工程已有的 Media3 `TsExtractor`（与 ExoPlayer 直播播放同一套 TS/H.265 解析器）拆出 H.264/H.265 视频与 AAC 音频，经 `MediaFormatUtil` 转为系统 `MediaFormat` 后交给 `MediaMuxer` 写 MP4。
+- 关键帧与时间戳：首个视频样本强制标记 `BUFFER_FLAG_KEY_FRAME`，所有样本时间戳统一归零并强制单调，解决乔安手机只显示首帧。
+- 强制校验视频轨：未识别到视频轨或视频样本数为 0 时判定失败，不再产出纯音频 MP4，保留原始 TS 并打印原因。
+- 诊断日志：`聚合监控[直播录像]` 与 `聚合监控[Media3重封装]` 记录参数集缓存大小、轨道 mime/分辨率/CSD、样本数、关键帧数、首尾 PTS、时间戳修正次数等。
+
+### 仓库同步锚点（v0.3.079 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.079.apk`，sha256 `5B069059C68A6E053063D73D6697708DB8BF38D0D5AA896882FB54EA5933F95B`，95,782,420 字节 |
+| aapt 验证 | `versionCode=3079` / `versionName=0.3.079` |
+| 构建 | `BUILD SUCCESSFUL in 11m 14s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务重启后免鉴权下载接口返回 `bridge-v0.3.079.apk`（206）；待真机复测大华/爱国者/小翼/乔安录像可正常播放 |
+
+---
+
 ## 2026-12-20 · 🎬 直播录像体验优化：帧级旁路录像防黑屏/防卡顿 + 录像中锁定控制栏 + 截图/录像目录可选（v0.3.078）
 
 **问题与根因**：大华平台录像时播放经常卡顿，且录出的录像黑屏。排查根因：

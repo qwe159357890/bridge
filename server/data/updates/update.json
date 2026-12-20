@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.078",
-    "versionCode":  3078,
-    "sha256":  "26B472232436AB155631F2C401D1B8D9419EEDA32E2E04E3756D1866EBE36046",
-    "size":  95766036,
-    "url":  "/api/updates/bridge-v0.3.078.apk",
-    "notes":  "直播录像体验优化：1）新增帧级旁路录像器 LiveFrameRecorder：从直播首帧持续缓存 H.265 VPS/SPS/PPS 或 H.264 SPS/PPS，录像启动后等下一个关键帧并用独立 GstTsMuxer 补参数集起写，录像文件自带 PAT/PMT 与解码配置，修复大华等平台录像黑屏；录像文件使用 256KB 缓冲流且脱离直播缓冲锁，修复录像时播放卡顿。2）Wosee/大华/小翼/乔安（TUTK+OVT）/和家亲 GST 全部改用帧级旁路录像，GstAudioEncoder 新增 onAdts 回调转发录像音频；千里眼 closeli/vnsp 录像输出改缓冲流，和家亲老款本地中转缓冲改缓冲写盘。3）录像中锁定控制栏：禁止 4 秒自动隐藏、点屏不隐藏、隐藏按钮置灰，与对讲模式一致。4）设置页新增「截图与录像存放目录」：支持系统目录选择（SAF 持久化授权）与恢复默认；截图直接写入所选目录，录像收尾转封装后拷贝到所选目录。",
-    "released_at":  "2026-12-20T13:34:13+08:00"
+    "version":  "0.3.079",
+    "versionCode":  3079,
+    "sha256":  "5B069059C68A6E053063D73D6697708DB8BF38D0D5AA896882FB54EA5933F95B",
+    "size":  95782420,
+    "url":  "/api/updates/bridge-v0.3.079.apk",
+    "notes":  "录像播放修复（重点修复大华/爱国者/小翼录像黑屏或只有声音）：1）改用 Media3 TsExtractor 解析 MPEG-TS 的 H.264/H.265 视频与 AAC 音频，再经 MediaFormatUtil + MediaMuxer 生成 MP4，解决一加9 Pro 系统 MediaExtractor 无法识别 HEVC 视频轨导致只录出纯音频 MP4 的问题；2）修复乔安录像手机只显示首帧：首个视频样本强制标记关键帧、时间戳统一归零并强制单调；3）未识别到视频轨或视频样本为 0 时不再生成纯音频 MP4，保留原始 TS；4）新增录像与重封装详细诊断日志（参数集缓存、轨道/分辨率/CSD、样本数、关键帧数、首尾 PTS、修正次数等）。",
+    "released_at":  "2026-12-20T14:29:27+08:00"
 }

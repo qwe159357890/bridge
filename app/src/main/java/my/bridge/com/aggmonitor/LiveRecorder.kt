@@ -80,7 +80,7 @@ object LiveRecorder {
             return tsPath
         }
         val mp4 = File(tsPath.substringBeforeLast('.') + ".mp4")
-        val ok = runCatching { remuxTsToMp4(ts, mp4) }.getOrDefault(false)
+        val ok = runCatching { Media3TsRemuxer(ts, mp4).remux() }.getOrDefault(false)
         if (ok && mp4.exists() && mp4.length() > 0) {
             runCatching { ts.delete() }
             DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 已重封装为 MP4：${mp4.absolutePath}（${mp4.length()}B）")
@@ -108,20 +108,36 @@ object LiveRecorder {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         try {
+            DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 开始 TS→MP4 重封装：${ts.name}（${ts.length()}B）")
             extractor.setDataSource(ts.absolutePath)
             val trackCount = extractor.trackCount
+            DiagLog.i(LIVE_RECORD_TAG, "[直播录像] MediaExtractor 识别轨道数=$trackCount")
             var vIdx = -1
             var aIdx = -1
             var vOut = -1
             var aOut = -1
+            var vMime = ""
+            var vFmt: MediaFormat? = null
             val m = MediaMuxer(mp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = m
             for (i in 0 until trackCount) {
                 val fmt = extractor.getTrackFormat(i)
-                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                val w = fmt.getInteger(MediaFormat.KEY_WIDTH, 0)
+                val h = fmt.getInteger(MediaFormat.KEY_HEIGHT, 0)
+                val dur = fmt.getLong(MediaFormat.KEY_DURATION, 0L)
+                val csd0 = fmt.containsKey("csd-0")
+                val csd1 = fmt.containsKey("csd-1")
+                val csd2 = fmt.containsKey("csd-2")
+                DiagLog.i(
+                    LIVE_RECORD_TAG,
+                    "[直播录像] 轨道[$i] mime=$mime ${w}x$h 时长=${dur}us csd=($csd0,$csd1,$csd2)",
+                )
                 when {
                     mime.startsWith("video/") && vIdx < 0 -> {
                         vIdx = i
+                        vMime = mime
+                        vFmt = fmt
                         extractor.selectTrack(i)
                         vOut = m.addTrack(fmt)
                     }
@@ -132,33 +148,144 @@ object LiveRecorder {
                     }
                 }
             }
-            if (vOut < 0 && aOut < 0) return false
+            if (vOut < 0) {
+                DiagLog.w(LIVE_RECORD_TAG, "[直播录像] 未识别到视频轨，放弃 MP4 重封装（保留 TS）")
+                return false
+            }
+            if (aOut < 0) {
+                DiagLog.w(LIVE_RECORD_TAG, "[直播录像] 未识别到音频轨，仅按纯视频重封装")
+            }
             m.start()
             val buf = java.nio.ByteBuffer.allocate(2 * 1024 * 1024)
             val info = MediaCodec.BufferInfo()
+            var vSamples = 0
+            var aSamples = 0
+            var vKeys = 0
+            var clamped = 0
+            var basePts = -1L
+            var lastVPts = Long.MIN_VALUE
+            var lastAPts = Long.MIN_VALUE
+            var firstVPts = -1L
+            var lastVPtsSeen = -1L
+            var firstAPts = -1L
+            var lastAPtsSeen = -1L
             while (true) {
+                buf.clear()
                 val size = extractor.readSampleData(buf, 0)
                 if (size < 0) break
                 val trackIdx = extractor.sampleTrackIndex
-                val outIdx = if (trackIdx == vIdx) vOut else if (trackIdx == aIdx) aOut else -1
+                val isVideo = trackIdx == vIdx
+                val isAudio = trackIdx == aIdx
+                val outIdx = if (isVideo) vOut else if (isAudio) aOut else -1
                 if (outIdx >= 0) {
+                    var pts = extractor.sampleTime
+                    if (pts < 0) pts = 0
+                    // 统一把首个样本时间戳归一化到 0，避免 MP4 起始时间非零导致部分播放器时长/解码异常
+                    if (basePts < 0) basePts = pts
+                    pts -= basePts
+                    if (isVideo) {
+                        if (pts <= lastVPts) {
+                            pts = lastVPts + 1
+                            clamped++
+                        }
+                        lastVPts = pts
+                        if (firstVPts < 0) firstVPts = pts
+                        lastVPtsSeen = pts
+                    } else if (isAudio) {
+                        if (pts <= lastAPts) {
+                            pts = lastAPts + 1
+                            clamped++
+                        }
+                        lastAPts = pts
+                        if (firstAPts < 0) firstAPts = pts
+                        lastAPtsSeen = pts
+                    }
+                    val key = if (isVideo) {
+                        val detected = detectVideoKeyframe(buf, size, vMime)
+                        // 首个视频样本强制标记关键帧，保证 MP4 至少有一个同步样本
+                        val forced = vSamples == 0
+                        if (detected || forced) vKeys++
+                        detected || forced || ((extractor.sampleFlags and 1) != 0)
+                    } else {
+                        (extractor.sampleFlags and 1) != 0
+                    }
                     info.offset = 0
                     info.size = size
-                    info.presentationTimeUs = extractor.sampleTime
-                    info.flags = extractor.sampleFlags
+                    info.presentationTimeUs = pts
+                    info.flags = if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                     m.writeSampleData(outIdx, buf, info)
+                    if (isVideo) vSamples++ else if (isAudio) aSamples++
                 }
                 extractor.advance()
             }
+            DiagLog.i(
+                LIVE_RECORD_TAG,
+                "[直播录像] 读取样本：视频=$vSamples（关键帧=$vKeys，PTS=${firstVPts}..${lastVPtsSeen}us）" +
+                    " 音频=$aSamples（PTS=${firstAPts}..${lastAPtsSeen}us） 时间戳回退修正=$clamped",
+            )
+            if (vSamples == 0) {
+                DiagLog.w(LIVE_RECORD_TAG, "[直播录像] 视频样本数为 0，放弃 MP4 重封装（保留 TS）")
+                return false
+            }
             m.stop()
+            DiagLog.i(LIVE_RECORD_TAG, "[直播录像] MP4 写入完成：${mp4.name}（${mp4.length()}B）")
             return true
         } catch (e: Exception) {
-            DiagLog.w(LIVE_RECORD_TAG, "[直播录像] TS→MP4 重封装异常：${e.message}")
+            DiagLog.w(LIVE_RECORD_TAG, "[直播录像] TS→MP4 重封装异常：${e.javaClass.simpleName}: ${e.message}")
             return false
         } finally {
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
         }
+    }
+
+    /** 检测视频样本是否关键帧（支持 Annex B 起始码与长度前缀两种 NAL 封装）。 */
+    private fun detectVideoKeyframe(buf: java.nio.ByteBuffer, size: Int, mime: String): Boolean {
+        if (size < 4) return false
+        val data = ByteArray(size)
+        val dup = buf.duplicate()
+        dup.position(0)
+        dup.get(data, 0, size)
+        // 先按 Annex B（00 00 01 / 00 00 00 01）扫描
+        var i = 0
+        while (i + 4 < size) {
+            if ((data[i].toInt() and 0xFF) == 0 && (data[i + 1].toInt() and 0xFF) == 0) {
+                val b2 = data[i + 2].toInt() and 0xFF
+                val sc3 = b2 == 1
+                val sc4 = b2 == 0 && (data[i + 3].toInt() and 0xFF) == 1
+                if (sc3 || sc4) {
+                    val h = i + (if (sc3) 3 else 4)
+                    if (h < size) {
+                        val b0 = data[h].toInt() and 0xFF
+                        if (mime == "video/avc") {
+                            if ((b0 and 0x1F) == 5) return true
+                        } else if (mime == "video/hevc") {
+                            val t = (b0 shr 1) and 0x3F
+                            if (t in 16..21) return true
+                        }
+                    }
+                    i = h
+                    continue
+                }
+            }
+            i++
+        }
+        // 再按长度前缀（AVCC/HVCC）检查首个 NAL
+        if (size >= 5) {
+            val len = ((data[0].toInt() and 0xFF) shl 24) or
+                ((data[1].toInt() and 0xFF) shl 16) or
+                ((data[2].toInt() and 0xFF) shl 8) or
+                (data[3].toInt() and 0xFF)
+            if (len in 1..(size - 4)) {
+                val b0 = data[4].toInt() and 0xFF
+                if (mime == "video/avc" && (b0 and 0x1F) == 5) return true
+                if (mime == "video/hevc") {
+                    val t = (b0 shr 1) and 0x3F
+                    if (t in 16..21) return true
+                }
+            }
+        }
+        return false
     }
 }
 
@@ -220,7 +347,10 @@ class LiveFrameRecorder(private val videoH264: Boolean) {
             lastVideoTs = 0L
             videoFrames = 0
             audioFrames = 0
-            DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 启动旁路录像：$path（H264=$videoH264）")
+            DiagLog.i(
+                LIVE_RECORD_TAG,
+                "[直播录像] 启动旁路录像：$path（H264=$videoH264，已缓存参数集 VPS=${vps?.size ?: 0}B SPS=${sps?.size ?: 0}B PPS=${pps?.size ?: 0}B）",
+            )
             return true
         }
     }
@@ -250,12 +380,20 @@ class LiveFrameRecorder(private val videoH264: Boolean) {
                 if (!isKey) return
                 val data = withParamSets(nals, payload)
                 m.writeVideo(data, f6, true)
+                DiagLog.i(
+                    LIVE_RECORD_TAG,
+                    "[直播录像] 首个关键帧已写入：ts=${f6}ms 原帧=${payload.size}B 补参数后=${data.size}B " +
+                        "NAL类型=${nals.map { it.type }} 缓存VPS=${vps?.size ?: 0}B SPS=${sps?.size ?: 0}B PPS=${pps?.size ?: 0}B",
+                )
             } else {
                 m.writeVideo(payload, f6, isKey)
             }
             videoFrames++
-            if (videoFrames == 1) {
-                DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 首个关键帧已写入（${payload.size}B）")
+            if (videoFrames > 1 && videoFrames % 200 == 0) {
+                DiagLog.i(
+                    LIVE_RECORD_TAG,
+                    "[直播录像] 写入进度：视频=$videoFrames 帧 音频=$audioFrames 包 最近视频ts=${f6}ms 最近音频ts=${audioBaseMs ?: 0}ms",
+                )
             }
         }
     }
@@ -274,11 +412,18 @@ class LiveFrameRecorder(private val videoH264: Boolean) {
             if (!audioOn) {
                 m.enableAudio(true)
                 audioOn = true
+                DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 首个音频帧到达：ts=${f6Ms}ms ADTS=${adts.size}B，启用录像音频轨")
             }
             if (audioBaseMs == null) audioBaseMs = f6Ms
             m.writeAudioAdts(audioBaseMs!!, audioIdx, adts, frameTicks)
             audioIdx++
             audioFrames++
+            if (audioFrames > 1 && audioFrames % 500 == 0) {
+                DiagLog.i(
+                    LIVE_RECORD_TAG,
+                    "[直播录像] 音频写入进度：$audioFrames 包 最近ts=${f6Ms}ms 视频=$videoFrames 帧",
+                )
+            }
         }
     }
 
@@ -298,11 +443,16 @@ class LiveFrameRecorder(private val videoH264: Boolean) {
             activePath = null
             DiagLog.i(
                 LIVE_RECORD_TAG,
-                "[直播录像] 结束旁路录像：$path（视频 $videoFrames 帧，音频 $audioFrames 包）",
+                "[直播录像] 结束旁路录像：$path（视频 $videoFrames 帧，音频 $audioFrames 包，" +
+                    "视频ts=${lastVideoTs}ms 音频base=${audioBaseMs ?: 0}ms 音频帧=$audioIdx）",
             )
         }
         runCatching { os?.flush() }
         runCatching { os?.close() }
+        if (path != null) {
+            val f = File(path)
+            DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 原始 TS 落盘：${f.name}（${f.length()}B）")
+        }
         return path
     }
 
