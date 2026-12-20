@@ -217,10 +217,11 @@ class QlyAdapter : AggAdapter {
         return QlyVnspRecorderManager.start(context, device, token)
     }
 
-    /** 结束直播录像，返回最终文件路径（未在录像返回 null）。 */
-    override fun stopRecord(deviceId: String): String? {
-        QlyCloseliLiveManager.stopRecord(deviceId)?.let { return it }
-        return QlyVnspRecorderManager.stop(deviceId)
+    /** 结束直播录像，发布到设置页所选目录并返回最终文件路径（未在录像返回 null）。 */
+    override fun stopRecord(context: Context, deviceId: String): String? {
+        QlyCloseliLiveManager.stopRecord(deviceId)?.let { return MediaStorage.publishRecord(context, it) }
+        QlyVnspRecorderManager.stop(deviceId)?.let { return MediaStorage.publishRecord(context, it) }
+        return null
     }
 
     /** 千里眼支持云对讲（vnsp WSS mini-FLV G.711A / closeli 直播 WS PCM16LE，对齐参考端）。 */

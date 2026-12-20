@@ -1,6 +1,7 @@
 package my.bridge.com.aggmonitor
 
 import android.content.Context
+import java.io.BufferedOutputStream
 import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
@@ -38,7 +39,7 @@ class QlyVnspRecorder(
     @Volatile
     private var ws: WebSocket? = null
 
-    private var out: FileOutputStream? = null
+    private var out: BufferedOutputStream? = null
     private var muxer: GstTsMuxer? = null
     private var encoder: GstAudioEncoder? = null
     private var thread: Thread? = null
@@ -56,7 +57,7 @@ class QlyVnspRecorder(
 
     /** 启动录像：打开文件、起 TS 复用器与音频编码器、后台线程拉流（失败抛异常）。 */
     fun start() {
-        val os = FileOutputStream(path)
+        val os = BufferedOutputStream(FileOutputStream(path), 256 * 1024)
         out = os
         val m = GstTsMuxer(null, false) { bytes -> runCatching { os.write(bytes) } }
         muxer = m

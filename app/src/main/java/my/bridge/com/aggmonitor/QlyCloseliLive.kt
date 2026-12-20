@@ -1,6 +1,7 @@
 package my.bridge.com.aggmonitor
 
 import android.content.Context
+import java.io.BufferedOutputStream
 import java.io.FileOutputStream
 import java.net.URLDecoder
 import java.util.concurrent.Executors
@@ -52,7 +53,7 @@ class QlyCloseliLiveSession(
 
     private var recMuxer: GstTsMuxer? = null
     private var recEncoder: GstAudioEncoder? = null
-    private var recOut: FileOutputStream? = null
+    private var recOut: BufferedOutputStream? = null
     private var recPath: String? = null
 
     @Volatile
@@ -341,7 +342,7 @@ class QlyCloseliLiveSession(
     fun startRecord(path: String): Boolean {
         if (stopped.get()) return false
         val os = try {
-            FileOutputStream(path)
+            BufferedOutputStream(FileOutputStream(path), 256 * 1024)
         } catch (e: Exception) {
             DiagLog.w(CLOSELI_LIVE_TAG, "[千里眼closeli] 打开录像文件失败：${e.message}")
             return false
@@ -368,7 +369,7 @@ class QlyCloseliLiveSession(
      */
     fun stopRecord(): String? {
         var enc: GstAudioEncoder? = null
-        var os: FileOutputStream? = null
+        var os: BufferedOutputStream? = null
         var path: String? = null
         synchronized(recLock) {
             enc = recEncoder

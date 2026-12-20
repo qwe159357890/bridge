@@ -989,6 +989,7 @@ class XiaoyiLiveSession(private val context: Context, private val device: AggDev
     private val buffer = GstStreamBuffer()
     private val server = GstLocalTsServer(buffer)
     private val muxer = GstTsMuxer(buffer)
+    private val recorder = LiveFrameRecorder(videoH264 = false)
     private var encoder: GstAudioEncoder? = null
     @Volatile
     private var stopped = false
@@ -1120,6 +1121,7 @@ class XiaoyiLiveSession(private val context: Context, private val device: AggDev
             ptzReady = true
 
             val enc = GstAudioEncoder(muxer)
+            enc.onAdts = { base, idx, adts -> recorder.onAudioAdts(base + idx * 128L, adts) }
             if (enc.start()) {
                 encoder = enc
                 muxer.audioEnabled = true
@@ -1150,7 +1152,11 @@ class XiaoyiLiveSession(private val context: Context, private val device: AggDev
         cands: List<Pair<String, Int>>,
         turnUser: String,
     ) {
-        val assembler = HevcAuAssembler { au, key -> muxer.writeVideo(au, elapsedMs(), key) }
+        val assembler = HevcAuAssembler { au, key ->
+            val ts = elapsedMs()
+            muxer.writeVideo(au, ts, key)
+            recorder.onVideoFrame(au, ts, key)
+        }
         val parser = XiaoyiMediaParser(
             onVideo = { data -> assembler.feed(data) },
             onAudio = { data -> if (muxer.isStarted) encoder?.feed(data, elapsedMs()) },
@@ -1306,17 +1312,18 @@ class XiaoyiLiveSession(private val context: Context, private val device: AggDev
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
     fun isStopped(): Boolean = stopped
 
-    /** 开始录像：把本地 TS 字节旁路写入文件。 */
-    fun startRecord(path: String): Boolean = buffer.startRecording(path)
+    /** 开始录像：帧级旁路写独立 TS 文件（补参数集，不与直播缓冲竞争）。 */
+    fun startRecord(path: String): Boolean = recorder.start(path)
 
     /** 结束录像，返回原始 TS 文件路径（未在录像返回 null）。 */
-    fun stopRecord(): String? = buffer.stopRecording()
+    fun stopRecord(): String? = recorder.stop()
 
     /** 停止小翼直播会话并释放全部资源（幂等）。 */
     fun stop() {
         if (stopped) return
         stopped = true
         ptzReady = false
+        runCatching { recorder.stop() }
         DiagLog.i(TAG, "[小翼] 停止直播会话：${device.name}（${device.deviceId}）")
         runCatching { udp?.close() }
         runCatching { sigSock?.close() }

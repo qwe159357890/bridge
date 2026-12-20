@@ -24,6 +24,34 @@
 
 ---
 
+## 2026-12-20 · 🎬 直播录像体验优化：帧级旁路录像防黑屏/防卡顿 + 录像中锁定控制栏 + 截图/录像目录可选（v0.3.078）
+
+**问题与根因**：大华平台录像时播放经常卡顿，且录出的录像黑屏。排查根因：
+1. 五平台（Wosee/大华/小翼/乔安/和家亲 GST）此前把直播 TS 字节在 `GstStreamBuffer` 内直接落盘，从直播中途切出的 TS 缺少开头 VPS/SPS/PPS 参数集且未必从关键帧起录，导致录像黑屏；
+2. 在直播缓冲锁内同步写磁盘，阻塞 TS 复用器与 ExoPlayer 拉流线程，导致播放卡顿。
+
+### 优化内容
+
+- **帧级旁路录像器 `LiveFrameRecorder`（`LiveRecorder.kt`）**：
+  - 会话启动起持续缓存 H.265 的 VPS/SPS/PPS 或 H.264 的 SPS/PPS（仅复制参数集 NAL，不复制每帧全部载荷）；
+  - 开始录像时新建独立 `GstTsMuxer`，等下一个关键帧起写，并把缓存参数集补到首个关键帧前，录像文件自带 PAT/PMT 与完整解码配置；
+  - 录像文件输出使用 256KB `BufferedOutputStream`，完全脱离直播缓冲锁，不再与播放竞争。
+- **五平台接入**：Wosee/大华/小翼/乔安/和家亲 GST 会话全部改走帧级旁路；`GstAudioEncoder` 新增 `onAdts` 旁路回调转发录像音频；乔安 TUTK 老款与 OVT 新款（`I420H264Encoder.onFrame`）均接入；千里眼 closeli/vnsp 录像输出改缓冲流；和家亲老款 CM2P-S 本地中转录像缓冲改 256KB 缓冲写盘。
+- **录像中锁定控制栏（`AggLivePlayer.kt`）**：与对讲模式一致——禁止 4 秒自动隐藏、点屏不隐藏、底部「隐藏」按钮置灰，开始录像强制显示控制栏，结束恢复。
+- **截图/录像存放目录可选**：新增 `MediaStorage.kt`（SAF `OpenDocumentTree` 目录选择与权限持久化）；`AggSettingsPage.kt` 新增「截图与录像存放目录」卡片（选择目录/恢复默认）；截图直接写入所选目录，录像收尾转封装后拷贝到所选目录并删除临时文件；`AggPrefs.kt` 新增 `shot_dir_uri` / `record_dir_uri`；`AggAdapter.stopRecord` 增加 `context` 参数用于发布到所选目录。
+
+### 仓库同步锚点（v0.3.078 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.078.apk`，sha256 `26B472232436AB155631F2C401D1B8D9419EEDA32E2E04E3756D1866EBE36046`，95,766,036 字节 |
+| aapt 验证 | `versionCode=3078` / `versionName=0.3.078` |
+| 构建 | `BUILD SUCCESSFUL in 11m 13s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启，免鉴权下载接口返回 `bridge-v0.3.078.apk`（206）；待真机复验大华录像无黑屏/播放不卡顿、录像中控制栏锁定、设置页目录选择与落盘 |
+
+---
+
 ## 2026-12-20 · 📺 千里眼跟进参考端最新更新（closeli 协议栈 E437 + SD 卡回放双栈）+ 六平台直播录像/截图全量对齐（v0.3.077）
 
 **节点意义**：对照参考项目 `O:\pythonWork\NVR` 最新千里眼更新，补齐安卓端缺失能力；同时把六平台直播录像/截图与 Python 客户端全部对齐（满足「只能比 Python 客户端更完美，不能比它缺少」）。千里眼新增 closeli 协议栈（IPC-CMCC-E437）、SD 卡回放（vnsp C4651 + closeli E437 双栈）、在线状态同步、直播录像与截图；其余五平台补齐直播录像，截图已为通用顶栏能力。

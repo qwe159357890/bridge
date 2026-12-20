@@ -1042,6 +1042,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
     private val buffer = GstStreamBuffer()
     private val server = GstLocalTsServer(buffer)
     private val muxer = GstTsMuxer(buffer)
+    private val recorder = LiveFrameRecorder(videoH264 = false)
     private var encoder: GstAudioEncoder? = null
     private var client: WoseeUdpClient? = null
     @Volatile
@@ -1090,6 +1091,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
             DiagLog.i(TAG, "[Wosee] 建链成功：通道=${c.getVia()} peer=$peerAddr loopback=${c.isLoopback()}")
             if (c.getVia() == "direct") c.hello(1500)
             val enc = GstAudioEncoder(muxer)
+            enc.onAdts = { base, idx, adts -> recorder.onAudioAdts(base + idx * 128L, adts) }
             if (enc.start()) {
                 encoder = enc
                 muxer.audioEnabled = true
@@ -1177,6 +1179,7 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
                             }
                             for (frame in framer.feed(seq, payload, lastRx)) {
                                 muxer.writeVideo(frame.data, frame.tsMs, frame.key)
+                                recorder.onVideoFrame(frame.data, frame.tsMs, frame.key)
                             }
                         } else if (ch == 1) {
                             audioPkts++
@@ -1360,16 +1363,17 @@ class WoseeLiveSession(private val context: Context, private val device: AggDevi
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
     fun isStopped(): Boolean = stopped
 
-    /** 开始录像：把本地 TS 字节旁路写入文件。 */
-    fun startRecord(path: String): Boolean = buffer.startRecording(path)
+    /** 开始录像：帧级旁路写独立 TS 文件（补参数集，不与直播缓冲竞争）。 */
+    fun startRecord(path: String): Boolean = recorder.start(path)
 
     /** 结束录像，返回原始 TS 文件路径（未在录像返回 null）。 */
-    fun stopRecord(): String? = buffer.stopRecording()
+    fun stopRecord(): String? = recorder.stop()
 
     /** 停止会话并释放资源（幂等）。 */
     fun stop() {
         if (stopped) return
         stopped = true
+        runCatching { recorder.stop() }
         DiagLog.i(TAG, "[Wosee] 停止直播会话：${device.name}（${device.deviceId}）")
         runCatching { stopTalk() }
         runCatching { client?.close() }

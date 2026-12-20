@@ -188,6 +188,7 @@ class DahuaLiveSession(private val context: Context, private val device: AggDevi
     private val buffer = GstStreamBuffer()
     private val server = GstLocalTsServer(buffer)
     private val muxer = GstTsMuxer(buffer)
+    private val recorder = LiveFrameRecorder(videoH264 = false)
     private var encoder: GstAudioEncoder? = null
     @Volatile
     private var stopped = false
@@ -249,6 +250,7 @@ class DahuaLiveSession(private val context: Context, private val device: AggDevi
             DiagLog.i(TAG, "[大华] 媒体节点已响应：${headText.lineSequence().firstOrNull().orEmpty()} 首块=${tail.size}B")
 
             val enc = GstAudioEncoder(muxer)
+            enc.onAdts = { base, idx, adts -> recorder.onAudioAdts(base + idx * 128L, adts) }
             if (enc.start()) {
                 encoder = enc
                 muxer.audioEnabled = true
@@ -335,7 +337,10 @@ class DahuaLiveSession(private val context: Context, private val device: AggDevi
             val ftype = if (frame.size > 4) frame[4].toInt() and 0xFF else 0
             val h265 = DahuaDhav.dhavToH265(frame, aesKey)
             if (h265.isNotEmpty()) {
-                muxer.writeVideo(h265, elapsedMs(), ftype == 0xFD)
+                val ts = elapsedMs()
+                val key = ftype == 0xFD
+                muxer.writeVideo(h265, ts, key)
+                recorder.onVideoFrame(h265, ts, key)
                 framesOut++
             }
         }
@@ -434,16 +439,17 @@ class DahuaLiveSession(private val context: Context, private val device: AggDevi
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
     fun isStopped(): Boolean = stopped
 
-    /** 开始录像：把本地 TS 字节旁路写入文件。 */
-    fun startRecord(path: String): Boolean = buffer.startRecording(path)
+    /** 开始录像：帧级旁路写独立 TS 文件（补参数集，不与直播缓冲竞争）。 */
+    fun startRecord(path: String): Boolean = recorder.start(path)
 
     /** 结束录像，返回原始 TS 文件路径（未在录像返回 null）。 */
-    fun stopRecord(): String? = buffer.stopRecording()
+    fun stopRecord(): String? = recorder.stop()
 
     /** 停止会话并释放资源（幂等）。 */
     fun stop() {
         if (stopped) return
         stopped = true
+        runCatching { recorder.stop() }
         DiagLog.i(TAG, "[大华] 停止直播会话：${device.name}（${device.deviceId}）")
         runCatching { sock?.close() }
         buffer.close()

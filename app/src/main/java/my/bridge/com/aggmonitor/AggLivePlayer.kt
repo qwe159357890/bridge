@@ -495,13 +495,10 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
                 runCatching {
-                    val base = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir
-                    val dir = File(base, "聚合监控/截图").apply { mkdirs() }
                     val safe = device.deviceId.replace(Regex("[^0-9A-Za-z._-]"), "_")
                     val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-                    val file = File(dir, "${device.platform.id}_${safe}_$ts.jpg")
-                    FileOutputStream(file).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, out) }
-                    file.absolutePath
+                    val fileName = "${device.platform.id}_${safe}_$ts.jpg"
+                    MediaStorage.saveScreenshot(context, bmp, fileName)
                 }.getOrNull()
             }
             if (saved != null) {
@@ -529,7 +526,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             recordBusy = true
             Toast.makeText(context, "正在结束录像…", Toast.LENGTH_SHORT).show()
             liveCleanupScope.launch {
-                val res = runCatching { adapter.stopRecord(device.deviceId) }
+                val res = runCatching { adapter.stopRecord(context, device.deviceId) }
                 val saved = res.getOrNull()
                 withContext(Dispatchers.Main.immediate) {
                     recordBusy = false
@@ -558,6 +555,8 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                     if (path != null) {
                         recording = true
                         recordPath = path
+                        controlsVisible = true
+                        controlsTick++
                         Toast.makeText(context, "开始录像", Toast.LENGTH_SHORT).show()
                         DiagLog.i(TAG, "开始录像（${device.platform.label} $title）：$path")
                     } else {
@@ -698,14 +697,19 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         }
     }
 
-    // 控制栏自动隐藏（连接成功后 4 秒无操作隐藏；对讲模式/云台面板打开时锁定显示不自动隐藏）
-    LaunchedEffect(controlsVisible, controlsTick, showAudioSettings, connected, error, talkState, ptzOpen) {
+    // 控制栏自动隐藏（连接成功后 4 秒无操作隐藏；对讲模式/录像中/云台面板打开时锁定显示不自动隐藏）
+    LaunchedEffect(controlsVisible, controlsTick, showAudioSettings, connected, error, talkState, ptzOpen, recording) {
         if (controlsVisible && connected && error == null && !showAudioSettings &&
-            talkState == "idle" && !ptzOpen
+            talkState == "idle" && !ptzOpen && !recording
         ) {
             delay(4000)
-            if (talkState == "idle" && !ptzOpen) controlsVisible = false
+            if (talkState == "idle" && !ptzOpen && !recording) controlsVisible = false
         }
+    }
+
+    // 录像中锁定控制栏常驻（与对讲模式一致，禁止自动隐藏/点屏隐藏）
+    LaunchedEffect(recording) {
+        if (recording) controlsVisible = true
     }
 
     // 云台面板位置初始化/恢复：按平台+设备+横竖屏读取记忆位置，无记录时用默认位置
@@ -834,7 +838,7 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
             liveCleanupScope.launch {
                 // 录像中退出：自动结束并保存已录内容
                 if (wasRecording) {
-                    val saved = runCatching { AggMonitorStore.adapter(plat).stopRecord(did) }.getOrNull()
+                    val saved = runCatching { AggMonitorStore.adapter(plat).stopRecord(context, did) }.getOrNull()
                     DiagLog.i(TAG, "退出直播自动结束录像：${saved ?: "无有效文件"}")
                     if (saved != null) {
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -1027,8 +1031,8 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                         },
                         onTap = {
                             if (!pressOnControls) {
-                                if (talkState != "idle" || ptzOpen) {
-                                    // 对讲/云台面板打开时禁止隐藏：点屏只保持显示
+                                if (talkState != "idle" || ptzOpen || recording) {
+                                    // 对讲/录像中/云台面板打开时禁止隐藏：点屏只保持显示
                                     controlsVisible = true
                                     controlsTick++
                                 } else {
@@ -1231,9 +1235,9 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
                         modifier = Modifier.weight(1f),
                         icon = Icons.Filled.VisibilityOff,
                         label = "隐藏",
-                        enabled = talkState == "idle" && !ptzOpen,
+                        enabled = talkState == "idle" && !ptzOpen && !recording,
                     ) {
-                        if (talkState == "idle" && !ptzOpen) {
+                        if (talkState == "idle" && !ptzOpen && !recording) {
                             controlsVisible = false
                             DiagLog.i(TAG, "点击隐藏按钮：主动收起控制栏（${device.platform.label} $title）")
                         }

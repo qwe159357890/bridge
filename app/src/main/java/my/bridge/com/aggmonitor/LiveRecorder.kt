@@ -5,8 +5,10 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
-import android.os.Environment
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,12 +34,23 @@ object LiveRecorder {
      * @return 录像文件绝对路径（目录不存在时自动创建）
      */
     fun newPath(context: Context, device: AggDevice): String {
-        val base = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
-        val dir = File(base, "聚合监控/录像").apply { mkdirs() }
+        val dir = MediaStorage.defaultRecordDir(context)
         val model = device.model.ifBlank { "camera" }.replace(Regex("[^0-9A-Za-z._-]"), "_")
         val sn = device.deviceId.replace(Regex("[^0-9A-Za-z._-]"), "_")
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
         return File(dir, "${device.platform.id}_${model}_${sn}_$ts.ts").absolutePath
+    }
+
+    /**
+     * 录像收尾并发布到设置页所选目录（未选择则保留默认目录）。
+     *
+     * @param context 应用上下文
+     * @param rawPath 录制产生的原始文件路径
+     * @return 最终可展示路径；无有效数据返回 null
+     */
+    fun finalizeAndPublish(context: Context, rawPath: String): String? {
+        val finalPath = finalizeFile(rawPath) ?: return null
+        return MediaStorage.publishRecord(context, finalPath)
     }
 
     /**
@@ -146,5 +159,226 @@ object LiveRecorder {
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
         }
+    }
+}
+
+/**
+ * 直播帧级旁路录像器（六平台本地 TS 会话共用，解决“从半路切 TS 导致录像黑屏”和“写文件阻塞播放”）。
+ *
+ * 工作方式：
+ * - 会话启动即创建本对象，持续从每帧视频缓存 VPS/SPS/PPS（H.265）或 SPS/PPS（H.264）；
+ * - 开始录像时新建独立 `GstTsMuxer` + 缓冲文件输出流，等到下一个关键帧才开始写入，
+ *   并把缓存的参数集补到首个关键帧前，保证录像文件自带 PAT/PMT 与解码配置；
+ * - 音频只转发 ADTS 帧，首帧到达时启用录像 PMT 音频轨；
+ * - 文件写入使用 256KB 缓冲，不在直播缓冲锁内做磁盘 IO，避免与 ExoPlayer 拉流竞争造成卡顿。
+ */
+class LiveFrameRecorder(private val videoH264: Boolean) {
+
+    private val lock = Any()
+    private var out: BufferedOutputStream? = null
+    private var muxer: GstTsMuxer? = null
+    private var activePath: String? = null
+
+    /** 最近一次见到的参数集（含起始码），用于补到录像首个关键帧前。 */
+    private var vps: ByteArray? = null
+    private var sps: ByteArray? = null
+    private var pps: ByteArray? = null
+
+    private var audioOn = false
+    private var audioBaseMs: Long? = null
+    private var audioIdx = 0
+    private var lastVideoTs = 0L
+    private var videoFrames = 0
+    private var audioFrames = 0
+
+    /** 当前是否正在录像。 */
+    val isRecording: Boolean get() = synchronized(lock) { muxer != null }
+
+    /**
+     * 开始录像：打开缓冲文件并创建独立 TS 复用器（等下一个关键帧真正起写）。
+     *
+     * @param path 输出文件路径
+     * @return 是否成功开始
+     */
+    fun start(path: String): Boolean {
+        synchronized(lock) {
+            if (muxer != null) return false
+            val os = try {
+                BufferedOutputStream(FileOutputStream(path), 256 * 1024)
+            } catch (e: Exception) {
+                DiagLog.w(LIVE_RECORD_TAG, "[直播录像] 打开录像文件失败：${e.message}")
+                return false
+            }
+            val m = GstTsMuxer(null, videoH264) { bytes -> runCatching { os.write(bytes) } }
+            m.audioEnabled = false
+            out = os
+            muxer = m
+            activePath = path
+            audioOn = false
+            audioBaseMs = null
+            audioIdx = 0
+            lastVideoTs = 0L
+            videoFrames = 0
+            audioFrames = 0
+            DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 启动旁路录像：$path（H264=$videoH264）")
+            return true
+        }
+    }
+
+    /**
+     * 处理一帧视频：始终更新参数集缓存；录像中则写入独立复用器。
+     *
+     * @param payload Annex B 裸帧（H.264 或 H.265）
+     * @param tsMs 帧时间戳（毫秒）
+     * @param isKey 是否关键帧
+     */
+    fun onVideoFrame(payload: ByteArray, tsMs: Long, isKey: Boolean) {
+        synchronized(lock) {
+            val nals = parseNals(payload)
+            for (n in nals) {
+                when (nalClass(n.type)) {
+                    0 -> vps = payload.copyOfRange(n.start, n.end)
+                    1 -> sps = payload.copyOfRange(n.start, n.end)
+                    2 -> pps = payload.copyOfRange(n.start, n.end)
+                }
+            }
+            val m = muxer ?: return
+            var f6 = tsMs
+            if (f6 <= lastVideoTs) f6 = lastVideoTs + 33L
+            lastVideoTs = f6
+            if (!m.isStarted) {
+                if (!isKey) return
+                val data = withParamSets(nals, payload)
+                m.writeVideo(data, f6, true)
+            } else {
+                m.writeVideo(payload, f6, isKey)
+            }
+            videoFrames++
+            if (videoFrames == 1) {
+                DiagLog.i(LIVE_RECORD_TAG, "[直播录像] 首个关键帧已写入（${payload.size}B）")
+            }
+        }
+    }
+
+    /**
+     * 处理一帧 ADTS 音频：录像视频已起写后转发到独立复用器（首帧自动启用音频轨）。
+     *
+     * @param f6Ms 音频帧时间戳（毫秒）
+     * @param adts ADTS 音频帧
+     * @param frameTicks 每帧 90kHz 时长（默认 11520）
+     */
+    fun onAudioAdts(f6Ms: Long, adts: ByteArray, frameTicks: Long = 11520L) {
+        synchronized(lock) {
+            val m = muxer ?: return
+            if (!m.isStarted) return
+            if (!audioOn) {
+                m.enableAudio(true)
+                audioOn = true
+            }
+            if (audioBaseMs == null) audioBaseMs = f6Ms
+            m.writeAudioAdts(audioBaseMs!!, audioIdx, adts, frameTicks)
+            audioIdx++
+            audioFrames++
+        }
+    }
+
+    /**
+     * 停止录像：刷盘并关闭文件。
+     *
+     * @return 原始 TS 文件路径；未在录像返回 null
+     */
+    fun stop(): String? {
+        var os: BufferedOutputStream? = null
+        var path: String? = null
+        synchronized(lock) {
+            os = out
+            path = activePath
+            out = null
+            muxer = null
+            activePath = null
+            DiagLog.i(
+                LIVE_RECORD_TAG,
+                "[直播录像] 结束旁路录像：$path（视频 $videoFrames 帧，音频 $audioFrames 包）",
+            )
+        }
+        runCatching { os?.flush() }
+        runCatching { os?.close() }
+        return path
+    }
+
+    /** NAL 单元位置（类型 + 含起始码的起止下标，避免每帧复制全部载荷）。 */
+    private data class NalUnit(val type: Int, val start: Int, val end: Int)
+
+    /** 返回参数集类别：0=VPS、1=SPS、2=PPS、-1=其它。 */
+    private fun nalClass(type: Int): Int {
+        return if (videoH264) {
+            when (type) {
+                7 -> 1
+                8 -> 2
+                else -> -1
+            }
+        } else {
+            when (type) {
+                32 -> 0
+                33 -> 1
+                34 -> 2
+                else -> -1
+            }
+        }
+    }
+
+    /** 扫描 Annex B 起始码拆出所有 NAL 单元。 */
+    private fun parseNals(payload: ByteArray): List<NalUnit> {
+        val out = mutableListOf<NalUnit>()
+        var i = 0
+        while (i + 3 < payload.size) {
+            val b0 = payload[i].toInt() and 0xFF
+            val b1 = payload[i + 1].toInt() and 0xFF
+            val b2 = payload[i + 2].toInt() and 0xFF
+            val sc3 = b0 == 0 && b1 == 0 && b2 == 1
+            val sc4 = b0 == 0 && b1 == 0 && b2 == 0 && i + 3 < payload.size &&
+                (payload[i + 3].toInt() and 0xFF) == 1
+            if (!sc3 && !sc4) {
+                i++
+                continue
+            }
+            val scLen = if (sc3) 3 else 4
+            val header = i + scLen
+            if (header >= payload.size) break
+            var j = header + 1
+            while (j + 2 < payload.size) {
+                val c0 = payload[j].toInt() and 0xFF
+                val c1 = payload[j + 1].toInt() and 0xFF
+                val c2 = payload[j + 2].toInt() and 0xFF
+                val nsc3 = c0 == 0 && c1 == 0 && c2 == 1
+                val nsc4 = c0 == 0 && c1 == 0 && c2 == 0 && j + 3 < payload.size &&
+                    (payload[j + 3].toInt() and 0xFF) == 1
+                if (nsc3 || nsc4) break
+                j++
+            }
+            val end = if (j + 2 >= payload.size) payload.size else j
+            val first = payload[header].toInt() and 0xFF
+            val type = if (videoH264) first and 0x1F else (first shr 1) and 0x3F
+            out.add(NalUnit(type, i, end))
+            i = end
+        }
+        return out
+    }
+
+    /** 若首个关键帧缺少参数集，则把缓存参数集补在前面。 */
+    private fun withParamSets(nals: List<NalUnit>, payload: ByteArray): ByteArray {
+        val present = nals.map { it.type }.toSet()
+        val prefix = ByteArrayOutputStream()
+        if (videoH264) {
+            if (7 !in present) sps?.let { prefix.write(it) }
+            if (8 !in present) pps?.let { prefix.write(it) }
+        } else {
+            if (32 !in present) vps?.let { prefix.write(it) }
+            if (33 !in present) sps?.let { prefix.write(it) }
+            if (34 !in present) pps?.let { prefix.write(it) }
+        }
+        if (prefix.size() == 0) return payload
+        prefix.write(payload)
+        return prefix.toByteArray()
     }
 }

@@ -2,6 +2,8 @@ package my.bridge.com.aggmonitor
 
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,8 +65,46 @@ fun AggSettingsPage(context: Context, onBack: () -> Unit) {
     var throttleSec by remember { mutableIntStateOf(AggPrefs.refreshThrottleSec(context)) }
     var audioLevel by remember { mutableIntStateOf(AggPrefs.audioEnhanceLevel(context)) }
     var showAudioDialog by remember { mutableStateOf(false) }
+    var shotDirUri by remember { mutableStateOf(AggPrefs.shotDirUri(context)) }
+    var recordDirUri by remember { mutableStateOf(AggPrefs.recordDirUri(context)) }
     val scope = rememberCoroutineScope()
     var refreshingNow by remember { mutableStateOf(false) }
+
+    // 系统目录选择器：截图存放目录（SAF 授权并持久化）
+    val shotPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            if (MediaStorage.persistDirPermission(context, uri)) {
+                val s = uri.toString()
+                AggPrefs.saveShotDirUri(context, s)
+                shotDirUri = s
+                Toast.makeText(context, "截图存放目录已更新", Toast.LENGTH_SHORT).show()
+                DiagLog.i(
+                    SETTINGS_TAG,
+                    "设置页选择截图存放目录：${MediaStorage.dirDisplay(context, s, MediaStorage.defaultShotDir(context))}",
+                )
+            } else {
+                Toast.makeText(context, "无法获得该目录写入权限", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // 系统目录选择器：录像存放目录（SAF 授权并持久化）
+    val recordPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            if (MediaStorage.persistDirPermission(context, uri)) {
+                val s = uri.toString()
+                AggPrefs.saveRecordDirUri(context, s)
+                recordDirUri = s
+                Toast.makeText(context, "录像存放目录已更新", Toast.LENGTH_SHORT).show()
+                DiagLog.i(
+                    SETTINGS_TAG,
+                    "设置页选择录像存放目录：${MediaStorage.dirDisplay(context, s, MediaStorage.defaultRecordDir(context))}",
+                )
+            } else {
+                Toast.makeText(context, "无法获得该目录写入权限", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     /** 调整平台顺序并持久化，通知主页面/账号面板按新顺序重组。 */
     fun movePlatform(index: Int, delta: Int) {
@@ -160,6 +200,44 @@ fun AggSettingsPage(context: Context, onBack: () -> Unit) {
                         },
                     )
                 }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // 媒体存储：截图/录像存放目录（支持系统目录选择，未选择回退应用外部默认目录）
+            SettingsCard(title = "截图与录像存放目录") {
+                MediaDirRow(
+                    label = "截图存放目录",
+                    display = MediaStorage.dirDisplay(context, shotDirUri, MediaStorage.defaultShotDir(context)),
+                    hasCustom = shotDirUri != null,
+                    onPick = { shotPicker.launch(null) },
+                    onReset = {
+                        AggPrefs.saveShotDirUri(context, null)
+                        shotDirUri = null
+                        Toast.makeText(context, "截图目录已恢复默认", Toast.LENGTH_SHORT).show()
+                        DiagLog.i(SETTINGS_TAG, "设置页恢复默认截图存放目录")
+                    },
+                )
+                Spacer(Modifier.height(12.dp))
+                MediaDirRow(
+                    label = "录像存放目录",
+                    display = MediaStorage.dirDisplay(context, recordDirUri, MediaStorage.defaultRecordDir(context)),
+                    hasCustom = recordDirUri != null,
+                    onPick = { recordPicker.launch(null) },
+                    onReset = {
+                        AggPrefs.saveRecordDirUri(context, null)
+                        recordDirUri = null
+                        Toast.makeText(context, "录像目录已恢复默认", Toast.LENGTH_SHORT).show()
+                        DiagLog.i(SETTINGS_TAG, "设置页恢复默认录像存放目录")
+                    },
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "未选择时使用应用外部默认目录；选择后截图/录像会保存到所选目录（系统文件管理器可见）。",
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Spacer(Modifier.height(14.dp))
@@ -374,6 +452,40 @@ private fun StepButton(label: String, enabled: Boolean = true, onClick: () -> Un
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.35f),
         )
+    }
+}
+
+/** 设置页媒体目录一行：标题 + 当前目录描述 + 选择目录/恢复默认按钮。 */
+@Composable
+private fun MediaDirRow(
+    label: String,
+    display: String,
+    hasCustom: Boolean,
+    onPick: () -> Unit,
+    onReset: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            label,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            display,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PillButton("选择目录", onClick = onPick)
+            if (hasCustom) {
+                Spacer(Modifier.width(8.dp))
+                PillButton("恢复默认目录", onClick = onReset)
+            }
+        }
     }
 }
 

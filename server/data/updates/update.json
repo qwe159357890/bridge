@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.077",
-    "versionCode":  3077,
-    "sha256":  "AEBACE7A06483B0975046E96D2E407CCAB88C485ED4F9B4D7896B090381461D8",
-    "size":  95749652,
-    "url":  "/api/updates/bridge-v0.3.077.apk",
-    "notes":  "千里眼跟进参考端最新更新：1）新增 closeli 协议栈（IPC-CMCC-E437）支持：解析 playParams 的 token/productKey/videoPlatform，缓存离线设备自动调在线状态同步；WSS+自定义 FLV 直播转本地 TS（含断线退避重连与首帧封面）；对讲复用直播 WS 上行 PCM16LE（300ms/4800B）；closeli 设备隐藏「获取 RTSP 地址」。2）新增千里眼 SD 卡回放（vnsp + closeli 双栈）：设备长按菜单「SD 卡回放」，回放页支持日期切换（不超今天）、24 小时时间轴点击/拖动跳转、录像片段列表、播放/暂停按当前位置重建、播完间隔不超过 60 秒自动连播、画面右上角回放时刻时钟。3）六平台直播截图与录像全量对齐 Python 客户端：直播顶栏新增截图（保存 JPEG）与录像按钮，退出直播自动保存；Wosee/大华/小翼/乔安/和家亲 GST 走本地 TS 旁路录像，和家亲老款 CM2P-S 新增本地中转后同样支持，千里眼双协议栈支持；录像收尾优先无损转 MP4，失败保留 TS，FLV 流保存 .flv。",
-    "released_at":  "2026-12-20T09:41:35+08:00"
+    "version":  "0.3.078",
+    "versionCode":  3078,
+    "sha256":  "26B472232436AB155631F2C401D1B8D9419EEDA32E2E04E3756D1866EBE36046",
+    "size":  95766036,
+    "url":  "/api/updates/bridge-v0.3.078.apk",
+    "notes":  "直播录像体验优化：1）新增帧级旁路录像器 LiveFrameRecorder：从直播首帧持续缓存 H.265 VPS/SPS/PPS 或 H.264 SPS/PPS，录像启动后等下一个关键帧并用独立 GstTsMuxer 补参数集起写，录像文件自带 PAT/PMT 与解码配置，修复大华等平台录像黑屏；录像文件使用 256KB 缓冲流且脱离直播缓冲锁，修复录像时播放卡顿。2）Wosee/大华/小翼/乔安（TUTK+OVT）/和家亲 GST 全部改用帧级旁路录像，GstAudioEncoder 新增 onAdts 回调转发录像音频；千里眼 closeli/vnsp 录像输出改缓冲流，和家亲老款本地中转缓冲改缓冲写盘。3）录像中锁定控制栏：禁止 4 秒自动隐藏、点屏不隐藏、隐藏按钮置灰，与对讲模式一致。4）设置页新增「截图与录像存放目录」：支持系统目录选择（SAF 持久化授权）与恢复默认；截图直接写入所选目录，录像收尾转封装后拷贝到所选目录。",
+    "released_at":  "2026-12-20T13:34:13+08:00"
 }

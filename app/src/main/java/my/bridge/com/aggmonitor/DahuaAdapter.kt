@@ -171,10 +171,10 @@ class DahuaAdapter : AggAdapter {
         return if (DahuaLiveManager.startRecord(path)) path else null
     }
 
-    /** 结束大华录像：停止旁路录像并收尾为 MP4/TS/FLV。 */
-    override fun stopRecord(deviceId: String): String? {
+    /** 结束大华录像：停止旁路录像并收尾发布到设置页所选目录。 */
+    override fun stopRecord(context: Context, deviceId: String): String? {
         val raw = DahuaLiveManager.stopRecord() ?: return null
-        return LiveRecorder.finalizeFile(raw)
+        return LiveRecorder.finalizeAndPublish(context, raw)
     }
 
     /** 内部：确保网关会话有效（token/salt 缺失时按保存的账号密码重登）。 */

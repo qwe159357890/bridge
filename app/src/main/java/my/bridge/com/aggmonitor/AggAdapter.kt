@@ -65,11 +65,13 @@ interface AggAdapter {
     fun startRecord(context: Context, device: AggDevice): String? = null
 
     /**
-     * 结束直播录像（幂等）。
+     * 结束直播录像（幂等），并按设置页选择的目录发布文件。
      *
-     * @return 最终录像文件路径；未在录像返回 null
+     * @param context 应用上下文
+     * @param deviceId 设备 ID
+     * @return 最终录像文件展示路径；未在录像返回 null
      */
-    fun stopRecord(deviceId: String): String? = null
+    fun stopRecord(context: Context, deviceId: String): String? = null
 
     /** 该设备是否支持云对讲（默认不支持）。 */
     fun supportsTalk(context: Context, device: AggDevice): Boolean = false

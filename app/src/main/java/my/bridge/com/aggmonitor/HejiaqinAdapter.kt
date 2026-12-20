@@ -439,10 +439,10 @@ class HejiaqinAdapter : AggAdapter {
         return if (HejiaqinOldLiveManager.startRecord(path)) path else null
     }
 
-    /** 结束和家亲录像：优先收尾 GST 旁路，其次收尾老款中转旁路。 */
-    override fun stopRecord(deviceId: String): String? {
-        GstLiveManager.stopRecord()?.let { raw -> return LiveRecorder.finalizeFile(raw) }
-        HejiaqinOldLiveManager.stopRecord()?.let { raw -> return LiveRecorder.finalizeFile(raw) }
+    /** 结束和家亲录像：优先收尾 GST 旁路，其次收尾老款中转旁路，并发布到设置页所选目录。 */
+    override fun stopRecord(context: Context, deviceId: String): String? {
+        GstLiveManager.stopRecord()?.let { raw -> return LiveRecorder.finalizeAndPublish(context, raw) }
+        HejiaqinOldLiveManager.stopRecord()?.let { raw -> return LiveRecorder.finalizeAndPublish(context, raw) }
         return null
     }
 

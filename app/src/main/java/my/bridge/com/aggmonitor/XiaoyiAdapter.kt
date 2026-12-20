@@ -155,10 +155,10 @@ class XiaoyiAdapter : AggAdapter {
         return if (XiaoyiLiveManager.startRecord(path)) path else null
     }
 
-    /** 结束小翼录像：停止旁路录像并收尾为 MP4/TS/FLV。 */
-    override fun stopRecord(deviceId: String): String? {
+    /** 结束小翼录像：停止旁路录像并收尾发布到设置页所选目录。 */
+    override fun stopRecord(context: Context, deviceId: String): String? {
         val raw = XiaoyiLiveManager.stopRecord() ?: return null
-        return LiveRecorder.finalizeFile(raw)
+        return LiveRecorder.finalizeAndPublish(context, raw)
     }
 
     /** 小翼支持云台控制（参考端 3428 协议已定案，本轮 Android 移植）。 */

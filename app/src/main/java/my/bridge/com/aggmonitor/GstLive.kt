@@ -25,8 +25,8 @@ class GstStreamBuffer {
     @Volatile
     private var closed = false
 
-    /** 录像旁路输出流（非空时把后续 TS 字节同步落盘；同一时刻仅一路录像）。 */
-    private var recOut: java.io.FileOutputStream? = null
+    /** 录像旁路输出流（带 256KB 缓冲，避免磁盘写入阻塞直播缓冲锁；同一时刻仅一路录像）。 */
+    private var recOut: java.io.BufferedOutputStream? = null
 
     /** 当前录像文件路径（startRecording 记录，stopRecording 返回）。 */
     private var recPath: String? = null
@@ -52,7 +52,7 @@ class GstStreamBuffer {
         synchronized(lock) {
             if (closed || recOut != null) return false
             val os = try {
-                java.io.FileOutputStream(path)
+                java.io.BufferedOutputStream(java.io.FileOutputStream(path), 256 * 1024)
             } catch (e: Exception) {
                 return false
             }
@@ -68,7 +68,7 @@ class GstStreamBuffer {
      * @return 原始录像文件路径；未在录像返回 null
      */
     fun stopRecording(): String? {
-        var os: java.io.FileOutputStream? = null
+        var os: java.io.BufferedOutputStream? = null
         var path: String? = null
         synchronized(lock) {
             os = recOut
@@ -98,7 +98,7 @@ class GstStreamBuffer {
 
     /** 关闭缓冲：唤醒所有等待线程，并收尾未关闭的录像旁路文件。 */
     fun close() {
-        var os: java.io.FileOutputStream? = null
+        var os: java.io.BufferedOutputStream? = null
         synchronized(lock) {
             closed = true
             queue.clear()
@@ -496,6 +496,9 @@ class GstTsMuxer(
  */
 class GstAudioEncoder(private val muxer: GstTsMuxer) {
 
+    /** 每编码出一帧 ADTS 后的旁路回调（录像复用，参数：首帧基准毫秒 / 帧序号 / ADTS 字节）。 */
+    var onAdts: ((Long, Int, ByteArray) -> Unit)? = null
+
     private val queue = LinkedBlockingQueue<Pair<ByteArray, Long>>()
     @Volatile
     private var running = true
@@ -631,6 +634,7 @@ class GstAudioEncoder(private val muxer: GstTsMuxer) {
                             if (base != null) {
                                 val adts = buildAdts(raw)
                                 muxer.writeAudioAdts(base, aCount, adts)
+                                onAdts?.invoke(base, aCount, adts)
                                 aCount++
                             }
                         }
@@ -669,6 +673,7 @@ class GstLiveSession(private val context: Context, private val device: AggDevice
     private val buffer = GstStreamBuffer()
     private val server = GstLocalTsServer(buffer)
     private val muxer = GstTsMuxer(buffer)
+    private val recorder = LiveFrameRecorder(videoH264 = false)
     @Volatile
     private var sock: SSLSocket? = null
     @Volatile
@@ -689,6 +694,7 @@ class GstLiveSession(private val context: Context, private val device: AggDevice
             val s = GstRelay.openLive(token, cid, relay)
             sock = s
             val enc = GstAudioEncoder(muxer)
+            enc.onAdts = { base, idx, adts -> recorder.onAudioAdts(base + idx * 128L, adts) }
             if (enc.start()) {
                 encoder = enc
                 muxer.audioEnabled = true
@@ -740,6 +746,7 @@ class GstLiveSession(private val context: Context, private val device: AggDevice
                     lastF6V = f6
                     if (!muxer.isStarted && !isKey) continue
                     muxer.writeVideo(payload, f6, isKey)
+                    recorder.onVideoFrame(payload, f6, isKey)
                     vn++
                 } else if (mp.type == 1 && payload.isNotEmpty()) {
                     lastData = now
@@ -770,16 +777,17 @@ class GstLiveSession(private val context: Context, private val device: AggDevice
     /** 判断会话是否已被取消/停止（供管理器在阻塞启动返回后校验）。 */
     fun isStopped(): Boolean = stopped
 
-    /** 开始录像：把本地 TS 字节旁路写入文件。 */
-    fun startRecord(path: String): Boolean = buffer.startRecording(path)
+    /** 开始录像：帧级旁路写独立 TS 文件（补参数集，不与直播缓冲竞争）。 */
+    fun startRecord(path: String): Boolean = recorder.start(path)
 
     /** 结束录像，返回原始 TS 文件路径（未在录像返回 null）。 */
-    fun stopRecord(): String? = buffer.stopRecording()
+    fun stopRecord(): String? = recorder.stop()
 
     /** 停止直播会话并释放 relay/编码器/本地服务资源（幂等）。 */
     fun stop() {
         if (stopped) return
         stopped = true
+        runCatching { recorder.stop() }
         DiagLog.i(TAG, "[GST] 停止直播会话：${device.name}（${device.deviceId}）")
         runCatching { sock?.close() }
         buffer.close()

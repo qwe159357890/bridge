@@ -25,6 +25,8 @@ object AggPrefs {
     private const val KEY_AUDIO_ENHANCE = "audio_enhance_level"
     private const val KEY_REFRESH_THROTTLE_SEC = "refresh_throttle_sec"
     private const val KEY_DEVICE_VIEW_MODE = "device_view_mode"
+    private const val KEY_SHOT_DIR_URI = "shot_dir_uri"
+    private const val KEY_RECORD_DIR_URI = "record_dir_uri"
     private const val CRED_PREFIX = "cred_"
     private const val KEY_XIAOYI_AUTH_RESET = "xiaoyi_auth_reset_v1"
 
@@ -162,6 +164,32 @@ object AggPrefs {
     fun saveAudioEnhanceLevel(context: Context, level: Int) {
         val safe = level.coerceIn(AudioEnhanceLevels.OFF, AudioEnhanceLevels.HIGH)
         sp(context).edit().putInt(KEY_AUDIO_ENHANCE, safe).apply()
+    }
+
+    /** 读取设置页选择的截图存放目录 URI（未选择返回 null，使用默认目录）。 */
+    fun shotDirUri(context: Context): String? =
+        sp(context).getString(KEY_SHOT_DIR_URI, null)?.takeIf { it.isNotBlank() }
+
+    /** 保存/清除截图存放目录 URI（传 null 或空串恢复默认目录）。 */
+    fun saveShotDirUri(context: Context, uri: String?) {
+        if (uri.isNullOrBlank()) {
+            sp(context).edit().remove(KEY_SHOT_DIR_URI).apply()
+        } else {
+            sp(context).edit().putString(KEY_SHOT_DIR_URI, uri).apply()
+        }
+    }
+
+    /** 读取设置页选择的录像存放目录 URI（未选择返回 null，使用默认目录）。 */
+    fun recordDirUri(context: Context): String? =
+        sp(context).getString(KEY_RECORD_DIR_URI, null)?.takeIf { it.isNotBlank() }
+
+    /** 保存/清除录像存放目录 URI（传 null 或空串恢复默认目录）。 */
+    fun saveRecordDirUri(context: Context, uri: String?) {
+        if (uri.isNullOrBlank()) {
+            sp(context).edit().remove(KEY_RECORD_DIR_URI).apply()
+        } else {
+            sp(context).edit().putString(KEY_RECORD_DIR_URI, uri).apply()
+        }
     }
 
     /** 读取设备页视图模式（"grid"=网格每行2个（默认），"list"=列表每行1个；跨进程/重启持久化）。 */

@@ -149,6 +149,9 @@ private class I420H264Encoder(
     private var spsPps: ByteArray? = null
     private var frames = 0
 
+    /** 每编码出一帧 H.264 后的旁路回调（录像复用：帧数据 / 时间戳 / 是否关键帧）。 */
+    var onFrame: ((ByteArray, Long, Boolean) -> Unit)? = null
+
     init {
         startCodec()
     }
@@ -256,6 +259,7 @@ private class I420H264Encoder(
                         val cfg = spsPps
                         if (key && cfg != null) outData = cfg + normalized
                         muxer.writeVideo(outData, elapsedMs, key)
+                        onFrame?.invoke(outData, elapsedMs, key)
                         frames++
                         if (frames == 1 || frames % 100 == 0) {
                             DiagLog.i(TAG, "[乔安] OVT 编码输出 frames=$frames key=$key size=${outData.size}")
@@ -289,6 +293,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
     private val buffer = GstStreamBuffer()
     private val server = GstLocalTsServer(buffer)
     private val muxer = GstTsMuxer(buffer, videoH264 = true)
+    private val recorder = LiveFrameRecorder(videoH264 = true)
     @Volatile
     private var stopped = false
     private var sessionStartNs = System.nanoTime()
@@ -475,7 +480,9 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                         }
                     }
                     tutkVideoFrames++
-                    muxer.writeVideo(data, elapsedMs(), key)
+                    val vTs = elapsedMs()
+                    muxer.writeVideo(data, vTs, key)
+                    recorder.onVideoFrame(data, vTs, key)
                     if (muxer.isStarted) {
                         synchronized(tutkAudioLock) {
                             if (!tutkAudioFlushed) {
@@ -534,6 +541,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         if (!muxer.isStarted) return
         if (tutkAudioBase == null) tutkAudioBase = elapsedMs()
         muxer.writeAudioAdts(tutkAudioBase!!, tutkAudioIdx, frame)
+        recorder.onAudioAdts(tutkAudioBase!! + tutkAudioIdx * 128L, frame)
         tutkAudioIdx++
         tutkAudioFrames++
     }
@@ -708,6 +716,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
             DiagLog.w(TAG, "[乔安] OVT 音频 hook 未就绪，降级为纯视频播放")
         }
         val enc = I420H264Encoder(w, h, muxer)
+        enc.onFrame = { data, ts, key -> recorder.onVideoFrame(data, ts, key) }
         ovtEncoder = enc
         enc.encode(frameBuf, w, h, elapsedMs())
         val port = server.start()
@@ -817,6 +826,7 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
         if (!muxer.isStarted) return
         if (ovtAudioBase == null) ovtAudioBase = elapsedMs()
         muxer.writeAudioAdts(ovtAudioBase!!, ovtAudioIdx, frame, ovtAudioTicks)
+        recorder.onAudioAdts(ovtAudioBase!! + ovtAudioIdx * (ovtAudioTicks / 90L), frame, ovtAudioTicks)
         ovtAudioIdx++
         ovtAudioFrames++
         if (ovtAudioFrames == 1 || ovtAudioFrames % 200 == 0) {
@@ -857,7 +867,9 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
                     ovtEncoder = null
                     ovtEncW = w
                     ovtEncH = h
-                    ovtEncoder = I420H264Encoder(w, h, muxer)
+                    ovtEncoder = I420H264Encoder(w, h, muxer).also { e ->
+                        e.onFrame = { data, ts, key -> recorder.onVideoFrame(data, ts, key) }
+                    }
                 }
                 ovtEncoder?.encode(out, w, h, elapsedMs())
                 if (loggedFirst && n > 0) {
@@ -1163,16 +1175,17 @@ class QiaoanLiveSession(private val context: Context, private val device: AggDev
 
     fun isStopped(): Boolean = stopped
 
-    /** 开始录像：把本地 TS 字节旁路写入文件。 */
-    fun startRecord(path: String): Boolean = buffer.startRecording(path)
+    /** 开始录像：帧级旁路写独立 TS 文件（补参数集，不与直播缓冲竞争）。 */
+    fun startRecord(path: String): Boolean = recorder.start(path)
 
     /** 结束录像，返回原始 TS 文件路径（未在录像返回 null）。 */
-    fun stopRecord(): String? = buffer.stopRecording()
+    fun stopRecord(): String? = recorder.stop()
 
     /** 停止直播会话并释放全部资源（幂等）。 */
     fun stop() {
         if (stopped) return
         stopped = true
+        runCatching { recorder.stop() }
         DiagLog.i(TAG, "[乔安] 停止直播会话：${device.name}（${device.deviceId}）")
         runCatching { stopTalk() }
         // TUTK：先停音频 769 再停流 767，然后关通道/会话
