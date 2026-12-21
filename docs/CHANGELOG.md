@@ -24,6 +24,38 @@
 
 ---
 
+## 2026-12-21 · 📹 和家亲 T242MC 适配跟进 Python 客户端：对讲音频收敛 PCMA + 告警 1011/1014 自动重登（v0.3.089）
+
+**参考端更新**（`O:\pythonWork\NVR\docs\和家亲\和家亲T242MC对讲适配与告警1014自愈实录-2026-12-21.md`）：
+- 新接入智能摄像头-4（宇视 T242MC，类型 ID `2320507`，CM2P 云栈）暴露对讲“能听提示音但无人声”：模板 INVITE 音频 offer 首选 `opus/16000(122)`，T242MC 应答 `106 122`，客户端却固定推 PCMA；
+- 旧 200OK 音频块判断用前 6 字节是否含字符 `8`，视频块 PT=`98` 也误命中，把音频推到视频端口；
+- 修复：发起侧把音频 offer 收敛为仅 `8 106`（PCMA + telephone-event），200OK 改为按 PT 词元精确匹配 `"8"`；
+- 告警 `getAlarmList` 遇 `code=1011/1014`（videoToken 登录态失效）自动重登并重试当前单日请求；区域 JWT 现签遇登录失效同样自动重登重签。
+
+### 安卓端跟进内容
+
+- [HejiaqinTalk.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/HejiaqinTalk.kt)：
+  - `buildInvite` 读取模板后收敛音频媒体块：端口列表改为 `8 106`，删除 Opus(122) rtpmap/fmtp、G729(18)、reed-solomon-fec(127) 与多余 PCMU 编码树，仅保留 PCMA(8) + telephone-event(106)；
+  - `findAudioMedia` 改为按空白分词后精确匹配词元 `"8"`，消除视频 PT=`98` 误命中；
+  - 已用等价脚本校验变换后的模板：音频块为 `8 106`，`122`/`G729`/`reed-solomon` 均清除。
+- [HejiaqinAdapter.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/HejiaqinAdapter.kt)：
+  - 新增 `needsRelogin`（识别 `1011`/`1014`/`USER_NEED_RE_LOGIN`/`TOKEN_AUTH_ERROR`）与 `relogin`（内存密码兜底、互斥锁 + 5 秒节流、失败回滚旧会话快照）；
+  - `fetchMessages` 逐日告警请求遇登录态失效自动重登并重试当前单日一次，失败日志补充日期与设备 SN；
+  - `jwtFor` 区域 JWT 现签遇登录态失效自动重登重签一次。
+- 设备类型库已内置 `2320507`（宇视 T242MC），T242MC 按非 GST 路由走 CM2P 云栈 8887 对讲与 komect 直播链路，无需新增型号兜底。
+
+### 仓库同步锚点（v0.3.089 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道，仅推送 main 不建 tag，沿用 v0.3.086/087/088 做法） |
+| 更新通道产物（mbh） | `bridge-v0.3.089.apk`，sha256 `D89D48C3AADAC071F92A422316838CEDB900A30A0D2C11E5A99D7E6BC994A56E`，96,873,885 字节 |
+| aapt 验证 | `versionCode=3089` / `versionName=0.3.089` |
+| 构建 | `BUILD SUCCESSFUL in 7m 4s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160，免鉴权下载入口返回新 APK 96,873,885 字节；待真机用智能摄像头-4（T242MC）验证对讲人声与告警自动重登 |
+
+---
+
 ## 2026-12-21 · 📜 工具页新增「黄历」：参考黄历查查 0.7.0 原生重绘（v0.3.088）
 
 **需求与调研结论**：

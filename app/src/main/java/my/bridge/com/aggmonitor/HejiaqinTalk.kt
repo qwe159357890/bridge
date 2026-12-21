@@ -724,6 +724,10 @@ private class CmccTalkSession(
     private fun buildInvite(callId: String, keys: String, opp: String): ByteArray {
         /** 构造 INVITE payload（模板树来自 assets/hejiaqin_invite_tree.json）
          *
+         * 模板 SDP 音频 m 行首选 opus/16000(122)，部分新机型（如宇视 T242MC）会据此
+         * 协商应答“106 122”，而本端上行固定推 PCMA；在发起侧把音频编码收敛为仅
+         * PCMA(8)+telephone-event(106) 后，服务端 200OK 稳定应答“106 8”。
+         *
          * :param callId: 新 CallId
          * :param keys: 新 f506 密钥对
          * :param opp: 设备级对端标识 <vNum>_ims_Talk（替换模板内旧设备常量）
@@ -732,6 +736,93 @@ private class CmccTalkSession(
         val text = context.assets.open("hejiaqin_invite_tree.json")
             .bufferedReader(Charsets.UTF_8).use { it.readText() }
         val tree = JSONArray(text)
+        // 取叶子字节（JSONObject{"b":base64} 或普通字符串）
+        fun leafBytes(v: Any?): ByteArray? = when (v) {
+            is JSONObject -> runCatching { Base64.decode(v.getString("b"), Base64.NO_WRAP) }.getOrNull()
+            is String -> v.toByteArray(Charsets.UTF_8)
+            else -> null
+        }
+        // 收集子节点中 f3 文本字段并按空格拼接（用于识别 rtpmap/fmtp 编码名）
+        fun field3Text(sub: JSONArray): String {
+            /** 读取 f5 子树中 f3 文本字段拼接串
+             *
+             * :param sub: f5 嵌套字段数组
+             * :return: 按空格拼接后的文本
+             */
+            val parts = mutableListOf<String>()
+            for (i in 0 until sub.length()) {
+                val sx = sub.optJSONArray(i) ?: continue
+                if (sx.optInt(0) != 3) continue
+                val raw = leafBytes(sx.opt(2)) ?: continue
+                parts.add(String(raw, Charsets.ISO_8859_1))
+            }
+            return parts.joinToString(" ")
+        }
+        // 音频编码收敛：端口列表固定 8 106，删除 Opus/G729/FEC/PCMU 旧编码树
+        for (i in 0 until tree.length()) {
+            val root = tree.optJSONArray(i) ?: continue
+            if (root.optInt(0) != 3 || root.optInt(1) != 2) continue
+            val node = root.optJSONArray(2) ?: continue
+            for (j in 0 until node.length()) {
+                val block = node.optJSONArray(j) ?: continue
+                if (block.optInt(0) != 2 || block.optInt(1) != 2) continue
+                val fields = block.optJSONArray(2) ?: continue
+                val ptToks = mutableListOf<String>()
+                for (k in 0 until fields.length()) {
+                    val x = fields.optJSONArray(k) ?: continue
+                    if (x.optInt(0) != 4 || x.optInt(1) != 2) continue
+                    val raw = leafBytes(x.opt(2)) ?: continue
+                    ptToks.addAll(
+                        String(raw, Charsets.ISO_8859_1).split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    )
+                }
+                if ("8" !in ptToks && "122" !in ptToks) continue
+                val newFields = JSONArray()
+                var weird = 0
+                for (k in 0 until fields.length()) {
+                    val x = fields.optJSONArray(k) ?: continue
+                    val f = x.optInt(0)
+                    val wt = x.optInt(1)
+                    if (f == 4 && wt == 2) {
+                        // 端口列表收敛为 PCMA(8) + telephone-event(106)
+                        val nf = JSONArray()
+                        nf.put(4)
+                        nf.put(2)
+                        nf.put(
+                            JSONObject().put(
+                                "b",
+                                Base64.encodeToString(
+                                    "8 106".toByteArray(Charsets.UTF_8),
+                                    Base64.NO_WRAP,
+                                ),
+                            )
+                        )
+                        newFields.put(nf)
+                        continue
+                    }
+                    val sub = x.optJSONArray(2)
+                    if (f == 5 && wt == 2 && sub != null) {
+                        val txt = field3Text(sub)
+                        if (txt.contains("telephone-event")) {
+                            newFields.put(x)
+                        } else if (txt.startsWith("122 ") || txt.contains("G729") || txt.contains("reed-solomon")) {
+                            // 删除 Opus/G729/FEC 旧编码树
+                        } else {
+                            // 旧编码树：首个为 PCMA(8) rtpmap，第二个为 PCMU(0) rtpmap
+                            weird++
+                            if (weird == 1) newFields.put(x)
+                        }
+                        continue
+                    }
+                    newFields.put(x)
+                }
+                val nb = JSONArray()
+                nb.put(2)
+                nb.put(2)
+                nb.put(newFields)
+                node.put(j, nb)
+            }
+        }
         val reCallId = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{8}-\\d{10}-\\d{6}-H13355009078120147@[\\d.]+$")
         val reKeys = Regex("^a:[0-9A-F]{8},v:[0-9A-F]{8}$")
         val reOpp = Regex("^\\d+_ims_Talk$")
@@ -794,6 +885,9 @@ private class CmccTalkSession(
     private fun findAudioMedia(d: ByteArray, depth: Int, result: MediaResult): Boolean {
         /** 递归查找 200OK 中带 PT=8 的音频媒体 IP/端口
          *
+         * 旧逻辑用前 6 字节是否含字符 '8' 判断，视频块 PT="98" 也会误命中导致音频
+         * 推到视频端口；改为按空白分词后精确匹配词元 "8"。
+         *
          * :param d: protobuf 字节
          * :param depth: 当前递归深度
          * :param result: 输出结果（ip/port）
@@ -811,7 +905,9 @@ private class CmccTalkSession(
                 val nxt2 = fields.getOrNull(idx + 2)
                 if (nxt != null && nxt.wire == 0 && nxt.intVal in 1024..65535) {
                     val pt = if (nxt2 != null && nxt2.wire == 2 && nxt2.data != null) nxt2.data else ByteArray(0)
-                    if (pt.take(6).any { it == '8'.code.toByte() }) {
+                    val toks = String(pt, Charsets.ISO_8859_1)
+                        .split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    if ("8" in toks) {
                         result.ip = txt
                         result.port = nxt.intVal.toInt()
                         return true

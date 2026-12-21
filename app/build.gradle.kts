@@ -231,8 +231,11 @@ android {
         //   择日（15 项活动 × 30/60/90 天匹配 + 近 15 天天气防雨）、生活（每日小历/今日穿衣/节气节日/
         //   祈愿抽签/日期工具/术语百科 439 条/时辰养生/梦境手记）、我的（安排+本地提醒/祈愿/收藏/10 套主题）；
         //   历法基于开源 lunar-java（6tail / MIT），数据本地 assets 离线可用，仅天气联网。
-        versionCode = 3088
-        versionName = "0.3.088"
+        // v0.3.089：跟进 Python 客户端和家亲 T242MC 适配——对讲 INVITE 音频 offer 收敛为仅 PCMA(8)+
+        //   telephone-event(106)、200OK 音频块按 PT 词元精确匹配 8（避免视频 PT=98 误命中）；
+        //   告警 getAlarmList / 区域 JWT 遇 1011/1014 登录态失效自动重登并重试。
+        versionCode = 3089
+        versionName = "0.3.089"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

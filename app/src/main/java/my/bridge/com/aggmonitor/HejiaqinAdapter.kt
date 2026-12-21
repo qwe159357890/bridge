@@ -81,6 +81,20 @@ class HejiaqinAdapter : AggAdapter {
     /** DCS 查询缓存条目。 */
     private class DcsCache(val tsMs: Long, val data: JSONObject?, val error: String)
 
+    /** 会话快照（自动重登失败时回滚，避免破坏现有登录态）。 */
+    private class SessionSnapshot(
+        val jsessionid: String,
+        val passId: String,
+        val videoToken: String,
+        val userId: String,
+        val username: String,
+        val videoTokenExpired: String,
+        val jwtCache: Map<String, Pair<String, String>>,
+        val jwtRegionNames: Map<String, String>,
+        val fullInfoCache: Map<String, DcsCache>,
+        val macCapCache: Map<String, DcsCache>,
+    )
+
     /** 最近一次登录换取的 videoToken 到期时间（展示用，不展示令牌明文）。 */
     @Volatile
     private var videoTokenExpired: String = ""
@@ -93,6 +107,21 @@ class HejiaqinAdapter : AggAdapter {
     private var metaLoaded = false
 
     private val lock = Any()
+
+    /** 自动重登互斥锁（并发 1014 只重登一次）。 */
+    private val reloginLock = Any()
+
+    /** 上次自动重登尝试时间（毫秒，5 秒节流）。 */
+    @Volatile
+    private var lastReloginMs: Long = 0L
+
+    /** 上次自动重登是否成功（并发请求复用结果）。 */
+    @Volatile
+    private var lastReloginOk: Boolean = false
+
+    /** 内存中保存的登录密码（不落盘，自动重登用）。 */
+    @Volatile
+    private var loginPassword: String = ""
 
     /** 读取已保存账号名。 */
     override fun savedUsername(context: Context): String =
@@ -153,6 +182,9 @@ class HejiaqinAdapter : AggAdapter {
             videoToken = ""
             userId = ""
             videoTokenExpired = ""
+            loginPassword = ""
+            lastReloginMs = 0L
+            lastReloginOk = false
             jwtCache.clear()
             jwtRegionNames.clear()
             devEntries.clear()
@@ -199,10 +231,89 @@ class HejiaqinAdapter : AggAdapter {
         doLoginChain(context, user, pwd)
     }
 
+    /** 判断云端响应是否表示登录态失效（1011 token 失效 / 1014 需重登）。 */
+    private fun needsRelogin(result: JSONObject): Boolean {
+        /** 判断和家亲接口响应是否为登录态失效
+         *
+         * @param result 接口 JSON 响应
+         * @return true 表示需要自动重新登录（1011/1014 或登录态失效提示）
+         */
+        val code = result.optString("code")
+        val msg = result.optString("msg").ifBlank { result.optString("message") }
+        return code == "1011" || code == "1014" ||
+            msg.contains("USER_NEED_RE_LOGIN") || msg.contains("TOKEN_AUTH_ERROR")
+    }
+
+    /** 用已保存账号密码自动重走全链登录，修复 1011/1014 会话失效。 */
+    private fun relogin(context: Context): Boolean {
+        /** 自动重新登录并刷新 JSESSIONID/videoToken/区域 JWT
+         *
+         * 并发调用通过互斥锁 + 5 秒节流只重登一次，其余线程复用结果；
+         * 重登失败时恢复旧会话快照，避免后续调用因空会话报错。
+         *
+         * @param context 应用上下文
+         * @return 是否重登成功
+         */
+        val cred = AggPrefs.loadCred(context, platform)
+        val user = synchronized(lock) { username }.ifBlank { cred["username"].orEmpty() }.trim()
+        val pwd = cred["password"].orEmpty().ifBlank { loginPassword }.trim()
+        if (user.isBlank() || pwd.isBlank()) {
+            DiagLog.w(TAG, "[和家亲] 自动重登失败：缺少账号密码")
+            return false
+        }
+        synchronized(reloginLock) {
+            val now = System.currentTimeMillis()
+            if (now - lastReloginMs < 5000L) return lastReloginOk
+            lastReloginMs = now
+            val snapshot = synchronized(lock) {
+                SessionSnapshot(
+                    jsessionid = jsessionid,
+                    passId = passId,
+                    videoToken = videoToken,
+                    userId = userId,
+                    username = username,
+                    videoTokenExpired = videoTokenExpired,
+                    jwtCache = HashMap(jwtCache),
+                    jwtRegionNames = HashMap(jwtRegionNames),
+                    fullInfoCache = HashMap(fullInfoCache),
+                    macCapCache = HashMap(macCapCache),
+                )
+            }
+            try {
+                DiagLog.i(TAG, "[和家亲] 检测到登录态失效（1011/1014），正在自动重新登录…")
+                doLoginChain(context, user, pwd)
+                lastReloginOk = true
+                DiagLog.i(TAG, "[和家亲] 自动重新登录成功，登录态已刷新")
+                return true
+            } catch (e: Exception) {
+                synchronized(lock) {
+                    jsessionid = snapshot.jsessionid
+                    passId = snapshot.passId
+                    videoToken = snapshot.videoToken
+                    userId = snapshot.userId
+                    username = snapshot.username
+                    videoTokenExpired = snapshot.videoTokenExpired
+                    jwtCache.clear()
+                    jwtCache.putAll(snapshot.jwtCache)
+                    jwtRegionNames.clear()
+                    jwtRegionNames.putAll(snapshot.jwtRegionNames)
+                    fullInfoCache.clear()
+                    fullInfoCache.putAll(snapshot.fullInfoCache)
+                    macCapCache.clear()
+                    macCapCache.putAll(snapshot.macCapCache)
+                }
+                lastReloginOk = false
+                DiagLog.w(TAG, "[和家亲] 自动重新登录失败：${e.message}")
+                return false
+            }
+        }
+    }
+
     /** 内部：执行完整登录链（密码登录 → video token）。 */
     private fun doLoginChain(context: Context, user: String, pwd: String) {
         appCtx = context.applicationContext
         DiagLog.i(TAG, "[和家亲] 登录链开始：${AggPrefs.maskedUser(user)}")
+        loginPassword = pwd
         synchronized(lock) {
             username = user
             jwtCache.clear()
@@ -710,55 +821,65 @@ class HejiaqinAdapter : AggAdapter {
             return it
         }
         DiagLog.i(TAG, "[和家亲] 开始签发区域 JWT：SN=$mac")
-        val token = synchronized(lock) { videoToken }
-        val user = synchronized(lock) { username }.ifBlank { savedUsername(context) }
-        val ts = System.currentTimeMillis().toString()
-        val nonce = ts + AggCrypto.randomString(6, "abcdefghijklmnopqrstuvwxyz0123456789")
-        val signParams = linkedMapOf(
-            "tenantCode" to TENANT,
-            "appKey" to APP_KEY_VSS,
-            "deviceId" to CLIENT_ID,
-            "deviceType" to "ANDROID",
-            "authorizationToken" to token,
-            "timestamp" to ts,
-            "nonce" to nonce,
-            "macId" to mac,
-        )
-        val sig = vssSign("POST", signParams)
-        val headers = linkedMapOf(
-            "appVersion" to "10.13.0",
-            "appKey" to "hejiaqin",
-            "AppName" to "hejiaqin",
-            "appType" to "ANDROID",
-            "osVersion" to "7.1.1",
-            "userLanguageType" to "0",
-            "operator" to user,
-            "osType" to "XLJ11",
-            "clientId" to CLIENT_ID,
-            "provCode" to "46",
-            "cityCode" to "371300",
-            "userSelectedProvCode" to "46",
-            "userSelectedCityCode" to "371300",
-            "VSS-Tenant-Code" to TENANT,
-            "VSS-App-Key" to APP_KEY_VSS,
-            "VSS-Device-Id" to CLIENT_ID,
-            "VSS-Device-Type" to "ANDROID",
-            "VSS-Authorization-Token" to token,
-            "VSS-Timestamp" to ts,
-            "VSS-Nonce" to nonce,
-            "User-Agent" to "okhttp/4.11.0",
-            "Content-Type" to "application/x-www-form-urlencoded",
-        )
-        val url = BASE_VIDEO + PATH_REGION + "?sign=" + urlEnc(sig)
-        val text = AggHttp.postBody(
-            url, "macId=${urlEnc(mac)}",
-            headers = headers,
-            httpClient = AggHttp.trustAllClient,
-            contentType = "application/x-www-form-urlencoded",
-        )
-        val d = JSONObject(text)
-        if (d.optInt("code", -1) != 0) {
-            val errText = "getCameraRegionInfo 失败：code=${d.optString("code")} msg=${d.optString("msg")} SN=$mac 响应=${text.take(200)}"
+        var resp: JSONObject? = null
+        var respText = ""
+        for (attempt in 0..1) {
+            val token = synchronized(lock) { videoToken }
+            val user = synchronized(lock) { username }.ifBlank { savedUsername(context) }
+            val ts = System.currentTimeMillis().toString()
+            val nonce = ts + AggCrypto.randomString(6, "abcdefghijklmnopqrstuvwxyz0123456789")
+            val signParams = linkedMapOf(
+                "tenantCode" to TENANT,
+                "appKey" to APP_KEY_VSS,
+                "deviceId" to CLIENT_ID,
+                "deviceType" to "ANDROID",
+                "authorizationToken" to token,
+                "timestamp" to ts,
+                "nonce" to nonce,
+                "macId" to mac,
+            )
+            val sig = vssSign("POST", signParams)
+            val headers = linkedMapOf(
+                "appVersion" to "10.13.0",
+                "appKey" to "hejiaqin",
+                "AppName" to "hejiaqin",
+                "appType" to "ANDROID",
+                "osVersion" to "7.1.1",
+                "userLanguageType" to "0",
+                "operator" to user,
+                "osType" to "XLJ11",
+                "clientId" to CLIENT_ID,
+                "provCode" to "46",
+                "cityCode" to "371300",
+                "userSelectedProvCode" to "46",
+                "userSelectedCityCode" to "371300",
+                "VSS-Tenant-Code" to TENANT,
+                "VSS-App-Key" to APP_KEY_VSS,
+                "VSS-Device-Id" to CLIENT_ID,
+                "VSS-Device-Type" to "ANDROID",
+                "VSS-Authorization-Token" to token,
+                "VSS-Timestamp" to ts,
+                "VSS-Nonce" to nonce,
+                "User-Agent" to "okhttp/4.11.0",
+                "Content-Type" to "application/x-www-form-urlencoded",
+            )
+            val url = BASE_VIDEO + PATH_REGION + "?sign=" + urlEnc(sig)
+            respText = AggHttp.postBody(
+                url, "macId=${urlEnc(mac)}",
+                headers = headers,
+                httpClient = AggHttp.trustAllClient,
+                contentType = "application/x-www-form-urlencoded",
+            )
+            resp = JSONObject(respText)
+            if (resp.optInt("code", -1) == 0) break
+            // 现签 JWT 遇登录态失效（1011/1014）先自动重登，再重签一次
+            if (attempt == 0 && needsRelogin(resp) && relogin(context)) continue
+            break
+        }
+        val d = resp
+        if (d == null || d.optInt("code", -1) != 0) {
+            val errText = "getCameraRegionInfo 失败：code=${d?.optString("code").orEmpty()} " +
+                "msg=${d?.optString("msg").orEmpty()} SN=$mac 响应=${respText.take(200)}"
             DiagLog.w(TAG, "[和家亲] $errText")
             throw IllegalStateException(errText)
         }
@@ -1198,63 +1319,76 @@ class HejiaqinAdapter : AggAdapter {
             while (!day.isAfter(today)) {
                 val from = day.atStartOfDay(zone).toInstant().toEpochMilli()
                 val to = from + 86400000L - 1
-                val ts = System.currentTimeMillis().toString()
-                val nonce = ts + AggCrypto.randomString(5, "abcdefghijklmnopqrstuvwxyz0123456789")
-                val params = linkedMapOf(
-                    "alarmType" to "",
-                    "devSn" to dev.deviceId,
-                    "endTime" to to.toString(),
-                    "lastId" to "",
-                    "nonce" to nonce,
-                    "number" to "300",
-                    "startTime" to from.toString(),
-                    "time" to ts,
-                    "userId" to synchronized(lock) { userId },
-                )
-                val sign = wcSign(params, ALARM_PATH)
-                val query = (params.entries.map { "${urlEnc(it.key)}=${urlEnc(it.value)}" } + "sign=${urlEnc(sign)}")
-                    .joinToString("&")
-                val headers = videoHeaders(synchronized(lock) { username }) +
-                    ("AuthorizationToken" to synchronized(lock) { videoToken })
-                try {
-                    val text = AggHttp.get(BASE_VIDEO + ALARM_PATH + "?" + query, headers, AggHttp.trustAllClient)
-                    val d = JSONObject(text)
-                    if (d.optInt("code", -1) == 0) {
-                        val arr = d.optJSONArray("data") ?: JSONArray()
-                        for (i in 0 until arr.length()) {
-                            val a = arr.optJSONObject(i) ?: continue
-                            val tsSec = a.optLong("alarmTime", 0L) / 1000
-                            if (tsSec <= 0) continue
-                            if (lastTs > 0 && tsSec <= lastTs) continue
-                            val alarmId = a.optString("alarmId")
-                            val atype = a.optString("alarmType")
-                            val (tag, tagName) = when (atype) {
-                                "MoveDetection" -> "motion" to "移动侦测"
-                                "VOICE" -> "sound" to "声音侦测"
-                                else -> "hejiaqin_${atype.ifBlank { "other" }}" to atype.ifBlank { "告警" }
-                            }
-                            batch.add(
-                                AggMessage(
-                                    platform = platform,
-                                    deviceId = dev.deviceId,
-                                    msgId = alarmId.ifBlank { "hjq_${tsSec}" },
-                                    startTs = tsSec,
-                                    startTime = java.time.Instant.ofEpochSecond(tsSec).atZone(zone).toLocalDateTime().format(timeFmt),
-                                    tag = tag,
-                                    tagName = tagName,
-                                    thumbnail = a.optString("imageUrl"),
-                                    nickname = dev.name,
-                                    messageId = alarmId,
-                                    vStart = a.optLong("vStartTime", 0L),
-                                    vEnd = a.optLong("vEndTime", 0L),
-                                )
-                            )
-                        }
-                    } else {
-                        DiagLog.w(TAG, "[和家亲] getAlarmList 失败：${d.optString("msg").ifBlank { d.optString("code") }}")
+                var resp: JSONObject? = null
+                for (attempt in 0..1) {
+                    val ts = System.currentTimeMillis().toString()
+                    val nonce = ts + AggCrypto.randomString(5, "abcdefghijklmnopqrstuvwxyz0123456789")
+                    val params = linkedMapOf(
+                        "alarmType" to "",
+                        "devSn" to dev.deviceId,
+                        "endTime" to to.toString(),
+                        "lastId" to "",
+                        "nonce" to nonce,
+                        "number" to "300",
+                        "startTime" to from.toString(),
+                        "time" to ts,
+                        "userId" to synchronized(lock) { userId },
+                    )
+                    val sign = wcSign(params, ALARM_PATH)
+                    val query = (params.entries.map { "${urlEnc(it.key)}=${urlEnc(it.value)}" } + "sign=${urlEnc(sign)}")
+                        .joinToString("&")
+                    val headers = videoHeaders(synchronized(lock) { username }) +
+                        ("AuthorizationToken" to synchronized(lock) { videoToken })
+                    try {
+                        val text = AggHttp.get(BASE_VIDEO + ALARM_PATH + "?" + query, headers, AggHttp.trustAllClient)
+                        val d0 = JSONObject(text)
+                        resp = d0
+                        // 登录态失效（1011/1014）自动重登并重试当前单日请求一次
+                        if (attempt == 0 && needsRelogin(d0) && relogin(context)) continue
+                        break
+                    } catch (e: Exception) {
+                        DiagLog.w(TAG, "[和家亲] 告警拉取异常（$day）：${e.message}")
+                        break
                     }
-                } catch (e: Exception) {
-                    DiagLog.w(TAG, "[和家亲] 告警拉取异常（$day）：${e.message}")
+                }
+                val d = resp
+                if (d != null && d.optInt("code", -1) == 0) {
+                    val arr = d.optJSONArray("data") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val a = arr.optJSONObject(i) ?: continue
+                        val tsSec = a.optLong("alarmTime", 0L) / 1000
+                        if (tsSec <= 0) continue
+                        if (lastTs > 0 && tsSec <= lastTs) continue
+                        val alarmId = a.optString("alarmId")
+                        val atype = a.optString("alarmType")
+                        val (tag, tagName) = when (atype) {
+                            "MoveDetection" -> "motion" to "移动侦测"
+                            "VOICE" -> "sound" to "声音侦测"
+                            else -> "hejiaqin_${atype.ifBlank { "other" }}" to atype.ifBlank { "告警" }
+                        }
+                        batch.add(
+                            AggMessage(
+                                platform = platform,
+                                deviceId = dev.deviceId,
+                                msgId = alarmId.ifBlank { "hjq_${tsSec}" },
+                                startTs = tsSec,
+                                startTime = java.time.Instant.ofEpochSecond(tsSec).atZone(zone).toLocalDateTime().format(timeFmt),
+                                tag = tag,
+                                tagName = tagName,
+                                thumbnail = a.optString("imageUrl"),
+                                nickname = dev.name,
+                                messageId = alarmId,
+                                vStart = a.optLong("vStartTime", 0L),
+                                vEnd = a.optLong("vEndTime", 0L),
+                            )
+                        )
+                    }
+                } else if (d != null) {
+                    DiagLog.w(
+                        TAG,
+                        "[和家亲] getAlarmList 失败（$day，设备 ${dev.deviceId}）：" +
+                            d.optString("msg").ifBlank { d.optString("code") }
+                    )
                 }
                 day = day.plusDays(1)
             }
