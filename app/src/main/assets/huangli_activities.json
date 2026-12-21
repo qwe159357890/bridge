@@ -1,0 +1,400 @@
+{
+ "groups": [
+  {
+   "id": "home",
+   "label": "置业修造"
+  },
+  {
+   "id": "wedding",
+   "label": "婚嫁喜庆"
+  },
+  {
+   "id": "business",
+   "label": "商务出行"
+  },
+  {
+   "id": "daily",
+   "label": "祭祀日常"
+  }
+ ],
+ "activities": [
+  {
+   "id": "banjia",
+   "label": "入伙",
+   "group": "home",
+   "featured": true,
+   "rule": {
+    "coreYi": [
+     "入宅",
+     "移徙",
+     "搬家"
+    ],
+    "relatedYi": [
+     "安床",
+     "出火",
+     "进人口"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "平"
+    ],
+    "goodJianChu": [
+     "除",
+     "定"
+    ]
+   }
+  },
+  {
+   "id": "jiehun",
+   "label": "嫁娶",
+   "group": "wedding",
+   "featured": true,
+   "rule": {
+    "coreYi": [
+     "嫁娶",
+     "结婚",
+     "订婚",
+     "纳采",
+     "订盟"
+    ],
+    "relatedYi": [
+     "会亲友",
+     "宴会"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "定"
+    ],
+    "goodJianChu": [
+     "收",
+     "平"
+    ]
+   }
+  },
+  {
+   "id": "kaiye",
+   "label": "开业",
+   "group": "business",
+   "featured": true,
+   "rule": {
+    "coreYi": [
+     "开市",
+     "开业"
+    ],
+    "relatedYi": [
+     "交易",
+     "立券",
+     "纳财"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "满"
+    ],
+    "goodJianChu": [
+     "平",
+     "定"
+    ]
+   }
+  },
+  {
+   "id": "dongtu",
+   "label": "动土",
+   "group": "home",
+   "featured": true,
+   "rule": {
+    "coreYi": [
+     "动土",
+     "起基"
+    ],
+    "relatedYi": [
+     "修造",
+     "竖柱",
+     "上梁"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "定"
+    ],
+    "goodJianChu": [
+     "除",
+     "平"
+    ]
+   }
+  },
+  {
+   "id": "zhuangxiu",
+   "label": "装修",
+   "group": "home",
+   "featured": true,
+   "rule": {
+    "coreYi": [
+     "动土",
+     "修造",
+     "起基",
+     "竖柱",
+     "上梁"
+    ],
+    "relatedYi": [
+     "平治道涂",
+     "安门"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "定"
+    ],
+    "goodJianChu": [
+     "除",
+     "平"
+    ]
+   }
+  },
+  {
+   "id": "chuxing",
+   "label": "出行",
+   "group": "business",
+   "featured": true,
+   "rule": {
+    "coreYi": [
+     "出行"
+    ],
+    "relatedYi": [
+     "远回",
+     "出火"
+    ],
+    "greatJianChu": [
+     "除",
+     "成",
+     "开"
+    ],
+    "goodJianChu": [
+     "开",
+     "平"
+    ]
+   }
+  },
+  {
+   "id": "dinghun",
+   "label": "订婚",
+   "group": "wedding",
+   "rule": {
+    "coreYi": [
+     "纳采",
+     "订盟",
+     "订婚"
+    ],
+    "relatedYi": [
+     "嫁娶",
+     "会亲友"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "定"
+    ],
+    "goodJianChu": [
+     "收",
+     "平"
+    ]
+   }
+  },
+  {
+   "id": "huiyou",
+   "label": "会友",
+   "group": "wedding",
+   "rule": {
+    "coreYi": [
+     "会亲友",
+     "宴会"
+    ],
+    "relatedYi": [
+     "出行"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "定"
+    ],
+    "goodJianChu": [
+     "平",
+     "收"
+    ]
+   }
+  },
+  {
+   "id": "anchuang",
+   "label": "安床",
+   "group": "home",
+   "rule": {
+    "coreYi": [
+     "安床"
+    ],
+    "relatedYi": [
+     "入宅",
+     "移徙"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "定"
+    ],
+    "goodJianChu": [
+     "平",
+     "收"
+    ]
+   }
+  },
+  {
+   "id": "anzang",
+   "label": "破土安葬",
+   "group": "home",
+   "rule": {
+    "coreYi": [
+     "安葬",
+     "破土",
+     "立碑",
+     "修坟"
+    ],
+    "relatedYi": [
+     "启钻",
+     "移柩"
+    ],
+    "greatJianChu": [
+     "成",
+     "闭",
+     "除"
+    ],
+    "goodJianChu": [
+     "定",
+     "平"
+    ]
+   }
+  },
+  {
+   "id": "qianyue",
+   "label": "签约",
+   "group": "business",
+   "rule": {
+    "coreYi": [
+     "立券",
+     "交易"
+    ],
+    "relatedYi": [
+     "纳财",
+     "开市"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "定"
+    ],
+    "goodJianChu": [
+     "平",
+     "收"
+    ]
+   }
+  },
+  {
+   "id": "nacai",
+   "label": "纳财置产",
+   "group": "business",
+   "rule": {
+    "coreYi": [
+     "纳财",
+     "置产",
+     "交易"
+    ],
+    "relatedYi": [
+     "立券",
+     "开市"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "满"
+    ],
+    "goodJianChu": [
+     "平",
+     "收"
+    ]
+   }
+  },
+  {
+   "id": "qifu",
+   "label": "祈福祭祀",
+   "group": "daily",
+   "rule": {
+    "coreYi": [
+     "祈福",
+     "祭祀",
+     "开光"
+    ],
+    "relatedYi": [
+     "斋醮",
+     "安香"
+    ],
+    "greatJianChu": [
+     "成",
+     "开",
+     "定"
+    ],
+    "goodJianChu": [
+     "除",
+     "满"
+    ]
+   }
+  },
+  {
+   "id": "lifa",
+   "label": "理发",
+   "group": "daily",
+   "rule": {
+    "coreYi": [
+     "理发",
+     "剃头"
+    ],
+    "relatedYi": [
+     "整手足甲",
+     "沐浴"
+    ],
+    "greatJianChu": [
+     "除",
+     "满",
+     "平"
+    ],
+    "goodJianChu": [
+     "成",
+     "开"
+    ]
+   }
+  },
+  {
+   "id": "qiuyi",
+   "label": "求医",
+   "group": "daily",
+   "rule": {
+    "coreYi": [
+     "求医",
+     "治病",
+     "解除"
+    ],
+    "relatedYi": [
+     "祈福"
+    ],
+    "greatJianChu": [
+     "除",
+     "成",
+     "开"
+    ],
+    "goodJianChu": [
+     "定",
+     "平"
+    ]
+   }
+  }
+ ]
+}

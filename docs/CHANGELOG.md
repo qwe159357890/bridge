@@ -24,6 +24,33 @@
 
 ---
 
+## 2026-12-21 · 📜 工具页新增「黄历」：参考黄历查查 0.7.0 原生重绘（v0.3.088）
+
+**需求与调研结论**：
+- 参考 `references/huangli-0.7.0.apk`（黄历查查 0.7.0，包名 `info.laohuangli.app`）：开发者明确回复暂未开源；APK 为 Capacitor WebView 壳，JS 内嵌 **6tail/lunar-javascript** 算法（`getDayYi` / `getDayChong` / `getTimeTianShen` / `getEightChar` 等）。
+- 采用同源开源库 **6tail/lunar-java 1.7.9（MIT）**，经 `gh-proxy` 下载至 `references/lunar-java-master`，源码纳入 `app/src/main/java/com/nlf/calendar/`（31 个 Java 文件，许可证存 `assets/lunar_java_license.txt`）。
+- 从参考 APK 本地资产提取 8 份数据到 `app/src/main/assets/huangli_*.json`（术语词典 439 条、签文 12 支、24 节气说明、12 时辰养生、15 项择日规则、内地/香港/台湾 2025-2027 节假日、4 篇梦境示例、32 条祝愿语，共约 350KB）。
+
+### 安卓端实现内容
+
+- 新增 `app/src/main/java/my/bridge/com/huangli/`（13 个 Kotlin 文件）：`HuangliTheme`（10 套宣纸色系 + 随节气配色）、`HuangliModels`、`HuangliData`（assets 解析缓存）、`HuangliEngine`（lunar-java 封装：单日/月历/择日/节气节日/公农历换算/生肖/五行穿衣/每日祝愿）、`HuangliPrefs`、`HuangliReminder`（AlarmManager 单次提醒 + 通知接收器）、`HuangliPoster`（Canvas 绘制 1080×1440 日签/签面/祈愿灯海报 + FileProvider 分享 + MediaStore 存相册）、`HuangliComponents`、`HuangliPage`（根页面 + 首页）、`HuangliCalendarPage`（万年历 + 择日）、`HuangliLifePages`（生活 + 每日小历/今日穿衣/节气节日/时辰养生）、`HuangliRitualPages`（祈愿抽签/日期工具/术语百科/梦境手记）、`HuangliMinePage`。
+- 功能：首页今日黄历（渐变主视觉 + 季节粒子动效 / 宜忌 / 每日小历 / 天气与穿衣 / 五行穿衣 / 十二时辰 / 黄历详情含神煞方位八字 / 生肖参考 / 分享日签）；万年历 1901-2100（周一首日固定 6 行、休/班角标、年月选择、选中日摘要与收藏/安排/分享）；择日（15 项活动 × 未来 30/60/90 天匹配 + 近 15 天天气防雨）；生活 8 子页（每日小历、五行穿衣、节气与节日、祈愿与签语含摇签动效/3 种祈愿灯、公农历换算、439 条术语百科、时辰养生、梦境手记含 4 篇示例 + 离线关键词意象参考）；我的（安排+本地提醒、祈愿灯、收藏签文/日期、主题配色/地区/动效/大字/清空记录、关于）。
+- 接线与配套：[ToolsPage.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/ui/ToolsPage.kt) 新增「📜 黄历」宫格；[MainScreen.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/ui/MainScreen.kt) 挂载黄历覆盖层并在打开时隐藏 APP 底部工具栏；[WeatherApi.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/query/WeatherApi.kt) 的 `DailyWeather` 增加 `precip` 字段供择日防雨提示；AndroidManifest 注册 `HuangliReminderReceiver`；`app/build.gradle.kts` 版本升至 v0.3.088。
+- 设计文档：[黄历工具集成设计.md](file:///f:/pythonWork/appClient/docs/research/黄历工具集成设计.md)（已登记 `docs/INDEX.md`）。
+
+### 仓库同步锚点（v0.3.088 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道，仅推送 main 不建 tag，沿用 v0.3.086/087 做法） |
+| 更新通道产物（mbh） | `bridge-v0.3.088.apk`，sha256 `9DFCB1622630D90F9D62A1B9A313C489E23D2EB5E18A38E9EA9678ECDA7BA6E4`，96,873,885 字节 |
+| aapt 验证 | `versionCode=3088` / `versionName=0.3.088` |
+| 构建 | `BUILD SUCCESSFUL in 3m 6s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160，`/download` 页面已显示 0.3.088 / `bridge-v0.3.088.apk`；待真机验证黄历各分区与海报分享 |
+| 边界说明 | 参考应用未开源；节假日数据覆盖 2025-2027；AI 解梦改为离线本地意象参考；提醒为本地单次 AlarmManager 提醒；历法/宜忌/择日/生肖/穿衣/梦境解读均仅供民俗文化参考 |
+
+---
+
 ## 2026-12-21 · 🎙️ 和家亲对讲跟进 Python 客户端优化：动态虚拟号 OPP + 提示音延迟转绿 + 开启中可取消（v0.3.087）
 
 **参考端更新**（`O:\pythonWork\NVR\docs\和家亲\和家亲对讲报错排查与启动提速实录-2026-12-21.md`）：

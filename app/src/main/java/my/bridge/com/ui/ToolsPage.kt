@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import my.bridge.com.R
 import my.bridge.com.familytree.FamilyTreeUiState
+import my.bridge.com.huangli.HuangliUiState
 import my.bridge.com.news.NewsUiState
 import my.bridge.com.query.GoldTrendUiState
 import my.bridge.com.query.GoldUiState
@@ -119,6 +120,12 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                             "今日油价" -> OilUiState.showPage = true
                             // 「天气预报」宫格 → 和风天气（v0.3.030）
                             "天气预报" -> WeatherUiState.showPage = true
+                            // 「黄历」宫格 → 黄历页（v0.3.088，参考黄历查查 0.7.0 原生重绘）
+                            "黄历" -> {
+                                HuangliUiState.initialTab = "home"
+                                HuangliUiState.pendingDate = null
+                                HuangliUiState.showPage = true
+                            }
                             else -> Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -141,6 +148,7 @@ private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("📈", "金价趋势"),
     ToolPlaceholder("⛽", "今日油价"),
     ToolPlaceholder("🌦️", "天气预报"),
+    ToolPlaceholder("📜", "黄历"),
     ToolPlaceholder("🧮", "计算器"),
     ToolPlaceholder("📝", "记事本"),
     ToolPlaceholder("⏱️", "秒表"),

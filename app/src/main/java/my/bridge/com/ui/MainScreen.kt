@@ -359,6 +359,10 @@ fun MainScreen(modifier: Modifier = Modifier) {
             if (WeatherUiState.showPage) {
                 WeatherPage()
             }
+            // 黄历页（v0.3.088，工具页「黄历」宫格进入）：今日黄历/万年历/择日/生活/我的。
+            if (my.bridge.com.huangli.HuangliUiState.showPage) {
+                my.bridge.com.huangli.HuangliPage()
+            }
             // 退出提醒冒泡（内容区底部居中，自动 2 秒消失）。
             // v0.1.57 美化：品牌蓝图标圆徽 + 深色渐变胶囊 + 投影（用户要求美观，
             // 旧版是纯色块白字毫无设计感）
@@ -423,7 +427,9 @@ fun MainScreen(modifier: Modifier = Modifier) {
         val aggImmersive = selectedBottom == 0 &&
             homeTabOrder.getOrElse(homeTab) { 0 } == 9 &&
             my.bridge.com.aggmonitor.AggMonitorUiState.immersive
-        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive)) {
+        // 黄历页（v0.3.088）自带底部 5 分区导航：打开时隐藏 APP 底部工具栏，避免双底栏。
+        val huangliOpen = my.bridge.com.huangli.HuangliUiState.showPage
+        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen)) {
             BridgeBottomBar(
                 selected = selectedBottom,
                 unreadWechat = my.bridge.com.wechat.WechatState.state.unreadTotal,

@@ -392,6 +392,11 @@
             </intent-filter>
         </activity>
 
+        <!-- 黄历工具（v0.3.088）：我的安排本地提醒广播（AlarmManager 到点弹通知） -->
+        <receiver
+            android:name="my.bridge.com.huangli.HuangliReminderReceiver"
+            android:exported="false" />
+
         <!-- 快捷回复：通知栏/来电界面「回复」按钮的静默发送通道 -->
         <service
             android:name="my.bridge.com.sms.HeadlessSmsSendService"

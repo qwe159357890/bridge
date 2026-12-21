@@ -35,6 +35,8 @@ object WeatherApi {
     data class DailyWeather(
         val date: String, val textDay: String, val textNight: String,
         val tempMax: String, val tempMin: String, val sunrise: String, val sunset: String,
+        /** 降水量（毫米，和风每日预报 precip 字段；黄历页择日防雨提示使用）。 */
+        val precip: String = "",
     )
     data class HourlyWeather(val time: String, val temp: String, val text: String, val pop: String)
 
@@ -145,6 +147,7 @@ object WeatherApi {
                     tempMin = d.optString("tempMin"),
                     sunrise = d.optString("sunrise"),
                     sunset = d.optString("sunset"),
+                    precip = d.optString("precip"),
                 ),
             )
         }
