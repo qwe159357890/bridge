@@ -8,6 +8,7 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "聚合监控[GST]"
 
@@ -51,8 +52,43 @@ object GstCloud {
     @Volatile
     private var vrsBaseCache: String = ""
 
-    /** 判断设备标识是否 GST 新款。 */
-    fun isGstSn(deviceId: String): Boolean = deviceId == GST_SN
+    /** 已识别为 GST 云栈的设备 SN 集合（由和家亲适配器按型号/类型库/fullInfo 动态登记）。 */
+    private val gstSns: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** 登记/更新某设备是否属于 GST 云栈（多机型多设备动态判定，不再只认固定 SN）。 */
+    fun registerGstSn(deviceId: String, isGst: Boolean) {
+        val sn = deviceId.trim()
+        if (sn.isEmpty()) return
+        if (isGst) gstSns.add(sn) else gstSns.remove(sn)
+    }
+
+    /** 清空动态登记的 GST 设备集合（和家亲退出登录时调用；固定 SN 兜底仍保留）。 */
+    fun clearGstRegistry() {
+        gstSns.clear()
+    }
+
+    /** 判断设备标识是否 GST 云栈设备（动态识别集合 + 历史固定 SN 兜底）。 */
+    fun isGstSn(deviceId: String): Boolean = deviceId == GST_SN || gstSns.contains(deviceId)
+
+    /**
+     * 读取 nhe 会话缓存摘要（供设备信息弹窗展示，不返回令牌明文）。
+     *
+     * @param context 应用上下文
+     * @return 含 cached / expireAt / uid / did / unifiedId / clientId / mobile / refreshCached 的 JSON
+     */
+    fun tokenStatus(context: Context): JSONObject {
+        val c = AggPrefs.gstNheCache(context) ?: JSONObject()
+        return JSONObject().apply {
+            put("cached", c.optString(CACHE_KEY_TOKEN).isNotBlank())
+            put("expireAt", c.optLong(CACHE_KEY_EXPIRE, 0L))
+            put("uid", c.optString("uid"))
+            put("did", c.optString("did"))
+            put("unifiedId", c.optString(CACHE_KEY_UNIFIED).ifBlank { c.optString("uid") })
+            put("clientId", c.optString("clientId").ifBlank { CLIENT_ID })
+            put("mobile", c.optString("mobile"))
+            put("refreshCached", c.optString(CACHE_KEY_REFRESH).isNotBlank())
+        }
+    }
 
     /** URL 编码（空格编码为 %20）。 */
     private fun urlEnc(s: String): String =
@@ -176,7 +212,11 @@ object GstCloud {
             put(CACHE_KEY_TOKEN, token)
             put(CACHE_KEY_REFRESH, d.optString("refreshToken"))
             put(CACHE_KEY_EXPIRE, normalizeExpire(d.opt("expireDate")))
-            put(CACHE_KEY_UNIFIED, d.optString("unifiedId"))
+            put(CACHE_KEY_UNIFIED, d.optString("unifiedId").ifBlank { d.optString("uid") })
+            if (d.has("uid")) put("uid", d.optString("uid"))
+            if (d.has("did")) put("did", d.optString("did"))
+            if (d.has("clientId")) put("clientId", d.optString("clientId"))
+            if (d.has("mobile")) put("mobile", d.optString("mobile"))
         }
         AggPrefs.saveGstNheCache(context, cache)
         DiagLog.i(TAG, "[GST] nhe oauth 登录成功：token 长度=${token.length} unifiedId=${d.optString("unifiedId")}")

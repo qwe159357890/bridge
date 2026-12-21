@@ -166,6 +166,10 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
     var nicknameDevice by remember { mutableStateOf<AggDevice?>(null) }
     var coverDevice by remember { mutableStateOf<AggDevice?>(null) }
     var infoDialog by remember { mutableStateOf<Pair<String, List<Pair<String, String>>>?>(null) }
+    // 和家亲设备信息与凭证（分组弹窗，后台查 fullInfo/macCap 后展示）
+    var infoSections by remember { mutableStateOf<Pair<String, List<AggInfoSection>>?>(null) }
+    // 和家亲设备类型库查看弹窗
+    var showTypeLibrary by remember { mutableStateOf(false) }
     // 卡片左上角刷新按钮：当前正在重新截取封面的设备（null=无）
     var coverRefreshDevice by remember { mutableStateOf<AggDevice?>(null) }
 
@@ -266,7 +270,27 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                     Toast.makeText(context, "获取 RTSP 地址失败：${e.message}", Toast.LENGTH_SHORT).show()
                 }
             }
+            DeviceMenuAction.VIEW_TYPE_LIBRARY -> showTypeLibrary = true
             DeviceMenuAction.DEVICE_INFO -> {
+                if (dev.platform == AggPlatform.HEJIAQIN) {
+                    // 和家亲：后台查官方类型库/fullInfo/macCap/凭证摘要，分组弹窗展示
+                    Toast.makeText(context, "正在查询设备信息…", Toast.LENGTH_SHORT).show()
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            runCatching {
+                                (AggMonitorStore.adapter(AggPlatform.HEJIAQIN) as HejiaqinAdapter)
+                                    .deviceInfo(context, dev.deviceId)
+                            }
+                        }
+                        res.onSuccess { sections ->
+                            infoSections = "设备信息与凭证" to sections
+                        }.onFailure { e ->
+                            DiagLog.w(TAG, "查询和家亲设备信息失败（$displayName）：${e.message}")
+                            Toast.makeText(context, "查询设备信息失败：${e.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    return
+                }
                 val nick = AggPrefs.nickname(context, dev.platform, dev.deviceId)
                 val rows = mutableListOf(
                     "平台" to dev.platform.label,
@@ -292,9 +316,6 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
                     if (dev.productKey.isNotBlank()) {
                         rows += "productKey" to "已缓存（${dev.productKey.length} 位，不展开）"
                     }
-                }
-                if (dev.platform == AggPlatform.HEJIAQIN) {
-                    rows += "型号分支" to if (dev.model == "GST-G360-CM") "新款 GST-G360-CM（独立 relay + 自研 MPEG-TS 直播；告警走 nhe 事件，缩略图走 SD 回放截帧）" else "老款 CM2P-S（komect 直播券 TS）"
                 }
                 infoDialog = "设备信息与凭证" to rows
             }
@@ -739,6 +760,14 @@ fun AggMonitorPage(onExitToHome: () -> Unit) {
     infoDialog?.let { (title, rows) ->
         AggInfoDialog(title = title, rows = rows, onDismiss = { infoDialog = null })
     }
+    // 和家亲设备信息与凭证（分组滚动弹窗）
+    infoSections?.let { (title, sections) ->
+        AggSectionInfoDialog(title = title, sections = sections, onDismiss = { infoSections = null })
+    }
+    // 和家亲设备类型库查看弹窗
+    if (showTypeLibrary) {
+        AggTypeLibraryDialog(onDismiss = { showTypeLibrary = false })
+    }
 }
 
 /** 设备卡片长按菜单动作（对齐参考项目 DeviceCard.contextMenuEvent）。 */
@@ -748,6 +777,7 @@ private enum class DeviceMenuAction(val label: String) {
     OPEN_WEB_UI("浏览器打开设备管理页"),
     SD_PLAYBACK("SD 卡回放"),
     FETCH_RTSP("获取 RTSP 地址"),
+    VIEW_TYPE_LIBRARY("查看设备类型库"),
     DEVICE_INFO("设备信息与凭证"),
     SET_NICKNAME("设置昵称"),
     SHOW_REAL_NAME("显示实际名称"),
@@ -761,6 +791,7 @@ private fun menuActionsFor(device: AggDevice): List<DeviceMenuAction> {
         items.add(DeviceMenuAction.SD_PLAYBACK)
         if (device.videoPlatform != 10) items.add(DeviceMenuAction.FETCH_RTSP)
     }
+    if (device.platform == AggPlatform.HEJIAQIN) items.add(DeviceMenuAction.VIEW_TYPE_LIBRARY)
     items += DeviceMenuAction.DEVICE_INFO
     items += DeviceMenuAction.SET_NICKNAME
     items += DeviceMenuAction.SHOW_REAL_NAME

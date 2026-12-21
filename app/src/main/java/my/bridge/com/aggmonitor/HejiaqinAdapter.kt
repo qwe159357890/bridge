@@ -1,6 +1,7 @@
 package my.bridge.com.aggmonitor
 
 import android.content.Context
+import android.util.Base64
 import my.bridge.com.core.common.DiagLog
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -8,8 +9,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Date
+import java.util.Locale
 import java.util.TreeMap
 import java.util.concurrent.TimeUnit
 
@@ -54,6 +58,39 @@ class HejiaqinAdapter : AggAdapter {
 
     /** 每设备区域 JWT 缓存：SN -> (jwt, dcsUrl)。 */
     private val jwtCache = mutableMapOf<String, Pair<String, String>>()
+
+    /** 每设备区域名称缓存（SN -> regionName，设备信息展示用）。 */
+    private val jwtRegionNames = mutableMapOf<String, String>()
+
+    /** andlink 原始条目缓存（SN -> JSONObject，设备信息与共享信息展示用）。 */
+    private val devEntries = mutableMapOf<String, JSONObject>()
+
+    /** 每设备最近一次判定的真实型号（SN -> 型号）。 */
+    private val models = mutableMapOf<String, String>()
+
+    /** 每设备云栈标识（SN -> gst/cm2p，按型号/类型库/fullInfo 判定）。 */
+    private val stacks = mutableMapOf<String, String>()
+
+    /** 每设备最近一次设备名缓存（SN -> 名称，告警兜底取名用）。 */
+    private val devNames = mutableMapOf<String, String>()
+
+    /** DCS fullInfo / macCap 查询缓存（成功 10 分钟，失败 2 分钟）。 */
+    private val fullInfoCache = mutableMapOf<String, DcsCache>()
+    private val macCapCache = mutableMapOf<String, DcsCache>()
+
+    /** DCS 查询缓存条目。 */
+    private class DcsCache(val tsMs: Long, val data: JSONObject?, val error: String)
+
+    /** 最近一次登录换取的 videoToken 到期时间（展示用，不展示令牌明文）。 */
+    @Volatile
+    private var videoTokenExpired: String = ""
+
+    /** 应用上下文（按需恢复持久化的设备识别结果）。 */
+    @Volatile
+    private var appCtx: Context? = null
+
+    @Volatile
+    private var metaLoaded = false
 
     private val lock = Any()
 
@@ -102,18 +139,29 @@ class HejiaqinAdapter : AggAdapter {
         }
     }
 
-    /** 退出登录：丢弃会话、JWT 缓存与 GST nhe 缓存（保留账号密码供下次自动登录）。 */
+    /** 退出登录：丢弃会话、JWT 缓存、设备识别元数据与 GST nhe 缓存（保留账号密码供下次自动登录）。 */
     override fun logout(context: Context) {
         GstLiveManager.stop()
         HejiaqinOldLiveManager.stop()
         HejiaqinTalkManager.stop()
         AggPrefs.clearGstNheCache(context)
+        AggPrefs.clearHejiaqinDeviceMeta(context)
+        GstCloud.clearGstRegistry()
         synchronized(lock) {
             jsessionid = ""
             passId = ""
             videoToken = ""
             userId = ""
+            videoTokenExpired = ""
             jwtCache.clear()
+            jwtRegionNames.clear()
+            devEntries.clear()
+            models.clear()
+            stacks.clear()
+            devNames.clear()
+            fullInfoCache.clear()
+            macCapCache.clear()
+            metaLoaded = true
         }
         state = AggAccountState.NONE
         message = "未登录"
@@ -141,6 +189,8 @@ class HejiaqinAdapter : AggAdapter {
 
     /** 内部：确保云链会话就绪（缺失时按凭据重登）。 */
     private fun ensureSession(context: Context) {
+        appCtx = context.applicationContext
+        ensureMetaLoaded()
         if (videoToken.isNotBlank() && jsessionid.isNotBlank()) return
         val cred = AggPrefs.loadCred(context, platform)
         val user = cred["username"].orEmpty()
@@ -151,14 +201,19 @@ class HejiaqinAdapter : AggAdapter {
 
     /** 内部：执行完整登录链（密码登录 → video token）。 */
     private fun doLoginChain(context: Context, user: String, pwd: String) {
+        appCtx = context.applicationContext
         DiagLog.i(TAG, "[和家亲] 登录链开始：${AggPrefs.maskedUser(user)}")
         synchronized(lock) {
             username = user
             jwtCache.clear()
+            jwtRegionNames.clear()
+            fullInfoCache.clear()
+            macCapCache.clear()
             jsessionid = ""
             passId = ""
             videoToken = ""
             userId = ""
+            videoTokenExpired = ""
         }
         val sid = stepLogin(user, pwd)
         DiagLog.i(TAG, "[和家亲] 步骤1 passwdLogin 成功（JSESSIONID=${sid.take(8)}…）")
@@ -174,6 +229,7 @@ class HejiaqinAdapter : AggAdapter {
         val old = AggPrefs.loadCred(context, platform).toMutableMap()
         old["jsessionid"] = sid
         old["videoToken"] = token
+        if (videoTokenExpired.isNotBlank()) old["videoTokenExpired"] = videoTokenExpired
         AggPrefs.saveCred(context, platform, old)
     }
 
@@ -247,6 +303,7 @@ class HejiaqinAdapter : AggAdapter {
             throw IllegalStateException("和家亲换 video token 失败：${result.optString("msg").ifBlank { result.optString("code") }}")
         }
         val data = result.optJSONObject("data") ?: throw IllegalStateException("和家亲 video token 响应为空")
+        videoTokenExpired = data.optString("expired")
         return data.optString("token").also {
             if (it.isBlank()) throw IllegalStateException("和家亲 video token 为空")
         }
@@ -283,8 +340,148 @@ class HejiaqinAdapter : AggAdapter {
         "User-Agent" to "okhttp/4.11.0",
     )
 
-    /** 拉取设备列表：andlink 换 key → devices（真实名称与 connected 在线状态）。 */
+    /** 按型号判定所属云栈（GST / CM2P，未知返回空串）。 */
+    private fun modelStack(model: String): String {
+        val m = model.uppercase(Locale.ROOT)
+        if (m.contains("GST")) return "gst"
+        if (m.contains("CM2P")) return "cm2p"
+        return ""
+    }
+
+    /** 云栈标识转中文展示名（杜绝“未知云栈”）。 */
+    private fun stackLabel(stack: String): String = when (stack) {
+        "gst" -> "GST 云栈（nhe/relay）"
+        "cm2p" -> "CM2P 云栈（komect 云直播）"
+        else -> "未知云栈"
+    }
+
+    /** 取第一个非空字符串。 */
+    private fun firstNonBlank(vararg values: String): String =
+        values.firstOrNull { it.isNotBlank() }.orEmpty()
+
+    /** 恢复持久化的设备识别元数据（重启后消息页等场景在设备列表刷新前也能正确判定 GST）。 */
+    fun restoreMeta(context: Context) {
+        appCtx = context.applicationContext
+        ensureMetaLoaded()
+    }
+
+    /** 内部：按需从 SharedPreferences 恢复设备识别结果并同步 GST 登记。 */
+    private fun ensureMetaLoaded() {
+        if (metaLoaded) return
+        val ctx = appCtx ?: return
+        val meta = AggPrefs.hejiaqinDeviceMeta(ctx)
+        if (meta == null) {
+            metaLoaded = true
+            return
+        }
+        synchronized(lock) {
+            val keys = meta.keys()
+            while (keys.hasNext()) {
+                val sn = keys.next()
+                val o = meta.optJSONObject(sn) ?: continue
+                if (!models.containsKey(sn)) {
+                    val m = o.optString("model")
+                    if (m.isNotBlank()) models[sn] = m
+                }
+                if (!stacks.containsKey(sn)) {
+                    val st = o.optString("stack")
+                    if (st.isNotBlank()) stacks[sn] = st
+                }
+                if (!devEntries.containsKey(sn)) {
+                    o.optJSONObject("entry")?.let { devEntries[sn] = it }
+                }
+                if (!devNames.containsKey(sn)) {
+                    val nm = o.optString("name")
+                    if (nm.isNotBlank()) devNames[sn] = nm
+                }
+            }
+            stacks.forEach { (sn, st) -> GstCloud.registerGstSn(sn, st == "gst") }
+        }
+        metaLoaded = true
+    }
+
+    /** 内部：持久化设备识别元数据（型号/云栈/名称/andlink 原始条目）。 */
+    private fun saveMeta(context: Context) {
+        val obj = JSONObject()
+        synchronized(lock) {
+            val sns = (models.keys + stacks.keys + devEntries.keys + devNames.keys).toSet()
+            for (sn in sns) {
+                val item = JSONObject()
+                item.put("model", models[sn].orEmpty())
+                item.put("stack", stacks[sn].orEmpty())
+                item.put("name", devNames[sn].orEmpty())
+                devEntries[sn]?.let { item.put("entry", it) }
+                obj.put(sn, item)
+            }
+        }
+        AggPrefs.saveHejiaqinDeviceMeta(context.applicationContext, obj)
+    }
+
+    /** 判断设备 SN 是否属于 GST 云栈（供适配器内部、消息页、直播页共用）。 */
+    fun isGstDeviceId(deviceId: String): Boolean {
+        val sn = deviceId.trim()
+        if (sn.isEmpty()) return false
+        ensureMetaLoaded()
+        synchronized(lock) {
+            stacks[sn]?.let { return it == "gst" }
+            models[sn]?.let { return modelStack(it) == "gst" }
+        }
+        return sn == GST_SN
+    }
+
+    /** 判断设备是否属于 GST 云栈（型号前缀 GST 或已识别登记）。 */
+    private fun isGstDevice(device: AggDevice): Boolean =
+        isGstDeviceId(device.deviceId) || device.model.startsWith("GST", ignoreCase = true)
+
+    /** 内部：记录 andlink 原始条目并解析真实型号/云栈（官方类型库 + DCS fullInfo 实测）。 */
+    private fun rememberEntry(context: Context, d: JSONObject, sn: String): String {
+        val entry = JSONObject(d.toString())
+        val typeId = d.optString("type").trim()
+        var model = ANDLINK_TYPE_MODEL[typeId].orEmpty()
+        if (model.isBlank() && typeId.isNotBlank()) {
+            val libName = runCatching { HejiaqinTypeLibrary.lookupName(context, typeId) }.getOrDefault("")
+            if (libName.isNotBlank()) {
+                model = when {
+                    libName.contains("GST", ignoreCase = true) -> libName
+                    libName.contains("CM2P", ignoreCase = true) -> MODEL_CM2P
+                    else -> libName
+                }
+            }
+        }
+        var stack = modelStack(model)
+        if (stack != "gst") {
+            val (data, err) = fetchFullInfo(context, sn, force = false)
+            if (data != null) {
+                val real = firstNonBlank(
+                    data.optString("mac_model"),
+                    data.optString("mac_type"),
+                    data.optString("prefixMacModel"),
+                )
+                if (real.isNotBlank()) model = real
+                // DCS 区域 JWT + fullInfo 成功返回即实证归属 komect/CM2P 云栈
+                stack = modelStack(model).ifBlank { "cm2p" }
+            } else if (err.isNotBlank()) {
+                DiagLog.i(TAG, "[和家亲] 设备 $sn fullInfo 未取到型号（$err），按非 GST 路由归入 CM2P 云栈")
+            }
+        }
+        if (stack.isBlank()) stack = "cm2p"
+        synchronized(lock) {
+            devEntries[sn] = entry
+            models[sn] = model
+            stacks[sn] = stack
+        }
+        GstCloud.registerGstSn(sn, stack == "gst")
+        DiagLog.i(
+            TAG,
+            "[和家亲] 设备识别：SN=$sn 类型ID=${typeId.ifBlank { "-" }} 型号=${model.ifBlank { "-" }} 云栈=${stackLabel(stack)}",
+        )
+        return model
+    }
+
+    /** 拉取设备列表：andlink 换 key → devices（真实名称、在线状态、官方类型库 + fullInfo 真实型号）。 */
     override fun listDevices(context: Context): List<AggDevice> {
+        appCtx = context.applicationContext
+        ensureMetaLoaded()
         ensureSession(context)
         val user = synchronized(lock) { username }.ifBlank { savedUsername(context) }
         val sid = synchronized(lock) { jsessionid }
@@ -305,8 +502,9 @@ class HejiaqinAdapter : AggAdapter {
                 }
                 val name = d.optString("desc").ifBlank { "和家亲摄像头" }
                 val online = d.optBoolean("connected", false)
-                val typeSeg = did.split("-").getOrNull(1).orEmpty()
-                val model = if (sn == GST_SN || typeSeg == "232346") "GST-G360-CM" else "CM2P-S"
+                val typeId = d.optString("type").trim().ifBlank { did.split("-").getOrNull(1).orEmpty() }
+                synchronized(lock) { devNames[sn] = name }
+                val model = rememberEntry(context, d, sn)
                 out.add(
                     AggDevice(
                         platform = platform,
@@ -316,8 +514,12 @@ class HejiaqinAdapter : AggAdapter {
                         model = model,
                     )
                 )
-                DiagLog.i(TAG, "[和家亲] 设备：$name（SN=$sn，id=$did，type=$typeSeg，在线=$online，型号=$model）")
+                DiagLog.i(
+                    TAG,
+                    "[和家亲] 设备：$name（SN=$sn，id=$did，type=$typeId，在线=$online，型号=${model.ifBlank { "未知" }}）",
+                )
             }
+            if (out.isNotEmpty()) saveMeta(context)
         } catch (e: Exception) {
             DiagLog.e(TAG, "[和家亲] andlink 设备查询失败：${e.message}", e)
         }
@@ -326,16 +528,36 @@ class HejiaqinAdapter : AggAdapter {
             // 注意：andlink 查询失败时在线状态未知，不能写死 online=true（历史问题：
             // CM2P-S 实际已离线但 andlink 异常时回退成“在线”）；按离线展示并打日志，
             // 下次刷新/重进页面拿到真实 connected 字段后自动恢复。
-            val credSn = AggPrefs.loadCred(context, platform)["deviceSn"].orEmpty()
+            val cred = AggPrefs.loadCred(context, platform)
+            val credSn = cred["deviceSn"].orEmpty()
             if (credSn.isNotBlank()) {
-                DiagLog.w(TAG, "[和家亲] 设备在线状态未知（andlink 不可用），回退默认设备按离线展示：SN=$credSn")
+                var model = synchronized(lock) { models[credSn] }.orEmpty()
+                if (model.isBlank()) {
+                    val (data, _) = fetchFullInfo(context, credSn, force = false)
+                    if (data != null) {
+                        model = firstNonBlank(data.optString("mac_model"), data.optString("mac_type"))
+                    }
+                }
+                val stack = modelStack(model).ifBlank { "cm2p" }
+                val nm = cred["nickname"].orEmpty().ifBlank { "和家亲摄像头" }
+                synchronized(lock) {
+                    if (model.isNotBlank()) models[credSn] = model
+                    stacks[credSn] = stack
+                    devNames[credSn] = nm
+                }
+                GstCloud.registerGstSn(credSn, stack == "gst")
+                saveMeta(context)
+                DiagLog.w(
+                    TAG,
+                    "[和家亲] 设备在线状态未知（andlink 不可用），回退默认设备按离线展示：SN=$credSn 型号=${model.ifBlank { "未知" }} 云栈=${stackLabel(stack)}",
+                )
                 out.add(
                     AggDevice(
                         platform = platform,
                         deviceId = credSn,
-                        name = AggPrefs.loadCred(context, platform)["nickname"].orEmpty().ifBlank { "和家亲摄像头" },
+                        name = nm,
                         online = false,
-                        model = if (credSn == GST_SN) "GST-G360-CM" else "CM2P-S",
+                        model = model,
                     )
                 )
             }
@@ -381,10 +603,6 @@ class HejiaqinAdapter : AggAdapter {
 
     /** 和家亲支持 HTTP TS 实时观看。 */
     override val supportsLive: Boolean = true
-
-    /** 判断是否和家亲新款 GST-G360-CM（改用独立 relay 取流，komect 区域签发会报 BIND_RELATION_IS_NOT_EXIST）。 */
-    private fun isGstDevice(device: AggDevice): Boolean =
-        device.model == "GST-G360-CM" || device.deviceId == GST_SN
 
     /** 获取直播播放源：GST 走独立 relay + 自研 MPEG-TS 本地转发；老款走 komect 直播券。 */
     override fun liveSource(context: Context, device: AggDevice): AggLiveSource? {
@@ -534,9 +752,347 @@ class HejiaqinAdapter : AggAdapter {
         if (jwt.isBlank()) throw IllegalStateException("和家亲 JWT 为空")
         val dcs = data.optString("outerDcsUrl").ifBlank { DCS_BASE }
         val pair = jwt to dcs
-        synchronized(lock) { jwtCache[mac] = pair }
-        DiagLog.i(TAG, "[和家亲] 区域 JWT 签发成功：SN=$mac dcs=$dcs 区域=${data.optString("regionName")}")
+        val regionName = data.optString("regionName")
+        synchronized(lock) {
+            jwtCache[mac] = pair
+            jwtRegionNames[mac] = regionName
+        }
+        DiagLog.i(TAG, "[和家亲] 区域 JWT 签发成功：SN=$mac dcs=$dcs 区域=$regionName")
         return pair
+    }
+
+    /** 解码 JWT 载荷中的到期时间（仅展示用途，不校验签名）。 */
+    private fun jwtExp(jwt: String): Long {
+        return try {
+            val part = jwt.split(".").getOrNull(1).orEmpty()
+            if (part.isEmpty()) return 0L
+            val bytes = Base64.decode(part, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+            JSONObject(String(bytes, Charsets.UTF_8)).optLong("exp", 0L)
+        } catch (e: Exception) {
+            0L
+        }
+    }
+
+    /**
+     * 查看某设备已签发区域 JWT 的摘要（不返回明文令牌）。
+     *
+     * @param sn 设备 SN
+     * @return 含 issued/expire_at/dcs/region 的 JSON
+     */
+    fun jwtStatus(sn: String): JSONObject {
+        val rec = synchronized(lock) { jwtCache[sn] }
+        if (rec == null) {
+            return JSONObject().apply {
+                put("issued", false)
+                put("expire_at", 0L)
+                put("dcs", "")
+                put("region", "")
+            }
+        }
+        return JSONObject().apply {
+            put("issued", true)
+            put("expire_at", jwtExp(rec.first))
+            put("dcs", rec.second)
+            put("region", synchronized(lock) { jwtRegionNames[sn] }.orEmpty())
+        }
+    }
+
+    /**
+     * 调用 DCS 设备控制域 GET 接口并按设备携带其区域 JWT。
+     *
+     * @param context 应用上下文
+     * @param path 接口路径（如 /dcs/device/fullInfo）
+     * @param sn 设备 SN
+     * @return 响应 data 字段
+     */
+    private fun dcsGet(context: Context, path: String, sn: String): JSONObject {
+        ensureSession(context)
+        val (jwt, dcs) = jwtFor(context, sn)
+        val url = "${dcs.trimEnd('/')}$path?macId=${urlEnc(sn)}"
+        val headers = linkedMapOf(
+            "AuthorizationJwtoken" to jwt,
+            "macId" to sn,
+            "User-Agent" to "okhttp/4.11.0",
+        )
+        val text = AggHttp.get(url, headers, AggHttp.trustAllClient)
+        val j = JSONObject(text)
+        val code = j.optString("code")
+        if (code != "0" && code != "200") {
+            throw IllegalStateException(j.optString("message").ifBlank { j.optString("msg").ifBlank { code } })
+        }
+        return j.optJSONObject("data") ?: JSONObject()
+    }
+
+    /**
+     * 查询并缓存设备完整信息（DCS fullInfo，取真实型号/固件/网络等）。
+     *
+     * @param context 应用上下文
+     * @param sn 设备 SN
+     * @param force true 忽略缓存强制刷新
+     * @return (data 或 null, 错误说明)
+     */
+    private fun fetchFullInfo(context: Context, sn: String, force: Boolean): Pair<JSONObject?, String> {
+        appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            fullInfoCache[sn]?.let { rec ->
+                val ttl = if (rec.data != null) FULL_INFO_TTL_MS else FULL_INFO_FAIL_TTL_MS
+                if (!force && now - rec.tsMs < ttl) return rec.data to rec.error
+            }
+        }
+        return try {
+            val data = dcsGet(context, "/dcs/device/fullInfo", sn)
+            synchronized(lock) { fullInfoCache[sn] = DcsCache(now, data, "") }
+            data to ""
+        } catch (e: Exception) {
+            val err = e.message ?: "查询失败"
+            synchronized(lock) { fullInfoCache[sn] = DcsCache(now, null, err) }
+            DiagLog.i(TAG, "[和家亲] 设备 $sn fullInfo 查询失败：$err")
+            null to err
+        }
+    }
+
+    /**
+     * 查询并缓存设备能力集（DCS macCap）。
+     *
+     * @param context 应用上下文
+     * @param sn 设备 SN
+     * @param force true 忽略缓存强制刷新
+     * @return (data 或 null, 错误说明)
+     */
+    private fun fetchMacCap(context: Context, sn: String, force: Boolean): Pair<JSONObject?, String> {
+        appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            macCapCache[sn]?.let { rec ->
+                val ttl = if (rec.data != null) FULL_INFO_TTL_MS else FULL_INFO_FAIL_TTL_MS
+                if (!force && now - rec.tsMs < ttl) return rec.data to rec.error
+            }
+        }
+        return try {
+            val data = dcsGet(context, "/dcs/device/macCap", sn)
+            synchronized(lock) { macCapCache[sn] = DcsCache(now, data, "") }
+            data to ""
+        } catch (e: Exception) {
+            val err = e.message ?: "查询失败"
+            synchronized(lock) { macCapCache[sn] = DcsCache(now, null, err) }
+            DiagLog.i(TAG, "[和家亲] 设备 $sn macCap 查询失败：$err")
+            null to err
+        }
+    }
+
+    /** 把秒/毫秒时间戳或 ISO 时间串格式化为可读时间（对齐参考项目 fmt_ts）。 */
+    private fun fmtTs(v: Any?): String {
+        if (v == null || v == JSONObject.NULL) return ""
+        val s = v.toString().trim()
+        if (s.isEmpty() || s == "0") return ""
+        val num = s.toDoubleOrNull()
+        if (num != null) {
+            if (num <= 0) return ""
+            val sec = if (num > 1e12) (num / 1000.0).toLong() else num.toLong()
+            return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(sec * 1000))
+        }
+        if (s.length >= 19 && s[4] == '-' && s[7] == '-' && (s[10] == 'T' || s[10] == ' ')) {
+            return s.substring(0, 10) + " " + s.substring(11, 19)
+        }
+        return s
+    }
+
+    /** 把 JSON 值转成可读文本（数组用逗号拼接，空值返回空串）。 */
+    private fun jsonValueText(v: Any?): String = when (v) {
+        null, JSONObject.NULL -> ""
+        is JSONArray -> (0 until v.length()).joinToString(",") { v.opt(it)?.toString().orEmpty() }
+        else -> v.toString()
+    }
+
+    /**
+     * 汇总一台和家亲设备的身份、云端硬件、能力集、凭证与共享信息（右键设备信息弹窗数据源）。
+     *
+     * 数据来源：andlink 设备条目、官方类型库、DCS fullInfo/macCap、本地会话与 nhe 缓存；
+     * 凭证只展示状态与到期时间，不展示令牌明文。
+     *
+     * @param context 应用上下文
+     * @param deviceId 设备 SN
+     * @return 分组信息列表（基本信息 / 共享与绑定 / 设备信息 / 能力集 / 接入与凭证）
+     */
+    fun deviceInfo(context: Context, deviceId: String): List<AggInfoSection> {
+        appCtx = context.applicationContext
+        ensureMetaLoaded()
+        val sn = deviceId.trim()
+        var entry = synchronized(lock) { devEntries[sn] }
+        if (entry == null) {
+            runCatching { listDevices(context) }
+            entry = synchronized(lock) { devEntries[sn] }
+        }
+        val e = entry ?: JSONObject()
+        val name = e.optString("desc").ifBlank {
+            synchronized(lock) { devNames[sn] }.orEmpty()
+        }.ifBlank {
+            AggPrefs.loadCred(context, platform)["nickname"].orEmpty()
+        }.ifBlank { "和家亲摄像头" }
+        var model = synchronized(lock) { models[sn] }.orEmpty()
+        var stack = synchronized(lock) { stacks[sn] }.orEmpty().ifBlank { modelStack(model) }
+        var fullData: JSONObject? = null
+        var fullErr = ""
+        var capData: JSONObject? = null
+        var capErr = ""
+        if (stack != "gst") {
+            val r = fetchFullInfo(context, sn, force = true)
+            fullData = r.first
+            fullErr = r.second
+            if (fullData != null) {
+                val real = firstNonBlank(
+                    fullData.optString("mac_model"),
+                    fullData.optString("mac_type"),
+                    fullData.optString("prefixMacModel"),
+                )
+                if (real.isNotBlank()) {
+                    model = real
+                    synchronized(lock) { models[sn] = model }
+                }
+                stack = modelStack(model).ifBlank { "cm2p" }
+                synchronized(lock) { stacks[sn] = stack }
+                GstCloud.registerGstSn(sn, stack == "gst")
+                saveMeta(context)
+            }
+            val r2 = fetchMacCap(context, sn, force = true)
+            capData = r2.first
+            capErr = r2.second
+        }
+        if (stack != "gst" && stack != "cm2p") stack = "cm2p"
+        val sections = mutableListOf<AggInfoSection>()
+        // 基本信息
+        val basic = mutableListOf(
+            "平台" to platform.label,
+            "登录账号" to (synchronized(lock) { username }.ifBlank { savedUsername(context) }
+                .let { AggPrefs.maskedUser(it) }.ifBlank { "（未配置）" }),
+            "设备 SN" to sn,
+            "实际名称" to name,
+            "自定义昵称" to AggPrefs.nickname(context, platform, sn).ifBlank { "（未设置）" },
+            "设备型号" to model.ifBlank { "（未查询到）" },
+            "设备类型 ID" to e.optString("type").ifBlank { "（未知）" },
+            "andlink 条目" to e.optString("id").ifBlank { "（未知）" },
+            "接入云栈" to stackLabel(stack),
+            "在线状态" to if (e.length() > 0) (if (e.optBoolean("connected")) "在线" else "离线") else "未知",
+        )
+        sections.add(AggInfoSection("基本信息", basic))
+        // 共享与绑定
+        if (e.length() > 0) {
+            val share = mutableListOf("是否共享" to (if (e.optBoolean("isShared")) "是" else "否"))
+            if (e.optBoolean("isNewShared")) share.add("新共享设备" to "是")
+            val shareFrom = jsonValueText(e.opt("shareFrom"))
+            if (shareFrom.isNotBlank()) share.add("分享来源" to shareFrom)
+            val startDate = e.opt("startDate")
+            if (startDate != null && startDate != JSONObject.NULL && startDate.toString().isNotBlank()) {
+                share.add("绑定/加入时间" to fmtTs(startDate))
+            }
+            val privacy = jsonValueText(e.opt("privacy"))
+            if (privacy.isNotBlank()) share.add("隐私属性" to privacy)
+            val sensitive = jsonValueText(e.opt("sensitive"))
+            if (sensitive.isNotBlank()) share.add("敏感设备标记" to sensitive)
+            sections.add(AggInfoSection("共享与绑定", share))
+        }
+        // 云端设备信息 / 能力集（GST 不适用 DCS）
+        if (stack != "gst") {
+            val fullRows = mutableListOf<Pair<String, String>>()
+            if (fullData != null) {
+                for ((key, label) in FULLINFO_LABELS) {
+                    if (!fullData.has(key)) continue
+                    val raw = fullData.opt(key)
+                    val text = jsonValueText(raw)
+                    if (text.isBlank()) continue
+                    if (key in FULLINFO_ZERO_HIDE && (text == "0" || text == "0.0")) continue
+                    fullRows.add(label to text)
+                }
+            } else {
+                fullRows.add("查询结果" to "失败：${fullErr.ifBlank { "无返回" }}")
+            }
+            sections.add(AggInfoSection("设备信息（云端 fullInfo）", fullRows))
+            val capRows = mutableListOf<Pair<String, String>>()
+            if (capData != null) {
+                for ((key, label) in MACCAP_BOOL_LABELS) {
+                    if (capData.has(key)) {
+                        capRows.add(label to if (capData.optBoolean(key, false)) "支持" else "不支持")
+                    }
+                }
+                val alarms = capData.optJSONObject("alarms")
+                if (alarms != null) {
+                    val on = MACCAP_ALARM_LABELS.filter { alarms.optBoolean(it.first, false) }.map { it.second }
+                    capRows.add("告警能力" to if (on.isEmpty()) "无" else on.joinToString("、"))
+                }
+                val ai = capData.optJSONObject("AI")
+                if (ai != null) {
+                    val aiOn = ai.keys().asSequence().filter { ai.optBoolean(it, false) }.toList()
+                    if (aiOn.isNotEmpty()) capRows.add("AI 检测能力" to aiOn.joinToString("、"))
+                }
+                for ((key, label) in listOf(
+                    "video_formats_supportlists" to "视频编码支持",
+                    "video_quality" to "清晰度档位",
+                    "media_protocol" to "媒体协议",
+                    "talk_protocol" to "对讲协议",
+                )) {
+                    val text = jsonValueText(capData.opt(key))
+                    if (text.isNotBlank()) capRows.add(label to text)
+                }
+            } else {
+                capRows.add("查询结果" to "失败：${capErr.ifBlank { "无返回" }}")
+            }
+            sections.add(AggInfoSection("能力集（云端 macCap）", capRows))
+        } else {
+            sections.add(
+                AggInfoSection(
+                    "云栈说明",
+                    listOf("接入方式" to "GST nhe/relay 云栈（DCS fullInfo 不适用）"),
+                )
+            )
+        }
+        // 接入与凭证（只展示状态/到期时间，不展示令牌明文）
+        val credRows = mutableListOf<Pair<String, String>>()
+        if (stack == "gst") {
+            val st = GstCloud.tokenStatus(context)
+            if (st.optBoolean("cached")) {
+                credRows.add("nhe 令牌" to "已缓存（到期 ${fmtTs(st.optLong("expireAt", 0L)).ifBlank { "未知" }}）")
+                credRows.add("续期令牌" to if (st.optBoolean("refreshCached")) "已缓存" else "未缓存")
+                val uid = st.optString("uid")
+                if (uid.isNotBlank()) credRows.add("nhe uid" to uid)
+                val did = st.optString("did")
+                if (did.isNotBlank()) credRows.add("nhe did" to did)
+                val unified = st.optString("unifiedId")
+                if (unified.isNotBlank()) credRows.add("unifiedId" to unified)
+                credRows.add("productKey" to st.optString("clientId"))
+            } else {
+                credRows.add("nhe 令牌" to "未缓存（首次告警/回放时自动登录换取）")
+            }
+            credRows.add("直播接入" to "nhe relay（SSL 50921 + TCPBuffer）")
+            credRows.add("事件接口" to "vrs /lecam/v1/event/recently/list")
+            credRows.add("回放方式" to "SD 卡远程回放（relay 会话）")
+        } else {
+            val cred = AggPrefs.loadCred(context, platform)
+            val vt = synchronized(lock) { videoToken }
+            val vtExp = videoTokenExpired.ifBlank { cred["videoTokenExpired"].orEmpty() }
+            when {
+                vt.isNotBlank() -> credRows.add("videoToken" to "已缓存（到期 ${fmtTs(vtExp).ifBlank { "未知" }}）")
+                cred["videoToken"].orEmpty().isNotBlank() -> credRows.add("videoToken" to "已缓存（凭据文件）")
+                else -> credRows.add("videoToken" to "未缓存")
+            }
+            val js = synchronized(lock) { jsessionid }.ifBlank { cred["jsessionid"].orEmpty() }
+            credRows.add("登录会话" to if (js.isNotBlank()) "已缓存" else "未缓存")
+            val jst = jwtStatus(sn)
+            if (jst.optBoolean("issued")) {
+                credRows.add("区域 JWT" to "已签发（到期 ${fmtTs(jst.optLong("expire_at", 0L)).ifBlank { "未知" }}）")
+            } else {
+                credRows.add("区域 JWT" to "未签发（首次取流/告警时现签）")
+            }
+            val region = jst.optString("region")
+            if (region.isNotBlank()) credRows.add("所属区域" to region)
+            val dcs = jst.optString("dcs")
+            if (dcs.isNotBlank()) credRows.add("DCS 入口" to dcs)
+            credRows.add("直播接入" to "komect 云直播券（MPEG-TS 中转）")
+            credRows.add("告警接口" to "video.komect.com /alarm/alarms/getAlarmList")
+            credRows.add("回放方式" to "SD 卡事件剪辑（云端接口）")
+        }
+        sections.add(AggInfoSection("接入与凭证", credRows))
+        return sections
     }
 
     /** vss HMAC-SHA256 签名（stringToSign = METHOD&%2F&enc(sorted k=v)）。 */
@@ -564,6 +1120,8 @@ class HejiaqinAdapter : AggAdapter {
         onDevice: (String, List<AggMessage>) -> Unit,
         onlyDeviceId: String?,
     ): Int {
+        appCtx = context.applicationContext
+        ensureMetaLoaded()
         var devs = devices
         if (devs.isEmpty()) {
             devs = try {
@@ -575,10 +1133,20 @@ class HejiaqinAdapter : AggAdapter {
         }
         if (!onlyDeviceId.isNullOrBlank()) {
             val found = devs.firstOrNull { it.deviceId == onlyDeviceId }
-            devs = listOf(found ?: AggDevice(platform, onlyDeviceId, if (GstCloud.isGstSn(onlyDeviceId)) "GST-G360-CM" else "和家亲摄像头", true))
+            devs = listOf(
+                found ?: AggDevice(
+                    platform = platform,
+                    deviceId = onlyDeviceId,
+                    name = synchronized(lock) { devNames[onlyDeviceId] }.orEmpty().ifBlank { "和家亲摄像头" },
+                    online = true,
+                    model = synchronized(lock) { models[onlyDeviceId] }.orEmpty().ifBlank {
+                        if (isGstDeviceId(onlyDeviceId)) MODEL_GST else "和家亲摄像头"
+                    },
+                )
+            )
         }
         if (devs.isEmpty()) return 0
-        val needCloud = devs.any { !GstCloud.isGstSn(it.deviceId) }
+        val needCloud = devs.any { !isGstDeviceId(it.deviceId) }
         if (needCloud) ensureSession(context)
         var totalAdded = 0
         val nowSec = System.currentTimeMillis() / 1000
@@ -588,7 +1156,7 @@ class HejiaqinAdapter : AggAdapter {
         for (dev in devs) {
             val last = anchor(dev.deviceId)
             val lastTs = last?.second ?: 0L
-            if (GstCloud.isGstSn(dev.deviceId)) {
+            if (isGstDeviceId(dev.deviceId)) {
                 DiagLog.i(TAG, "[和家亲] GST 设备告警走 nhe 事件接口：${dev.name}（SN=${dev.deviceId}）水位线=$lastTs")
                 val gstMsgs = try {
                     GstCloud.fetchGstAlarms(context, dev.deviceId, dev.name, lastTs)
@@ -692,7 +1260,9 @@ class HejiaqinAdapter : AggAdapter {
 
     /** 平台特殊媒体：GST 走 SD 卡远程回放截帧（云端缩略图接口持续 38054），老款返回 null 走直链。 */
     override fun fetchMessageThumbnailBytes(context: Context, message: AggMessage, big: Boolean): ByteArray? {
-        if (message.platform != platform || !GstCloud.isGstSn(message.deviceId)) return null
+        appCtx = context.applicationContext
+        ensureMetaLoaded()
+        if (message.platform != platform || !isGstDeviceId(message.deviceId)) return null
         DiagLog.i(TAG, "[和家亲] GST 告警缩略图生成：event=${message.msgId}（${message.startTime}）")
         val bytes = GstSdThumbnail.fetch(context, message)
         DiagLog.i(TAG, "[和家亲] GST 告警缩略图已生成：event=${message.msgId} 大小=${bytes.size}B")
@@ -701,7 +1271,7 @@ class HejiaqinAdapter : AggAdapter {
 
     /** 清除 GST 事件缩略图负缓存（手动重新下载时强制重拉）。 */
     override fun invalidateMessageThumbnail(context: Context, message: AggMessage) {
-        if (GstCloud.isGstSn(message.deviceId)) {
+        if (isGstDeviceId(message.deviceId)) {
             GstSdThumbnail.invalidate(message.msgId)
             DiagLog.i(TAG, "[和家亲] 已清除 GST 缩略图负缓存：${message.msgId}")
         }
@@ -710,7 +1280,7 @@ class HejiaqinAdapter : AggAdapter {
     /** 事件录像可看性：GST 任意事件可尝试 SD 回放；老款 CM2P-S 需消息自带事件起止时段。 */
     override fun eventClipReady(message: AggMessage): Boolean {
         if (message.platform != platform) return false
-        if (GstCloud.isGstSn(message.deviceId)) return true
+        if (isGstDeviceId(message.deviceId)) return true
         return message.vStart > 0 && message.vEnd > message.vStart
     }
 
@@ -720,8 +1290,10 @@ class HejiaqinAdapter : AggAdapter {
         message: AggMessage,
         progress: ((Double, Double) -> Unit)?,
     ): Pair<java.io.File?, String> {
+        appCtx = context.applicationContext
+        ensureMetaLoaded()
         if (!eventClipReady(message)) return null to "该告警缺少可回放的录像时段信息"
-        if (GstCloud.isGstSn(message.deviceId)) return GstClipRecorder.fetch(context, message, progress)
+        if (isGstDeviceId(message.deviceId)) return GstClipRecorder.fetch(context, message, progress)
         return try {
             ensureSession(context)
             val user = synchronized(lock) { username }.ifBlank { savedUsername(context) }
@@ -750,6 +1322,85 @@ class HejiaqinAdapter : AggAdapter {
         private const val APP_KEY_VSS = "wJn4yD7dBNln"
         private const val CLIENT_ID = "d09554858e03bd4c"
         private const val GST_SN = "4999050000030783"
+        private const val MODEL_CM2P = "CM2P-S"
+        private const val MODEL_GST = "GST-G360-CM"
+        private const val FULL_INFO_TTL_MS = 600_000L
+        private const val FULL_INFO_FAIL_TTL_MS = 120_000L
+
+        /** andlink 设备类型 ID → 标准型号（来源：移动爱家官方设备类型库，仅列已确认摄像头型号）。 */
+        private val ANDLINK_TYPE_MODEL = mapOf(
+            "232019" to MODEL_CM2P,
+            "2320379" to MODEL_CM2P,
+            "2320834" to MODEL_CM2P,
+            "232346" to MODEL_GST,
+            "232347" to "GST-G460-CM",
+            "232348" to "GST-P310-CM",
+            "232794" to "GST-P468-CM",
+            "232795" to "GST-G468-CM",
+            "232797" to "GST-B468-CM",
+        )
+
+        /** fullInfo 返回字段 → 中文标签（仅展示有值字段，数值型空值隐藏）。 */
+        private val FULLINFO_LABELS = listOf(
+            "mac_model" to "设备上报型号",
+            "mac_type" to "设备型号标识",
+            "prefixMacModel" to "前缀型号",
+            "firmware_model" to "固件版本",
+            "current_version" to "当前版本",
+            "ip_address" to "IP 地址",
+            "mac_addr" to "MAC 地址",
+            "wifi_name" to "WiFi 名称",
+            "wifi_strength" to "WiFi 信号",
+            "electricity_value" to "电量",
+            "cpuLoad" to "CPU 负载",
+            "memoryAvailable" to "可用内存",
+            "memoryTotal" to "总内存",
+            "up_bandwidth" to "上行带宽",
+            "down_bandwidth" to "下行带宽",
+            "mac_status" to "设备状态",
+            "alarm_status" to "告警状态",
+            "cloud_status" to "云状态",
+        )
+
+        /** 值为 0 时通常代表“未上报”，展示时跳过。 */
+        private val FULLINFO_ZERO_HIDE = setOf(
+            "wifi_strength", "electricity_value", "cpuLoad",
+            "memoryAvailable", "memoryTotal",
+            "up_bandwidth", "down_bandwidth",
+        )
+
+        /** macCap 布尔能力位 → 中文标签。 */
+        private val MACCAP_BOOL_LABELS = listOf(
+            "ptz" to "云台控制",
+            "support_ptz_preset" to "云台预置位",
+            "zoomcontrol" to "变焦控制",
+            "focuscontrol" to "聚焦控制",
+            "voice_out" to "语音输出",
+            "audio_out" to "对讲音频",
+            "SD" to "SD 卡",
+            "cloud_record" to "云存储录像",
+            "battery" to "电池供电",
+            "support_4G" to "4G 支持",
+            "led" to "指示灯控制",
+            "auto_reboot" to "自动重启",
+            "support_set_color_nightvision_mode" to "彩色夜视",
+            "support_set_normal_nightvision_mode" to "红外夜视",
+            "video_encrypt" to "视频加密",
+        )
+
+        /** macCap alarms 子项 → 中文标签。 */
+        private val MACCAP_ALARM_LABELS = listOf(
+            "motion" to "移动侦测",
+            "voice" to "声音侦测",
+            "body" to "人形侦测",
+            "face" to "人脸侦测",
+            "pir" to "PIR 侦测",
+            "cry" to "哭声侦测",
+            "alertarea" to "区域入侵",
+            "cross" to "越线侦测",
+            "io" to "开关量告警",
+            "lossLock" to "防拆告警",
+        )
 
         private val LOGIN_HEADERS = linkedMapOf(
             "Cookie" to "",

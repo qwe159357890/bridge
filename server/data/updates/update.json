@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.085",
-    "versionCode":  3085,
-    "sha256":  "12610567C54EF1F785927729A8D7CC88A876007168D90336A6E5A09CC4D2B901",
-    "size":  95798804,
-    "url":  "/api/updates/bridge-v0.3.085.apk",
-    "notes":  "补齐直播录像读秒显示：点击开始录像后顶部栏显示红点 +“录像中 m:ss”（对齐 Python 客户端，250ms 采样刷新避免跳格），停止录像后恢复平台角标。",
-    "released_at":  "2026-12-20T20:15:20+08:00"
+    "version":  "0.3.086",
+    "versionCode":  3086,
+    "sha256":  "9273F341A1C15C7CC6DBA59B611196721943C215F018301E5EC7D5A645DD0502",
+    "size":  96046205,
+    "url":  "/api/updates/bridge-v0.3.086.apk",
+    "notes":  "和家亲跟进 Python 客户端更新：内置官方设备类型库 hardware.db（3885 条）+ DCS fullInfo 真实型号识别，支持多设备多型号动态云栈判定（新增摄像头自动接入）；设备信息与凭证升级为分组弹窗（基本信息/共享与绑定/fullInfo/macCap/接入与凭证）；长按菜单新增「查看设备类型库」支持搜索与复制；nhe 会话摘要与凭证状态展示。",
+    "released_at":  "2026-12-21T09:48:36+08:00"
 }

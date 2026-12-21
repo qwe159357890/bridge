@@ -381,4 +381,24 @@ object AggPrefs {
     fun clearGstNheCache(context: Context) {
         sp(context).edit().remove(KEY_GST_NHE).apply()
     }
+
+    // ---- 和家亲设备识别结果持久化（SN -> 型号 / 云栈 / andlink 原始条目） ----
+
+    private const val KEY_HEJIAQIN_META = "hejiaqin_device_meta"
+
+    /** 读取和家亲设备识别元数据（重启后恢复型号与云栈判定，避免消息页误判 GST）。 */
+    fun hejiaqinDeviceMeta(context: Context): JSONObject? {
+        val raw = sp(context).getString(KEY_HEJIAQIN_META, null) ?: return null
+        return runCatching { JSONObject(raw) }.getOrNull()
+    }
+
+    /** 保存和家亲设备识别元数据。 */
+    fun saveHejiaqinDeviceMeta(context: Context, obj: JSONObject) {
+        sp(context).edit().putString(KEY_HEJIAQIN_META, obj.toString()).apply()
+    }
+
+    /** 清除和家亲设备识别元数据（退出登录/换账号时调用）。 */
+    fun clearHejiaqinDeviceMeta(context: Context) {
+        sp(context).edit().remove(KEY_HEJIAQIN_META).apply()
+    }
 }

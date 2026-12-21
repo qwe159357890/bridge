@@ -24,6 +24,41 @@
 
 ---
 
+## 2026-12-21 · 🏠 和家亲跟进 Python 客户端更新：设备类型库 + 真实型号识别 + 设备信息/类型库弹窗（v0.3.086）
+
+**参考端更新**（`O:\pythonWork\NVR\docs\和家亲\和家亲设备型号识别与设备信息弹窗实录-2026-12-21.md`）：
+- 新增摄像头（智能摄像头-3，SN `5402802000038271`）暴露旧逻辑硬编码问题：固定 SN 判 GST、andlink id 第二段判类型、非 GST 全部回落 CM2P-S；
+- 改为 andlink 显式 `type` 字段 + 官方设备类型库 `hardware.db`（3885 条）+ DCS `fullInfo` 真实型号覆盖，按型号动态判定 GST / CM2P 云栈；
+- 新增 DCS `fullInfo` / `macCap` / `jwt_status` 与 nhe `token_status`；
+- 和家亲「设备信息与凭证」改为 5 分组弹窗（基本信息 / 共享与绑定 / 设备信息 fullInfo / 能力集 macCap / 接入与凭证），新增右键「查看设备类型库」搜索弹窗。
+
+### 安卓端跟进内容
+
+- 新增 [HejiaqinTypeLibrary.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/HejiaqinTypeLibrary.kt)：内置 `assets/hejiaqin_hardware.db`（655,360 字节，3885 条），首次使用释放到私有目录只读查询并缓存，支持类型 ID → 型号候选查询；
+- [HejiaqinAdapter.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/HejiaqinAdapter.kt)：
+  - 删除固定 SN / 类型段硬编码，`rememberEntry` 按显式 `type` + 官方类型库 + `fullInfo` 真实型号判定，维护并持久化 models / stacks / devEntries / devNames；
+  - 新增 `dcsGet`、`fetchFullInfo`、`fetchMacCap`、`jwtStatus`、`jwtExp`、`fmtTs`、`jsonValueText`，fullInfo/macCap 缓存成功 600 秒、失败 120 秒；
+  - 新增 `deviceInfo(context, sn)` 输出 5 个分组（基本信息含自定义昵称 / 共享与绑定 / 设备信息 fullInfo / 能力集 macCap / 接入与凭证），凭证只展示状态与到期时间；
+  - 直播、录像、对讲、告警、缩略图、事件录像、媒体提示全部改用动态 `isGstDeviceId`；
+  - 新摄像头按真实型号/云栈自动接入（非 GST 走 komect 链路，每设备独立 JWT/DCS）。
+- [GstCloud.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/GstCloud.kt)：新增 `registerGstSn` / `clearGstRegistry` 动态登记、`tokenStatus(context)`，nhe 缓存补充 uid / did / clientId / mobile。
+- 新增 [HejiaqinDialogs.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/HejiaqinDialogs.kt)：分组滚动设备信息弹窗（复制全部按「【分组】+ 标签：值」格式）、设备类型库弹窗（默认筛选安防监控类分类 12 / 协议 5，搜索全库 3885 条，列表最多显示前 1500 条，复制全部命中）。
+- [AggMonitorPage.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/AggMonitorPage.kt)：和家亲长按菜单新增「查看设备类型库」；「设备信息与凭证」改为后台查询后展示分组弹窗。
+- [AggPrefs.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/AggPrefs.kt) / [AggPlatform.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/AggPlatform.kt) / [AggMonitorStore.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/AggMonitorStore.kt)：设备识别元数据持久化/恢复，`hasMediaHint` 改用动态 GST 判断。
+- 说明：Python 弹窗位置大小记忆与标题固定高度属桌面 Qt 行为，安卓端使用系统弹窗（可滚动），无对应概念未移植。
+
+### 仓库同步锚点（v0.3.086 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.086.apk`，sha256 `9273F341A1C15C7CC6DBA59B611196721943C215F018301E5EC7D5A645DD0502`，96,046,205 字节 |
+| aapt 验证 | `versionCode=3086` / `versionName=0.3.086`；`assets/hejiaqin_hardware.db` 已打包进 APK |
+| 构建 | `BUILD SUCCESSFUL in 4m 15s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160；待真机确认和家亲 3 台设备型号/云栈识别、设备信息分组弹窗与类型库搜索 |
+
+---
+
 ## 2026-12-20 · 🏆 阶段性胜利锚点：直播录像 + 截图 + 读秒全平台对齐 Python 客户端（v0.3.085 真机验收）
 
 **里程碑结论**：聚合监控「直播录像 + 截图 + 录像读秒」阶段收尾。六大平台（Wosee、大华云联、小翼管家、乔安智联、和家亲、千里眼）直播录像与截图均已打通，用户真机逐平台测试确认功能正常，客户端此阶段已对齐 Python 客户端并定档。

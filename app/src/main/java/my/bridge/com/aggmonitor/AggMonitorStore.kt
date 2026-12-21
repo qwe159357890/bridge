@@ -179,6 +179,8 @@ object AggMonitorStore {
     /** 初始化全部平台快照（无网络请求；首次进入先预置六平台默认账号凭据）。 */
     fun init(context: Context) {
         AggPrefs.seedDefaultsIfMissing(context)
+        // 恢复和家亲设备识别结果（型号/云栈），保证消息页等场景在设备列表刷新前也能正确判定 GST
+        (adapters[AggPlatform.HEJIAQIN] as? HejiaqinAdapter)?.restoreMeta(context)
         if (snapshots.isEmpty()) {
             AggPlatform.entries.forEach { p -> refreshSnapshot(context, p) }
         }

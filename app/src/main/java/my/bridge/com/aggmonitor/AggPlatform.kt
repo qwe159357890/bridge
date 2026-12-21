@@ -111,7 +111,7 @@ data class AggMessage(
     val hasMediaHint: Boolean
         get() = thumbnail.isNotBlank() || imagePath.isNotBlank() ||
             (platform == AggPlatform.QIAOAN && (salt.isNotBlank() || efile.isNotBlank())) ||
-            (platform == AggPlatform.HEJIAQIN && deviceId == GstCloud.GST_SN)
+            (platform == AggPlatform.HEJIAQIN && GstCloud.isGstSn(deviceId))
 
     /** 序列化为完整 JSON（字段名与参考项目消息字典保持一致，便于落库恢复）。 */
     fun toJson(): String = org.json.JSONObject().apply {
