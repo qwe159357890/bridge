@@ -429,6 +429,21 @@ class HejiaqinAdapter : AggAdapter {
         return sn == GST_SN
     }
 
+    /**
+     * 取设备的 andlink 完整条目 ID（形如 cmcc-<typeId>-<SN>）。
+     *
+     * 对讲虚拟号接口加密的是 App 的 SmartHomeDevice.getId()，必须传 andlink ID 而非纯 SN；
+     * 未取到条目时返回空串，由调用方回退纯 SN。
+     *
+     * @param deviceId 设备 SN
+     * @return andlink 条目 ID 或空串
+     */
+    fun andlinkId(deviceId: String): String {
+        val sn = deviceId.trim()
+        ensureMetaLoaded()
+        return synchronized(lock) { devEntries[sn]?.optString("id") }.orEmpty().trim()
+    }
+
     /** 判断设备是否属于 GST 云栈（型号前缀 GST 或已识别登记）。 */
     private fun isGstDevice(device: AggDevice): Boolean =
         isGstDeviceId(device.deviceId) || device.model.startsWith("GST", ignoreCase = true)

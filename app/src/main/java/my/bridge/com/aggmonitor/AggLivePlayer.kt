@@ -696,7 +696,8 @@ fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () ->
         // 对讲优先：若云台面板打开先收起
         if (ptzOpen) closePtzPanel("点击对讲（对讲优先）")
         when (talkState) {
-            "starting" -> {}
+            // 开启中（含提示音等待）允许点击取消，协议侧立即中断并走 BYE 收尾
+            "starting" -> stopTalkFromUi("用户点击取消")
             "talking" -> stopTalkFromUi("用户点击结束")
             else -> beginTalk()
         }

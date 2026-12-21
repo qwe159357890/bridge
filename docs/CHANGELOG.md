@@ -24,6 +24,37 @@
 
 ---
 
+## 2026-12-21 · 🎙️ 和家亲对讲跟进 Python 客户端优化：动态虚拟号 OPP + 提示音延迟转绿 + 开启中可取消（v0.3.087）
+
+**参考端更新**（`O:\pythonWork\NVR\docs\和家亲\和家亲对讲报错排查与启动提速实录-2026-12-21.md`）：
+- 智能摄像头-3（SN `5402802000038271`，类型 ID `2320241`，型号 `ZXHN K746`，CM2P 云栈）首次暴露对讲旧实现写死旧设备 OPP（`1457243908464898048_ims_Talk`）的问题；
+- 改为按设备查询对讲虚拟号接口 `aicall.komect.com/fy/phone/device/public/vnum`，入参用 AES/ECB/PKCS5Padding 加密 **andlink 完整 ID**（`cmcc-<type>-<SN>`），返回 `vNum + "_ims_Talk"`；适配器输出 `andlink_id` 并透传给对讲模块；
+- INVITE 模板支持 `opp_number` 参数替换 `^\d+_ims_Talk$` 叶子并断言替换计数；
+- 握手阶段改为增量读帧命中即返回、心跳等待 0.15 秒、BYE 等待 0.5 秒，新增握手耗时日志与 200OK 诊断日志；
+- ACK 后新增 `TONE_DELAY = 1.5` 秒提示音等待（可被取消立即打断），等待结束才启动麦克风推流与界面转绿。
+
+### 安卓端跟进内容
+
+- [HejiaqinAdapter.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/HejiaqinAdapter.kt)：新增 `andlinkId(deviceId)`，返回并持久化 andlink 完整条目 ID；
+- [HejiaqinTalk.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/HejiaqinTalk.kt)：
+  - 新增 `encryptDeviceId` / `queryVirtualNum` / `urlEnc`，对讲开始时按 `andlinkId`（缺省回退纯 SN）查询设备级虚拟号，`oppNumber` 改为动态字段，ACK / BYE / INVITE 全部使用动态 OPP；
+  - `buildInvite(callId, keys, opp)` 增加 `^\d+_ims_Talk$` 叶子替换并校验替换命中（未命中抛错）；
+  - ACK 后新增 1.5 秒提示音等待（50ms 粒度检查停止位，可打断），等待结束才启动麦克风推流与 `onEvent(true)` 转绿；取消后照常发送 BYE 收尾；
+  - 登录①/登录②/200OK 等待与收尾增加停止位判断；心跳后等待 150ms、BYE 等待 500ms；新增握手耗时日志（虚拟号+连接 / 登录① / 登录② / 200OK）与 200OK 失败诊断日志（OPP / frames / lens）；
+- [AggLivePlayer.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/aggmonitor/AggLivePlayer.kt)：对讲「开启中」状态允许再次点击取消（此前忽略），取消后立即复位界面并通知协议侧中断、走 BYE 收尾。
+
+### 仓库同步锚点（v0.3.087 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道） |
+| 更新通道产物（mbh） | `bridge-v0.3.087.apk`，sha256 `2698DF157BFE7B5E50CF8353040B55CFE825F39CDC37221F126638A7A1597025`，96,062,589 字节 |
+| aapt 验证 | `versionCode=3087` / `versionName=0.3.087` |
+| 构建 | `BUILD SUCCESSFUL in 4m 28s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160；待真机用智能摄像头-3 验证对讲握手约 1 秒级、提示音后转绿、开启中可取消 |
+
+---
+
 ## 2026-12-21 · 🏠 和家亲跟进 Python 客户端更新：设备类型库 + 真实型号识别 + 设备信息/类型库弹窗（v0.3.086）
 
 **参考端更新**（`O:\pythonWork\NVR\docs\和家亲\和家亲设备型号识别与设备信息弹窗实录-2026-12-21.md`）：

@@ -8,9 +8,12 @@ import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.SSLSocket
 import kotlin.math.floor
 import kotlin.random.Random
@@ -19,6 +22,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val HJQ_TALK_TAG = "聚合监控[和家亲对讲]"
+// 对讲虚拟号查询接口（App VoIP SDK：OkManager.getOttVirtualNum）
+private const val HJQ_VNUM_URL = "https://aicall.komect.com/fy/phone/device/public/vnum"
+private const val HJQ_VNUM_APPKEY = "wo1h5v626mm1wblb"
+private const val HJQ_VNUM_AES_KEY = "ks1iocxnc38kiqda"
+// 对讲开始提示音时长估算：摄像头播完无回传信号，按固定时长延后转绿与起推流
+private const val HJQ_TONE_DELAY_MS = 1500L
 
 /** 和家亲对讲会话统一停止接口。 */
 private interface HejiaqinTalkSession {
@@ -71,7 +80,10 @@ object HejiaqinTalkManager {
          * :param onLevel: 麦克风电平回调
          * :return: 是否受理
          */
-        val s = CmccTalkSession(context.applicationContext, device, onEvent, onLevel)
+        val andlinkId = runCatching {
+            (AggMonitorStore.adapter(AggPlatform.HEJIAQIN) as? HejiaqinAdapter)?.andlinkId(device.deviceId)
+        }.getOrNull().orEmpty()
+        val s = CmccTalkSession(context.applicationContext, device, andlinkId, onEvent, onLevel)
         val old = synchronized(lock) {
             val cur = active
             active = s
@@ -351,6 +363,7 @@ private class GstTalkSession(
 private class CmccTalkSession(
     private val context: Context,
     private val device: AggDevice,
+    private val andlinkId: String,
     private val onEvent: (Boolean, String) -> Unit,
     private val onLevel: (Float) -> Unit,
 ) : HejiaqinTalkSession {
@@ -369,7 +382,9 @@ private class CmccTalkSession(
     private val version = "Common|1.30.0|1.30.0.0.1233|APP|HJQ|Android|||"
     private val sessionId = "N4XDsIjVSftv2v7VgP/u8qtWIbwK3oUq3kVY/fQoz/u/d6QFXrmaQg8O+GdwuJo3"
     private val passIdB64 = "yaq6ZKkCH6BfHs/fm+kkXQ=="
-    private val oppNumber = "1457243908464898048_ims_Talk"
+    // 对讲对端标识改为按设备动态查询虚拟号（App VoIP SDK：OkManager.getOttVirtualNum）
+    @Volatile
+    private var oppNumber: String = ""
 
     // 启动喊话线程
     fun start(): Boolean {
@@ -667,12 +682,51 @@ private class CmccTalkSession(
         return hex("$hex1:$nonce:$hex2")
     }
 
-    // 从资产读取 INVITE 模板并注入动态 CallId/密钥
-    private fun buildInvite(callId: String, keys: String): ByteArray {
+    // AES/ECB/PKCS5Padding 加密设备标识（对齐 App StringUtils.enCiper）
+    private fun encryptDeviceId(deviceKey: String): String {
+        /** 把 andlink 设备 ID 加密为虚拟号接口要求的 deviceId 参数
+         *
+         * :param deviceKey: andlink 设备条目 ID（cmcc-<type>-<SN>）
+         * :return: Base64 无换行密文
+         */
+        val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(HJQ_VNUM_AES_KEY.toByteArray(Charsets.UTF_8), "AES"))
+        val raw = cipher.doFinal(deviceKey.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(raw, Base64.NO_WRAP)
+    }
+
+    // URL 参数编码
+    private fun urlEnc(s: String): String = URLEncoder.encode(s, "UTF-8")
+
+    // 查询设备级对讲虚拟号（返回 <vNum>_ims_Talk 作为 OPP）
+    private fun queryVirtualNum(deviceKey: String): String {
+        /** 查询设备对讲虚拟号
+         *
+         * 接口：GET HJQ_VNUM_URL?deviceId=<AES(andlink_id)>&appKey=<VoIP SDK appKey>；
+         * 入参必须传 andlink 完整 ID（cmcc-<type>-<SN>），传纯 SN 服务端返回空 vNum。
+         *
+         * :param deviceKey: andlink 设备条目 ID，缺省时回退纯 SN
+         * :return: 对讲对端标识 <vNum>_ims_Talk
+         */
+        val url = "$HJQ_VNUM_URL?deviceId=${urlEnc(encryptDeviceId(deviceKey))}&appKey=${urlEnc(HJQ_VNUM_APPKEY)}"
+        val text = AggHttp.get(url, emptyMap(), AggHttp.trustAllClient)
+        val j = JSONObject(text)
+        val vnum = j.optString("vNum").ifBlank { j.optString("vnum") }.trim()
+        if (vnum.isEmpty()) throw IllegalStateException("查询对讲虚拟号失败：${text.take(200)}")
+        DiagLog.i(
+            HJQ_TALK_TAG,
+            "[喊话] 对讲虚拟号已获取：设备标识=$deviceKey vNum=$vnum deviceId=${j.optString("deviceId").take(48)}",
+        )
+        return "${vnum}_ims_Talk"
+    }
+
+    // 从资产读取 INVITE 模板并注入动态 CallId/密钥/对端标识
+    private fun buildInvite(callId: String, keys: String, opp: String): ByteArray {
         /** 构造 INVITE payload（模板树来自 assets/hejiaqin_invite_tree.json）
          *
          * :param callId: 新 CallId
          * :param keys: 新 f506 密钥对
+         * :param opp: 设备级对端标识 <vNum>_ims_Talk（替换模板内旧设备常量）
          * :return: protobuf 明文 payload
          */
         val text = context.assets.open("hejiaqin_invite_tree.json")
@@ -680,6 +734,8 @@ private class CmccTalkSession(
         val tree = JSONArray(text)
         val reCallId = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{8}-\\d{10}-\\d{6}-H13355009078120147@[\\d.]+$")
         val reKeys = Regex("^a:[0-9A-F]{8},v:[0-9A-F]{8}$")
+        val reOpp = Regex("^\\d+_ims_Talk$")
+        var oppHits = 0
 
         fun serializeNode(node: JSONArray): ByteArray {
             /** 递归序列化 INVITE 字段树并替换变量叶子
@@ -711,6 +767,10 @@ private class CmccTalkSession(
                         when {
                             reCallId.matches(txt) -> callId.toByteArray(Charsets.UTF_8)
                             reKeys.matches(txt) -> keys.toByteArray(Charsets.UTF_8)
+                            reOpp.matches(txt) -> {
+                                oppHits++
+                                opp.toByteArray(Charsets.UTF_8)
+                            }
                             else -> raw
                         }
                     }
@@ -723,7 +783,11 @@ private class CmccTalkSession(
             }
             return out.toByteArray()
         }
-        return serializeNode(tree)
+        val out = serializeNode(tree)
+        if (opp.isNotBlank() && oppHits == 0) {
+            throw IllegalStateException("INVITE 模板未替换对端标识（模板缺少 *_ims_Talk 叶子）")
+        }
+        return out
     }
 
     // 解析 200OK 中的音频媒体块
@@ -799,11 +863,17 @@ private class CmccTalkSession(
         var started = false
         var ackSent = false
         try {
+            val t0 = System.currentTimeMillis()
+            // 虚拟号查询优先用 andlink 完整 ID，未取到时回退纯 SN
+            val deviceKey = andlinkId.ifBlank { device.deviceId }
+            oppNumber = queryVirtualNum(deviceKey)
+            if (stopFlag.get()) return
             val socket = Socket()
             socket.connect(InetSocketAddress(serverHost, serverPort), 10000)
             sock = socket
             val rx = CmccRx(socket)
             rxSock = rx
+            val tConn = System.currentTimeMillis()
             val localIp = socket.localAddress?.hostAddress ?: "192.168.1.5"
             val r1 = randHex(8)
             val r2 = randHex(8)
@@ -829,8 +899,10 @@ private class CmccTalkSession(
                         }
                     }
                 }
-            }, { nonce.isNotEmpty() })
+            }, { nonce.isNotEmpty() || stopFlag.get() })
+            if (stopFlag.get()) return
             if (nonce.isEmpty()) throw IllegalStateException("登录① 未拿到 Nonce")
+            val tLogin1 = System.currentTimeMillis()
             // 登录②（带 ExtraParam 绑定）
             val pwd = makePassword(nonce)
             val extra1 = concatBytes(pbStr(1, "sessionID"), pbStr(2, sessionId))
@@ -857,10 +929,13 @@ private class CmccTalkSession(
                     }
                     if (hit) loginOk = true
                 }
-            }, { loginOk })
+            }, { loginOk || stopFlag.get() })
+            if (stopFlag.get()) return
             if (!loginOk) throw IllegalStateException("登录② 未通过")
-            // 心跳 + 构造 INVITE（每次换新 CallId/密钥）
+            val tLogin2 = System.currentTimeMillis()
+            // 心跳 + 构造 INVITE（每次换新 CallId/密钥/设备级对端标识）；心跳最多等 0.15s 看应答
             sendFrame(socket, 0x1f40, ByteArray(0))
+            rx.waitFor(150, { _, _ -> }, { false })
             val newCallId = "${randHex(8)}-${randHex(8)}-${System.currentTimeMillis() / 1000}-${randDigits(6)}-$user@$localIp"
             fun rand8Upper(): String {
                 /** 生成 8 位大写十六进制密钥串
@@ -872,7 +947,7 @@ private class CmccTalkSession(
             }
             activeCallId = newCallId
             val keys = "a:${rand8Upper()},v:${rand8Upper()}"
-            val invite = buildInvite(newCallId, keys)
+            val invite = buildInvite(newCallId, keys, oppNumber)
             val clientKey = keys.substring(2, 10).toLong(16)
             sendFrame(socket, 0x7d0, invite)
             // 收 200OK 并解析音频媒体块（解析到音频块立即继续，不再额外等待 3 秒）
@@ -886,8 +961,17 @@ private class CmccTalkSession(
                         if (findAudioMedia(payload, 0, m)) mediaFound = m
                     }
                 }
-            }, { mediaFound != null })
-            val media = mediaFound ?: throw IllegalStateException("200OK 未解析出音频媒体块")
+            }, { mediaFound != null || stopFlag.get() })
+            if (stopFlag.get()) return
+            val media = mediaFound ?: throw IllegalStateException(
+                "200OK 未解析出音频媒体块（OPP=$oppNumber frames=${allFa0.size} lens=${allFa0.map { it.size }}）"
+            )
+            val tInvite = System.currentTimeMillis()
+            DiagLog.i(
+                HJQ_TALK_TAG,
+                "[喊话] 握手耗时：虚拟号+连接=${tConn - t0}ms 登录①=${tLogin1 - tConn}ms " +
+                    "登录②=${tLogin2 - tLogin1}ms 200OK=${tInvite - tLogin2}ms",
+            )
             DiagLog.i(HJQ_TALK_TAG, "[喊话] 音频媒体块：${media.ip}:${media.port}")
             // ACK（不发则停留未确认态，摄像头喇叭不开）
             var ackResult = 0L
@@ -906,72 +990,85 @@ private class CmccTalkSession(
             val ackPayload = concatBytes(pbVarint(1, ackResult), pbStr(2, ackCallInfo), pbStr(127, proxy))
             sendFrame(socket, 0x2710, ackPayload)
             ackSent = true
-            DiagLog.i(HJQ_TALK_TAG, "[喊话] ACK 已发送，准备麦克风上行")
-            // 麦克风 + UDP 推流（G.711A PT=8，160B/20ms）
-            val audioUdp = DatagramSocket()
-            udpSock = audioUdp
-            udp = audioUdp
-            val queue = LinkedBlockingQueue<ByteArray>(16)
-            val m = TalkMic(
-                context = context,
-                frameSamples = 160,
-                gain = 1f,
-                onFrame = { f -> queue.poll(); queue.offer(f) },
-                onLevel = onLevel,
-                onError = { msg -> onEvent(false, msg) },
-            )
-            m.start()
-            mic = m
-            val target = InetSocketAddress(media.ip, media.port)
-            val rtcpTarget = InetSocketAddress(media.ip, media.port + 1)
-            var seq = Random.nextInt(0, 30001)
-            var ts = Random.nextInt(0, 60001).toLong()
-            var frameN = 0
-            var lastHb = 0L
-            started = true
-            DiagLog.i(HJQ_TALK_TAG, "[喊话] 对讲已开始：RTP 推流 → ${media.ip}:${media.port}（${device.name}）")
-            onEvent(true, "")
-            while (!stopFlag.get()) {
-                val now = System.currentTimeMillis()
-                if (now - lastHb >= 1000) {
-                    lastHb = now
-                    runCatching { sendFrame(socket, 0x1f40, ByteArray(0)) }
-                    runCatching {
-                        val ntp = now / 1000.0 + 2208988800.0
-                        val ntpS = floor(ntp).toLong()
-                        val ntpF = ((ntp - ntpS) * 4294967296.0).toLong()
-                        val sr = concatBytes(
-                            byteArrayOf(0x80.toByte(), 200.toByte(), 0x00, 0x06),
-                            intToBe4(clientKey.toInt()),
-                            intToBe4(ntpS.toInt()),
-                            intToBe4(ntpF.toInt()),
-                            intToBe4(ts.toInt()),
-                            intToBe4(frameN),
-                            intToBe4(frameN * 160),
-                        )
-                        val sdes = concatBytes(
-                            byteArrayOf(0x81.toByte(), 202.toByte(), 0x00, 0x02),
-                            intToBe4(clientKey.toInt()),
-                            byteArrayOf(0x01, 0x00, 0x00, 0x00),
-                        )
-                        val pkt = concatBytes(sr, sdes)
-                        audioUdp.send(DatagramPacket(pkt, pkt.size, rtcpTarget))
-                    }
+            DiagLog.i(HJQ_TALK_TAG, "[喊话] ACK 已发（result=$ackResult）")
+            // 提示音等待：摄像头收到 INVITE 后本地播“对讲开始”提示音，播完不回传任何信号；
+            // 按固定时长延后转绿与起推流，等待可被停止立即打断（打断后仍走 BYE 收尾）
+            val toneEnd = System.currentTimeMillis() + HJQ_TONE_DELAY_MS
+            var toneCancelled = false
+            while (System.currentTimeMillis() < toneEnd) {
+                if (stopFlag.get()) {
+                    toneCancelled = true
+                    break
                 }
-                val frame = queue.poll()
-                if (frame != null) {
-                    val hdr = concatBytes(
-                        byteArrayOf(0x80.toByte(), 8, ((seq shr 8) and 0xFF).toByte(), (seq and 0xFF).toByte()),
-                        intToBe4(ts.toInt()),
-                        intToBe4(clientKey.toInt()),
-                    )
-                    val rtp = concatBytes(hdr, frame)
-                    runCatching { audioUdp.send(DatagramPacket(rtp, rtp.size, target)) }
-                    seq = (seq + 1) and 0xFFFF
-                    ts = (ts + 160) and 0xFFFFFFFFL
-                    frameN++
-                } else {
-                    Thread.sleep(5)
+                Thread.sleep(minOf(50L, (toneEnd - System.currentTimeMillis()).coerceAtLeast(1L)))
+            }
+            if (!toneCancelled && !stopFlag.get()) {
+                // 麦克风 + UDP 推流（G.711A PT=8，160B/20ms）
+                val audioUdp = DatagramSocket()
+                udpSock = audioUdp
+                udp = audioUdp
+                val queue = LinkedBlockingQueue<ByteArray>(16)
+                val m = TalkMic(
+                    context = context,
+                    frameSamples = 160,
+                    gain = 1f,
+                    onFrame = { f -> queue.poll(); queue.offer(f) },
+                    onLevel = onLevel,
+                    onError = { msg -> onEvent(false, msg) },
+                )
+                m.start()
+                mic = m
+                val target = InetSocketAddress(media.ip, media.port)
+                val rtcpTarget = InetSocketAddress(media.ip, media.port + 1)
+                var seq = Random.nextInt(0, 30001)
+                var ts = Random.nextInt(0, 60001).toLong()
+                var frameN = 0
+                var lastHb = 0L
+                started = true
+                DiagLog.i(HJQ_TALK_TAG, "[喊话] 对讲已开始：RTP 推流 → ${media.ip}:${media.port}（${device.name}）")
+                onEvent(true, "")
+                while (!stopFlag.get()) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastHb >= 1000) {
+                        lastHb = now
+                        runCatching { sendFrame(socket, 0x1f40, ByteArray(0)) }
+                        runCatching {
+                            val ntp = now / 1000.0 + 2208988800.0
+                            val ntpS = floor(ntp).toLong()
+                            val ntpF = ((ntp - ntpS) * 4294967296.0).toLong()
+                            val sr = concatBytes(
+                                byteArrayOf(0x80.toByte(), 200.toByte(), 0x00, 0x06),
+                                intToBe4(clientKey.toInt()),
+                                intToBe4(ntpS.toInt()),
+                                intToBe4(ntpF.toInt()),
+                                intToBe4(ts.toInt()),
+                                intToBe4(frameN),
+                                intToBe4(frameN * 160),
+                            )
+                            val sdes = concatBytes(
+                                byteArrayOf(0x81.toByte(), 202.toByte(), 0x00, 0x02),
+                                intToBe4(clientKey.toInt()),
+                                byteArrayOf(0x01, 0x00, 0x00, 0x00),
+                            )
+                            val pkt = concatBytes(sr, sdes)
+                            audioUdp.send(DatagramPacket(pkt, pkt.size, rtcpTarget))
+                        }
+                    }
+                    val frame = queue.poll()
+                    if (frame != null) {
+                        val hdr = concatBytes(
+                            byteArrayOf(0x80.toByte(), 8, ((seq shr 8) and 0xFF).toByte(), (seq and 0xFF).toByte()),
+                            intToBe4(ts.toInt()),
+                            intToBe4(clientKey.toInt()),
+                        )
+                        val rtp = concatBytes(hdr, frame)
+                        runCatching { audioUdp.send(DatagramPacket(rtp, rtp.size, target)) }
+                        seq = (seq + 1) and 0xFFFF
+                        ts = (ts + 160) and 0xFFFFFFFFL
+                        frameN++
+                    } else {
+                        Thread.sleep(5)
+                    }
                 }
             }
         } catch (e: InterruptedException) {
@@ -996,7 +1093,7 @@ private class CmccTalkSession(
                             pbStr(4, activeCallId), pbStr(502, "0"),
                         )
                         sendFrame(socket, 0x1388, concatBytes(pbStr(1, callInfo), pbStr(2, pbStr(3, "bye"))))
-                        rxSock?.waitFor(800, { _, _ -> }, { false })
+                        rxSock?.waitFor(500, { _, _ -> }, { false })
                     }
                 }
                 runCatching { socket.close() }

@@ -224,8 +224,10 @@ android {
         // v0.3.085：补齐录像读秒显示（对齐 Python 客户端“录像中 m:ss”），顶部栏红点+已录时长 250ms 采样刷新。
         // v0.3.086：跟进 Python 客户端和家亲更新——内置官方设备类型库 hardware.db（3885 条）+ DCS fullInfo 真实型号识别、
         //   多设备多型号云栈动态判定、设备信息与凭证分组弹窗、设备类型库查看弹窗、nhe token 状态摘要。
-        versionCode = 3086
-        versionName = "0.3.086"
+        // v0.3.087：跟进 Python 客户端和家亲对讲优化——按设备动态查询虚拟号 OPP（AES 加密 andlink ID）、INVITE 对端替换断言、
+        //   握手耗时日志、ACK 后 1.5 秒提示音延迟转绿（可取消打断并走 BYE）、开启中可点击取消。
+        versionCode = 3087
+        versionName = "0.3.087"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），
