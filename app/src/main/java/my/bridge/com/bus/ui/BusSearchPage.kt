@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -73,6 +74,8 @@ fun BusSearchPage() {
         try {
             val loc = BusUiState.lastLocationWgs
             result = BusRepository.search(context, kw, loc?.lat, loc?.lng)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.w("[实时公交] 搜索失败：${e.message}")
             error = e.message ?: "搜索失败"

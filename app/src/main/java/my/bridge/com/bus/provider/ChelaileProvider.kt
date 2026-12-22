@@ -754,10 +754,22 @@ class ChelaileProvider(
 
         val depDesc = data.optString("depDesc")
         val preArrival = data.optString("preArrivalTime").takeIf { it.isNotBlank() }
+        val beijingNow = Calendar.getInstance(
+            TimeZone.getTimeZone("Asia/Shanghai"),
+            Locale.CHINA,
+        )
+        val nowHm = "%02d:%02d".format(
+            beijingNow.get(Calendar.HOUR_OF_DAY),
+            beijingNow.get(Calendar.MINUTE),
+        )
+        val beforeFirst = firstTime.isNotBlank() && nowHm < firstTime
+        val afterLast = lastTime.isNotBlank() && nowHm > lastTime
+        val waitingDeparture = depDesc.contains("等待发车") || depDesc.contains("未发车") || depDesc.contains("尚未发车")
         val operatingState = when {
             depDesc.contains("停运") -> "停运"
-            depDesc.contains("等待发车") -> "等待发车"
             depDesc.contains("末班已过") || depDesc.contains("不在运营时间") -> "已结束"
+            waitingDeparture || beforeFirst -> "未发车"
+            afterLast && liveBuses.isEmpty() -> "已结束"
             else -> "运行中"
         }
         return BusLineDetail(

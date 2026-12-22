@@ -24,6 +24,44 @@
 
 ---
 
+## 2026-12-22 · 🗺️ 实时公交二轮优化：地图选点 + 分级提醒/已过站/未发车 + 主页排序真正紧凑（v0.3.093）
+
+**需求与日志结论**：
+- 真机日志（设备 `f2c38ebee251a196`）显示 `高德 SDK 隐私合规声明完成`、`高德 Android Key 已注入（****85eb）`、`高德 SDK 算路返回方案数=4`（2 次），确认 Android 平台 Key（`c4bca...85eb`）正确、包名+调试 SHA-1 绑定生效且 SDK 算路成功；唯一警告 `高德 SDK 输入提示失败，回落 Web：The coroutine scope left the composition` 是协程取消被误判为失败，已修复。
+- 主页排序按钮此前仍被 Material3 `TextButton` 的 48dp 最小触控宽度撑宽，本次改为自定义 clickable Text。
+
+### 实现与修复内容
+
+- **路线规划地图选点**（新增 [BusMapPickerDialog.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusMapPickerDialog.kt)，修改 [BusRoutePage.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusRoutePage.kt)）：
+  - 起点/终点输入框右侧改为地图图标按钮，点击弹出全屏地图选点框；
+  - 弹框内搜索框输入地点关键词（高德输入提示 SDK 优先 / Web 兜底），搜索后自动定位第一条并展示候选；
+  - 地图支持点击选点、拖动红色标记、`+ / −` 缩放；选点后逆地理编码回显地址名；
+  - 提供「📍 使用当前位置」快速定位（含权限申请与提示）；地图不可用时降级为搜索/当前位置选点；
+  - 高德层新增 `reverseGeocodeDetail`（Web 入口）、`BusRepository.reverseGeocodeAddress` 与 `BusAddress` 模型。
+- **追踪提醒分级策略**（[BusRepository.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/BusRepository.kt)、[BusModels.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/BusModels.kt)）：
+  - 新增 `lastNotifiedRemaining` / `lastNotifyAtMillis` 会话字段；
+  - 未发车不提醒；剩余 ≥2 站时每减少一站提醒一次；剩余 0~1 站每 60 秒提醒一次；已到站仅提醒一次；换车/新车首次提醒一次。
+  - 已过站处理：指定车辆已超过目标站或全线车辆均已超过目标站时，结束追踪（active=false）、取消常驻通知、首页卡片红色提示「已过站点（XX），请重新追踪」并发送一次性高优先级通知。
+- **未发车状态**（[ChelaileProvider.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/provider/ChelaileProvider.kt)、[BusLinePage.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusLinePage.kt)、[BusHomePage.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusHomePage.kt)）：
+  - 线路详情根据 `depDesc`（等待发车/未发车）、当前北京时间早于首班时间、末班已过且无在途车，判定「未发车 / 已结束 / 运行中」；
+  - 线路头部显示「未发车 · 预计 HH:mm 发车」；追踪状态显示「未发车 · 预计 HH:mm 发车 · 车牌」且不发到站提醒；首页追踪卡片按未发车/已过站显示橙/红色。
+- **主页页面排序按钮真正紧凑**（[SettingsPages.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/ui/SettingsPages.kt)）：
+  - 新增 `CompactOrderAction`（clickable Text，3dp 左右内边距，无 48dp 最小宽度）；缩小序号列宽与行内边距，名称列显著加宽并单行省略。
+- **输入提示协程取消修复**（[AmapRouteGateway.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/amap/AmapRouteGateway.kt)、[BusRoutePage.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusRoutePage.kt)、各轮询页）：
+  - 捕获 `CancellationException` 时直接上抛，不再当成失败回落 Web / 记录错误日志。
+
+### 仓库同步锚点（v0.3.093 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道；仅推送 main 不建 tag，沿用 v0.3.086~092 做法） |
+| 更新通道产物（mbh） | `bridge-v0.3.093.apk`，sha256 `86195BEA21C26CAF186F44B109334A394DEE5CA67C6AABDCF6210B021A8B2571`，166,848,226 字节 |
+| aapt 验证 | `versionCode=3093` / `versionName=0.3.093` |
+| 构建 | `BUILD SUCCESSFUL in 7m 45s`（`gradlew :app:assembleDebug`；先 `compileDebugKotlin` 通过） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160，`/download` 页面已显示 0.3.093；待真机验证地图选点、分级提醒、已过站、未发车及设置页按钮排布 |
+
+---
+
 ## 2026-12-22 · 🔧 实时公交首轮真机反馈修复 + 高德算路来源日志 + 主页排序按钮紧凑化（v0.3.092）
 
 **背景**：v0.3.091 真机测试反馈 5 个问题（截图见 `immich-20261222_102214`）；同时补充高德算路 SDK/Web 来源区分日志便于拉取日志分析。

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -104,6 +105,8 @@ fun BusLinePage(entry: BusNavEntry.Line) {
                 )
                 detail = d
                 error = null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.w("[实时公交] 线路详情刷新失败：${e.message}")
                 error = e.message ?: "线路数据加载失败"
@@ -205,12 +208,27 @@ fun BusLinePage(entry: BusNavEntry.Line) {
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
-                            val statusLine = d.statusDescription.ifBlank { d.operatingState }
+                            val nextDepartureText = d.nextDepartureFromStart?.takeIf { it.isNotBlank() }
+                                ?: d.line.firstTime.takeIf { it.isNotBlank() }
+                            val statusLine = if (d.operatingState == "未发车") {
+                                buildString {
+                                    append("未发车")
+                                    if (!nextDepartureText.isNullOrBlank()) append(" · 预计 ${nextDepartureText} 发车")
+                                }
+                            } else {
+                                d.statusDescription.ifBlank { d.operatingState }
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                BusDot(if (d.operatingState == "运行中") BusColors.Green else BusColors.Orange)
+                                BusDot(
+                                    when (d.operatingState) {
+                                        "运行中" -> BusColors.Green
+                                        "未发车" -> BusColors.Orange
+                                        else -> BusColors.Gray
+                                    }
+                                )
                                 Spacer(Modifier.width(6.dp))
                                 Text(statusLine, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (!d.nextDepartureFromStart.isNullOrBlank()) {
+                                if (d.operatingState != "未发车" && !d.nextDepartureFromStart.isNullOrBlank()) {
                                     Spacer(Modifier.width(8.dp))
                                     Text("下一班 ${d.nextDepartureFromStart}", fontSize = 12.sp, color = BusColors.BrandBlue)
                                 }

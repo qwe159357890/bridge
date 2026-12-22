@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
 
+import my.bridge.com.bus.BusAddress
 import my.bridge.com.bus.BusAmapStop
 import my.bridge.com.bus.BusGeo
 import my.bridge.com.bus.BusLatLng
@@ -125,7 +126,39 @@ class AmapWebClient {
         return result
     }
 
-    // 逆地理编码（GCJ02）
+    // 逆地理编码详情（GCJ02）
+    /**
+     * 高德逆地理编码详情（返回格式化地址、城市、区县，供地图选点回显）
+     *
+     * @param lat 纬度（GCJ02）
+     * @param lng 经度（GCJ02）
+     * @param key 高德 Web 服务 Key
+     * @return 地址详情；失败返回 null
+     */
+    suspend fun reverseGeocodeDetail(lat: Double, lng: Double, key: String): BusAddress? {
+        return runCatching {
+            val json = get(
+                "/geocode/regeo",
+                linkedMapOf("location" to BusGeo.lngLatString(lat, lng), "extensions" to "base"),
+                key,
+                "逆地理",
+            )
+            val regeocode = json.optJSONObject("regeocode")
+            val formatted = regeocode?.optString("formatted_address").orEmpty()
+                .trim().takeIf { it.isNotBlank() && it != "[]" }.orEmpty()
+            val addr = regeocode?.optJSONObject("addressComponent")
+            val city = cleanCityName(optText(addr?.opt("city")))
+                ?: cleanCityName(optText(addr?.opt("province")))
+                ?: ""
+            val district = optText(addr?.opt("district"))
+            val name = formatted.ifBlank {
+                listOf(city, district).filter { it.isNotBlank() }.joinToString("")
+            }
+            if (name.isBlank()) null else BusAddress(name = name, city = city, district = district)
+        }.onFailure { Timber.w("[实时公交] 高德逆地理失败：${it.message}") }.getOrNull()
+    }
+
+    // 逆地理编码（GCJ02，仅城市名）
     /**
      * 高德逆地理编码，返回城市名
      *
@@ -135,18 +168,9 @@ class AmapWebClient {
      * @return 清洗后的城市名；失败返回 null
      */
     suspend fun reverseGeocodeCity(lat: Double, lng: Double, key: String): String? {
-        return runCatching {
-            val json = get(
-                "/geocode/regeo",
-                linkedMapOf("location" to BusGeo.lngLatString(lat, lng), "extensions" to "base"),
-                key,
-                "逆地理",
-            )
-            val addr = json.optJSONObject("regeocode")?.optJSONObject("addressComponent")
-            val city = cleanCityName(optText(addr?.opt("city")))
-                ?: cleanCityName(optText(addr?.opt("province")))
-            city?.takeIf { it.isNotBlank() }
-        }.onFailure { Timber.w("[实时公交] 高德逆地理失败：${it.message}") }.getOrNull()
+        val detail = reverseGeocodeDetail(lat, lng, key) ?: return null
+        return detail.city.takeIf { it.isNotBlank() }
+            ?: detail.name.takeIf { it.isNotBlank() }
     }
 
     // 周边公交站检索

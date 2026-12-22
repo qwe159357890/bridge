@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import timber.log.Timber
@@ -96,6 +97,8 @@ fun BusStopPage(stop: BusStopInfo) {
                     if (selectedPlatform >= list.size) selectedPlatform = 0
                 }
                 error = null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.w("[实时公交] 站点详情刷新失败：${e.message}")
                 error = e.message ?: "站点数据加载失败"

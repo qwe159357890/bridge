@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -84,6 +86,8 @@ fun BusRoutePage() {
     var schemes by remember { mutableStateOf<List<BusRouteScheme>>(emptyList()) }
     var selectedIndex by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
+    // 地图选点目标：0=起点 1=终点，null=未打开
+    var pickerTarget by remember { mutableStateOf<Int?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -153,6 +157,8 @@ fun BusRoutePage() {
         tipsLoading = true
         try {
             tips = BusRepository.searchTips(context, kw, BusUiState.lastLocationGcj ?: originPoint)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.w("[实时公交] 输入提示失败：${e.message}")
             tips = emptyList()
@@ -188,39 +194,15 @@ fun BusRoutePage() {
                             trailingIcon = {
                                 IconButton(
                                     onClick = {
-                                        if (!LocationHelper.hasPermission(context)) {
-                                            Toast.makeText(context, "请先授予定位权限", Toast.LENGTH_SHORT).show()
-                                            permissionLauncher.launch(
-                                                arrayOf(
-                                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                                )
-                                            )
-                                        } else {
-                                            scope.launch {
-                                                Toast.makeText(context, "正在定位…", Toast.LENGTH_SHORT).show()
-                                                acquireLocation()
-                                                if (originPoint != null) {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "已选择当前位置：我的位置",
-                                                        Toast.LENGTH_SHORT,
-                                                    ).show()
-                                                } else {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "定位失败，请检查定位服务或手动输入地点",
-                                                        Toast.LENGTH_SHORT,
-                                                    ).show()
-                                                }
-                                            }
-                                        }
+                                        editingField = null
+                                        tips = emptyList()
+                                        pickerTarget = 0
                                     },
                                     enabled = !locating,
                                 ) {
                                     Icon(
-                                        Icons.Filled.LocationOn,
-                                        contentDescription = "定位并选择当前位置",
+                                        Icons.Filled.Map,
+                                        contentDescription = "打开地图选择起点",
                                         tint = BusColors.BrandBlue,
                                     )
                                 }
@@ -240,6 +222,22 @@ fun BusRoutePage() {
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         placeholder = { Text("终点（输入地点关键词）", fontSize = 13.sp) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    editingField = null
+                                    tips = emptyList()
+                                    pickerTarget = 1
+                                },
+                                enabled = !locating,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Map,
+                                    contentDescription = "打开地图选择终点",
+                                    tint = BusColors.BrandBlue,
+                                )
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     )
                     Row(
@@ -555,6 +553,37 @@ fun BusRoutePage() {
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    // 地图选点弹窗（起点/终点共用）
+    pickerTarget?.let { target ->
+        val isOrigin = target == 0
+        BusMapPickerDialog(
+            title = if (isOrigin) "选择起点" else "选择终点",
+            initialPoint = if (isOrigin) originPoint else destPoint,
+            initialName = if (isOrigin) originName else destName,
+            initialKeyword = if (isOrigin) {
+                originName.takeIf { it != "我的位置" && originPoint == null } ?: ""
+            } else {
+                destName.takeIf { destPoint == null } ?: ""
+            },
+            initialCenter = BusUiState.lastLocationGcj ?: originPoint,
+            onDismiss = { pickerTarget = null },
+            onConfirm = { point, name ->
+                if (isOrigin) {
+                    originPoint = point
+                    originName = name
+                } else {
+                    destPoint = point
+                    destName = name
+                }
+                pickerTarget = null
+                editingField = null
+                tips = emptyList()
+                schemes = emptyList()
+                error = null
+            },
+        )
     }
 }
 

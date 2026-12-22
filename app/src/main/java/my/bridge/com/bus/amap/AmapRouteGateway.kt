@@ -4,6 +4,7 @@ import android.content.Context
 
 import timber.log.Timber
 
+import my.bridge.com.bus.BusAddress
 import my.bridge.com.bus.BusAmapStop
 import my.bridge.com.bus.BusGeo
 import my.bridge.com.bus.BusLatLng
@@ -41,6 +42,8 @@ class AmapRouteGateway {
             try {
                 val sdkResult = AmapSdkService(context).searchTips(kw, cityName, location)
                 if (sdkResult.isNotEmpty()) return sdkResult
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 sdkError = e
                 Timber.w("[实时公交] 高德 SDK 输入提示失败，回落 Web：${e.message}")
@@ -92,6 +95,8 @@ class AmapRouteGateway {
                     return assignTags(sdkResult)
                 }
                 Timber.w("[实时公交] 高德 SDK 算路返回空方案，准备尝试 Web 服务兜底")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 sdkError = e
                 Timber.w("[实时公交] 高德算路来源=Web服务兜底（Android平台SDK调用失败：${e.message}）")
@@ -132,6 +137,23 @@ class AmapRouteGateway {
         if (key.isBlank()) return null
         return runCatching { webClient.reverseGeocodeCity(latGcj, lngGcj, key) }
             .onFailure { Timber.w("[实时公交] 高德逆地理失败：${it.message}") }
+            .getOrNull()
+    }
+
+    // 逆地理详情（Web 服务）
+    /**
+     * 调用高德 Web 逆地理编码获取地址详情（地图选点回显）
+     *
+     * @param context 应用上下文
+     * @param latGcj 纬度（GCJ02）
+     * @param lngGcj 经度（GCJ02）
+     * @return 地址详情；失败或无 Key 返回 null
+     */
+    suspend fun reverseGeocodeDetail(context: Context, latGcj: Double, lngGcj: Double): BusAddress? {
+        val key = BusAmapConfig.webKey(context)
+        if (key.isBlank()) return null
+        return runCatching { webClient.reverseGeocodeDetail(latGcj, lngGcj, key) }
+            .onFailure { Timber.w("[实时公交] 高德逆地理详情失败：${it.message}") }
             .getOrNull()
     }
 

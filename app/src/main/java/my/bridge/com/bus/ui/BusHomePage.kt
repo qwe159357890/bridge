@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -150,6 +151,8 @@ fun BusHomePage() {
                 refreshing = true
                 BusRepository.fetchNearby(context, loc.lat, loc.lng, limit = 4)
                 errorText = null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.w("[实时公交] 附近站点刷新失败：${e.message}")
                 errorText = e.message ?: "附近站点刷新失败"
@@ -224,10 +227,16 @@ fun BusHomePage() {
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(2.dp))
+                            val statusText = session.lastStatusText.ifBlank { "等待实时数据刷新…" }
+                            val statusColor = when {
+                                statusText.contains("已过站") -> BusColors.Red
+                                statusText.contains("未发车") -> BusColors.Orange
+                                else -> BusColors.BrandBlue
+                            }
                             Text(
-                                session.lastStatusText.ifBlank { "等待实时数据刷新…" },
+                                statusText,
                                 fontSize = 13.sp,
-                                color = BusColors.BrandBlue,
+                                color = statusColor,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,

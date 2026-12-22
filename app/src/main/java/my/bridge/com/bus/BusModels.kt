@@ -197,6 +197,8 @@ data class BusTrackingSession(
     val remindAheadStops: Int = 1,
     val targetBusId: String = "",
     val lastNotifiedBusId: String = "",
+    val lastNotifiedRemaining: Int = Int.MIN_VALUE,
+    val lastNotifyAtMillis: Long = 0L,
     val lastEtaText: String = "",
     val lastRemainingStops: Int = -1,
     val lastStatusText: String = "",
@@ -226,6 +228,13 @@ data class BusTip(
     val cityName: String = "",
     val lng: Double = 0.0,
     val lat: Double = 0.0,
+)
+
+// 高德逆地理地址（地图选点回显用）
+data class BusAddress(
+    val name: String,
+    val city: String = "",
+    val district: String = "",
 )
 
 // 换乘方案分段

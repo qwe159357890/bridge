@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -104,17 +103,18 @@ fun GeneralSettings(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "${pos + 1}. ",
-                            fontSize = 12.sp,
+                            "${pos + 1}.",
+                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Medium,
+                            modifier = Modifier.width(18.dp),
                         )
-                        Text(TabOrderPrefs.PAGE_ICONS[pageId], fontSize = 15.sp)
-                        Spacer(Modifier.width(4.dp))
+                        Text(TabOrderPrefs.PAGE_ICONS[pageId], fontSize = 14.sp)
+                        Spacer(Modifier.width(3.dp))
                         Column(Modifier.weight(1f)) {
                             // 显示名：自定义名优先，否则默认名（单行省略，已隐藏页面置灰显示）
                             Text(
@@ -145,19 +145,18 @@ fun GeneralSettings(
                                 )
                             }
                         }
-                        // 紧凑按钮：缩小左右内边距与最小尺寸，避免把页面名称挤掉
-                        TextButton(
-                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 32.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        // 真正紧凑操作按钮：用 clickable Text 替代 TextButton，避免 Material 48dp 最小触控宽度把名称列挤掉
+                        CompactOrderAction(
+                            text = "改名",
                             onClick = {
                                 renameTarget = pageId
                                 renameText = TabOrderPrefs.displayName(homeTabNames, pageId)
                             },
-                        ) { Text("改名", fontSize = 12.sp, maxLines = 1) }
+                        )
                         // 上移（首位禁用）
-                        TextButton(
-                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 32.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        CompactOrderAction(
+                            text = "上移",
+                            enabled = pos > 0,
                             onClick = {
                                 if (pos > 0) {
                                     val next = homeTabOrder.toMutableList()
@@ -165,12 +164,11 @@ fun GeneralSettings(
                                     onHomeTabOrderChange(next)
                                 }
                             },
-                            enabled = pos > 0,
-                        ) { Text("上移", fontSize = 12.sp, maxLines = 1) }
+                        )
                         // 下移（末位禁用）
-                        TextButton(
-                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 32.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        CompactOrderAction(
+                            text = "下移",
+                            enabled = pos < homeTabOrder.size - 1,
                             onClick = {
                                 if (pos < homeTabOrder.size - 1) {
                                     val next = homeTabOrder.toMutableList()
@@ -178,19 +176,17 @@ fun GeneralSettings(
                                     onHomeTabOrderChange(next)
                                 }
                             },
-                            enabled = pos < homeTabOrder.size - 1,
-                        ) { Text("下移", fontSize = 12.sp, maxLines = 1) }
+                        )
                         // 隐藏/显示切换（至少保留一个可见页面，末个可见页面禁用隐藏）
-                        TextButton(
-                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 32.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        CompactOrderAction(
+                            text = if (isHidden) "显示" else "隐藏",
+                            enabled = isHidden || visibleCount > 1,
                             onClick = {
                                 val next = homeTabHidden.toMutableSet()
                                 if (isHidden) next.remove(pageId) else next.add(pageId)
                                 onHomeTabHiddenChange(next)
                             },
-                            enabled = isHidden || visibleCount > 1,
-                        ) { Text(if (isHidden) "显示" else "隐藏", fontSize = 12.sp, maxLines = 1) }
+                        )
                     }
                 }
                 Text(
@@ -1261,6 +1257,40 @@ private fun formatUptime(millis: Long): String {
 }
 
 // ============ 设置通用组件 ============
+
+// 主页页面排序的紧凑操作按钮（不使用 TextButton，避免 48dp 最小宽度挤掉名称列）
+/**
+ * 主页页面排序行内的紧凑文字按钮
+ *
+ * @param text 按钮文字
+ * @param enabled 是否可点击
+ * @param color 可用时的文字颜色
+ * @param onClick 点击回调
+ */
+@Composable
+private fun CompactOrderAction(
+    text: String,
+    enabled: Boolean = true,
+    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 3.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontSize = 12.sp,
+            maxLines = 1,
+            softWrap = false,
+            color = if (enabled) color else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+        )
+    }
+}
+
 @Composable
 private fun SettingCard(content: @Composable () -> Unit) {
     Card(

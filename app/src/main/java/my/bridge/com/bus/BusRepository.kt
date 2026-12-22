@@ -630,54 +630,116 @@ object BusRepository {
                 force = true,
             )
             val targetOrder = session.targetOrder
+            val allBuses = detail.buses
             val specificBus = if (session.targetBusId.isNotBlank()) {
-                detail.buses.firstOrNull { it.busId == session.targetBusId }
+                allBuses.firstOrNull { it.busId == session.targetBusId }
             } else {
                 null
             }
-            val candidates = detail.buses
+            val targetStopName = session.targetStopName.ifBlank {
+                detail.stops.firstOrNull { it.order == targetOrder }?.name.orEmpty().ifBlank { "目标站" }
+            }
+            // 已过站判定：指定车辆已超过目标站，或线路所有车辆都已超过目标站
+            val passed = targetOrder > 0 && (
+                (specificBus != null && specificBus.order > targetOrder) ||
+                    (allBuses.isNotEmpty() && allBuses.all { it.order > targetOrder })
+                )
+            if (passed) {
+                val updated = session.copy(
+                    lastStatusText = "已过站点（${targetStopName}），请重新追踪",
+                    lastEtaText = "",
+                    lastRemainingStops = 0,
+                    active = false,
+                )
+                trackingSession.value = updated
+                BusPrefs.saveTrackingSession(app, updated)
+                BusReminder.cancelTrackingNotification(app)
+                BusReminder.showArrivalNotification(
+                    app,
+                    updated,
+                    "追踪车辆已驶过 ${targetStopName}，请重新选择车辆追踪",
+                )
+                return@withLock
+            }
+            val candidates = allBuses
                 .filter { targetOrder <= 0 || it.order in 1..targetOrder }
                 .sortedWith(
                     compareBy<LiveBus> { if (it.etaSeconds >= 0) it.etaSeconds else Int.MAX_VALUE }
                         .thenBy { it.order }
                 )
-            val bus = specificBus ?: candidates.firstOrNull()
-                ?: detail.buses.minByOrNull { if (it.etaSeconds >= 0) it.etaSeconds else Int.MAX_VALUE }
+            val bus = specificBus?.takeIf { targetOrder <= 0 || it.order <= targetOrder }
+                ?: candidates.firstOrNull()
             val remaining = if (bus != null && bus.order > 0 && targetOrder > 0) {
                 (targetOrder - bus.order).coerceAtLeast(0)
             } else {
                 -1
             }
-            val statusText = if (bus != null) {
-                val etaText = BusGeo.formatEta(bus.etaSeconds, bus.isArrived)
-                val remainText = if (remaining >= 0) " · 还有${remaining}站" else ""
-                val plateText = if (bus.plateOrFleetNo.isNotBlank()) " · ${bus.plateOrFleetNo}" else ""
-                "$etaText$remainText$plateText"
-            } else {
-                detail.statusDescription.ifBlank { detail.operatingState }
+            val notDeparted = detail.operatingState == "未发车"
+            val nextDeparture = detail.nextDepartureFromStart?.takeIf { it.isNotBlank() }
+                ?: detail.line.firstTime.takeIf { it.isNotBlank() }
+            val statusText = when {
+                notDeparted -> buildString {
+                    append("未发车")
+                    if (!nextDeparture.isNullOrBlank()) append(" · 预计 ${nextDeparture} 发车")
+                    val plate = (specificBus ?: bus)?.plateOrFleetNo
+                    if (!plate.isNullOrBlank()) append(" · ${plate}")
+                }
+                bus != null -> {
+                    val etaText = BusGeo.formatEta(bus.etaSeconds, bus.isArrived)
+                    val remainText = if (remaining >= 0) " · 还有${remaining}站" else ""
+                    val plateText = if (bus.plateOrFleetNo.isNotBlank()) " · ${bus.plateOrFleetNo}" else ""
+                    "$etaText$remainText$plateText"
+                }
+                else -> detail.statusDescription.ifBlank { detail.operatingState }
             }
             var updated = session.copy(
-                lastEtaText = if (bus != null) BusGeo.formatEta(bus.etaSeconds, bus.isArrived) else "",
+                lastEtaText = if (bus != null && !notDeparted) {
+                    BusGeo.formatEta(bus.etaSeconds, bus.isArrived)
+                } else {
+                    ""
+                },
                 lastRemainingStops = remaining,
                 lastStatusText = statusText,
                 active = true,
             )
-            val shouldNotify = bus != null && (
-                bus.isArrived || remaining == 0 ||
-                    (bus.etaSeconds in 0..(session.remindAheadMinutes * 60)) ||
-                    (remaining in 0..session.remindAheadStops && remaining >= 0)
-                )
-            if (shouldNotify && bus != null && updated.lastNotifiedBusId != bus.busId) {
-                BusReminder.showArrivalNotification(
-                    app,
-                    updated,
-                    statusText.ifBlank { "车辆即将到站" },
-                )
-                updated = updated.copy(lastNotifiedBusId = bus.busId)
+            // 提醒策略：
+            // 1) 未发车不提醒；
+            // 2) 新车/换车首次提醒；
+            // 3) 剩余 >=2 站时每减少一站提醒一次；
+            // 4) 剩余 0~1 站（下一站即目标站）每 60 秒提醒一次；已到站仅提醒一次。
+            val now = System.currentTimeMillis()
+            if (!notDeparted && bus != null && remaining >= 0) {
+                val sameBus = bus.busId == session.lastNotifiedBusId
+                val shouldNotify = when {
+                    !sameBus -> true
+                    bus.isArrived -> session.lastNotifiedRemaining != 0
+                    remaining <= 1 -> remaining != session.lastNotifiedRemaining ||
+                        now - session.lastNotifyAtMillis >= 60_000L
+                    else -> remaining < session.lastNotifiedRemaining
+                }
+                if (shouldNotify) {
+                    val notifyText = buildString {
+                        if (bus.isArrived) {
+                            append("已到站")
+                        } else {
+                            append(BusGeo.formatEta(bus.etaSeconds, bus.isArrived))
+                            if (remaining > 0) append(" · 还有${remaining}站")
+                        }
+                        if (bus.plateOrFleetNo.isNotBlank()) append(" · ${bus.plateOrFleetNo}")
+                    }
+                    BusReminder.showArrivalNotification(app, updated, notifyText)
+                    updated = updated.copy(
+                        lastNotifiedBusId = bus.busId,
+                        lastNotifiedRemaining = remaining,
+                        lastNotifyAtMillis = now,
+                    )
+                }
             }
             trackingSession.value = updated
             BusPrefs.saveTrackingSession(app, updated)
             BusReminder.showTrackingNotification(app, updated)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             val failed = session.copy(lastStatusText = "刷新失败：${e.message ?: "网络异常"}")
             trackingSession.value = failed
@@ -735,6 +797,18 @@ object BusRepository {
             originName = originName,
             destName = destName,
         )
+    }
+
+    // 高德逆地理地址（地图选点回显）
+    /**
+     * 根据 GCJ02 坐标逆地理编码获取地址名称（用于地图选点回显）
+     *
+     * @param context 应用上下文
+     * @param point 坐标（GCJ02）
+     * @return 地址信息；失败返回 null
+     */
+    suspend fun reverseGeocodeAddress(context: Context, point: BusLatLng): BusAddress? {
+        return amapGateway.reverseGeocodeDetail(context, point.lat, point.lng)
     }
 
     // 高德周边公交站
