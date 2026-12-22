@@ -87,11 +87,19 @@ class AmapRouteGateway {
                     originName = originName,
                     destName = destName,
                 )
-                if (sdkResult.isNotEmpty()) return assignTags(sdkResult)
+                if (sdkResult.isNotEmpty()) {
+                    Timber.i("[实时公交] 高德算路来源=Android平台SDK，方案数=${sdkResult.size}")
+                    return assignTags(sdkResult)
+                }
+                Timber.w("[实时公交] 高德 SDK 算路返回空方案，准备尝试 Web 服务兜底")
             } catch (e: Exception) {
                 sdkError = e
-                Timber.w("[实时公交] 高德 SDK 算路失败，回落 Web：${e.message}")
+                Timber.w("[实时公交] 高德算路来源=Web服务兜底（Android平台SDK调用失败：${e.message}）")
             }
+        } else {
+            Timber.w(
+                "[实时公交] 高德算路来源=Web服务兜底（Android平台SDK不可用：${BusAmapManager.lastError() ?: "未通过Key/ABI检查"}）"
+            )
         }
         val webKey = BusAmapConfig.webKey(context)
         if (webKey.isBlank()) {
@@ -106,6 +114,7 @@ class AmapRouteGateway {
             originName = originName,
             destName = destName,
         )
+        Timber.i("[实时公交] 高德算路完成：来源=Web服务Key，方案数=${webResult.size}")
         return assignTags(webResult)
     }
 

@@ -132,7 +132,8 @@ fun BusCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
-        Box(modifier = Modifier.padding(padding)) {
+        // 统一用 Column 承载内容，避免同行内多子节点在 Box 中重叠
+        Column(modifier = Modifier.padding(padding)) {
             content()
         }
     }

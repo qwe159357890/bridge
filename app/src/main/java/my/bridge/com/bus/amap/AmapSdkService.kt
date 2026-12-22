@@ -116,7 +116,7 @@ class AmapSdkService(private val context: Context) {
             val scheme = parsePath(path, originName, destName)
             if (scheme != null) schemes.add(scheme)
         }
-        Timber.i("[实时公交] 高德 SDK 算路返回方案数=${schemes.size}")
+        Timber.i("[实时公交] 高德 SDK 算路返回方案数=${schemes.size}（Android平台SDK）")
         schemes
     }
 

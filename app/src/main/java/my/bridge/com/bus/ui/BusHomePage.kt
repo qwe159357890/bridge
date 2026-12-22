@@ -223,36 +223,49 @@ fun BusHomePage() {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 session.lastStatusText.ifBlank { "等待实时数据刷新…" },
                                 fontSize = 13.sp,
                                 color = BusColors.BrandBlue,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            BusUiState.push(
-                                BusNavEntry.Line(
-                                    line = BusLineDirection(
-                                        lineId = session.lineId,
-                                        name = session.lineName,
-                                        lineNo = session.lineNo,
-                                        direction = session.direction,
-                                        startStop = session.startStop,
-                                        endStop = session.endStop,
-                                    ),
-                                    lineName = session.lineName,
-                                    targetStopId = session.targetStopId,
-                                    targetStopName = session.targetStopName,
-                                    targetOrder = session.targetOrder,
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                BusUiState.push(
+                                    BusNavEntry.Line(
+                                        line = BusLineDirection(
+                                            lineId = session.lineId,
+                                            name = session.lineName,
+                                            lineNo = session.lineNo,
+                                            direction = session.direction,
+                                            startStop = session.startStop,
+                                            endStop = session.endStop,
+                                        ),
+                                        lineName = session.lineName,
+                                        targetStopId = session.targetStopId,
+                                        targetStopName = session.targetStopName,
+                                        targetOrder = session.targetOrder,
+                                    )
                                 )
-                            )
-                        }) { Text("查看线路") }
-                        TextButton(onClick = { BusRepository.stopTracking(context) }) {
-                            Text("结束追踪", color = BusColors.Red)
+                            },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) { Text("查看线路", fontSize = 12.sp) }
+                        TextButton(
+                            onClick = { BusRepository.stopTracking(context) },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text("结束追踪", color = BusColors.Red, fontSize = 12.sp)
                         }
                     }
                 }

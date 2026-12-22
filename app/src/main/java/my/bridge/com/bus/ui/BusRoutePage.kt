@@ -186,12 +186,41 @@ fun BusRoutePage() {
                             singleLine = true,
                             placeholder = { Text("起点", fontSize = 13.sp) },
                             trailingIcon = {
-                                IconButton(onClick = {
-                                    scope.launch { acquireLocation() }
-                                }, enabled = !locating) {
+                                IconButton(
+                                    onClick = {
+                                        if (!LocationHelper.hasPermission(context)) {
+                                            Toast.makeText(context, "请先授予定位权限", Toast.LENGTH_SHORT).show()
+                                            permissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                )
+                                            )
+                                        } else {
+                                            scope.launch {
+                                                Toast.makeText(context, "正在定位…", Toast.LENGTH_SHORT).show()
+                                                acquireLocation()
+                                                if (originPoint != null) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "已选择当前位置：我的位置",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                } else {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "定位失败，请检查定位服务或手动输入地点",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            }
+                                        }
+                                    },
+                                    enabled = !locating,
+                                ) {
                                     Icon(
                                         Icons.Filled.LocationOn,
-                                        contentDescription = "定位",
+                                        contentDescription = "定位并选择当前位置",
                                         tint = BusColors.BrandBlue,
                                     )
                                 }

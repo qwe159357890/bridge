@@ -24,6 +24,40 @@
 
 ---
 
+## 2026-12-22 · 🔧 实时公交首轮真机反馈修复 + 高德算路来源日志 + 主页排序按钮紧凑化（v0.3.092）
+
+**背景**：v0.3.091 真机测试反馈 5 个问题（截图见 `immich-20261222_102214`）；同时补充高德算路 SDK/Web 来源区分日志便于拉取日志分析。
+
+### 修复内容
+
+- [BusLinePage.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusLinePage.kt)：
+  - 修复 `"下一班 $d.nextDepartureFromStart"` 字符串模板被 Kotlin 解析为 `$d.toString() + ".nextDepartureFromStart"` 导致线路头部直接打印整个 `BusLineDetail(...)` 对象的问题，改为 `${d.nextDepartureFromStart}`；全目录排查无同类写法。
+- [BusComponents.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusComponents.kt) / [BusHomePage.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusHomePage.kt)：
+  - `BusCard` 内容容器由 `Box` 改为 `Column`，修复追踪卡片多个子节点互相重叠（按钮覆盖 K72 线路名/文字挤在一起）；追踪卡片按钮行改为右对齐、紧凑内边距，标题与状态分行并限制行数省略，同时消除其他多子节点卡片的潜在重叠。
+- [BusRoutePage.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusRoutePage.kt)：
+  - 路线规划起点位置图标点击补齐权限检查与交互反馈：无权限时提示并拉起权限申请；有权限时提示“正在定位…”，成功提示“已选择当前位置：我的位置”，失败提示检查定位服务或手动输入地点。
+- [SettingsPages.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/ui/SettingsPages.kt)：
+  - 设置→通用→主页页面排序每项按钮改为紧凑样式（`defaultMinSize(0.dp,32.dp)` + 4dp 内边距 + 12sp），缩小行左右内边距；页面名称、原名/已隐藏提示均单行 `Ellipsis`，避免按钮挤掉名称或换行撑高行距。
+- [AmapRouteGateway.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/amap/AmapRouteGateway.kt) / [AmapSdkService.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/amap/AmapSdkService.kt)：
+  - 新增明确的算路来源日志（走 Timber→DiagLog，可在诊断日志上传/拉取中查看）：
+    - `[实时公交] 高德算路来源=Android平台SDK，方案数=N`
+    - `[实时公交] 高德算路完成：来源=Web服务Key，方案数=N`
+    - `[实时公交] 高德算路来源=Web服务兜底（Android平台SDK调用失败：…）` / `（Android平台SDK不可用：…）`
+    - 保留 SDK 内部 `高德 SDK 算路返回方案数=N（Android平台SDK）`。
+- 高德真机验证结论：v0.3.091 截图已出现高德底图、道路、路线折线与起终点标记，说明 Android 平台 Key 与包名/调试签名 SHA-1 绑定生效；后续按上述日志区分算路来源。
+
+### 仓库同步锚点（v0.3.092 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道；仅推送 main 不建 tag，沿用 v0.3.086~091 做法） |
+| 更新通道产物（mbh） | `bridge-v0.3.092.apk`，sha256 `340781CCE3C50B51D41344DA637E26DBEAB019446F60B701F50CCC8427856E76`，166,799,074 字节 |
+| aapt 验证 | `versionCode=3092` / `versionName=0.3.092` |
+| 构建 | `BUILD SUCCESSFUL in 7m 34s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160，`/download` 页面已显示 0.3.092；待真机验证 5 项修复与高德算路来源日志 |
+
+---
+
 ## 2026-12-22 · 🚌 工具页新增「实时公交」一步到位：车来了直连 + 高德 SDK/Web 一体化（v0.3.091）
 
 **需求与调研**：

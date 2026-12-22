@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -103,22 +104,24 @@ fun GeneralSettings(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             "${pos + 1}. ",
-                            fontSize = 14.sp,
+                            fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Medium,
                         )
-                        Text(TabOrderPrefs.PAGE_ICONS[pageId], fontSize = 16.sp)
-                        Spacer(Modifier.width(8.dp))
+                        Text(TabOrderPrefs.PAGE_ICONS[pageId], fontSize = 15.sp)
+                        Spacer(Modifier.width(4.dp))
                         Column(Modifier.weight(1f)) {
-                            // 显示名：自定义名优先，否则默认名（已隐藏页面置灰显示）
+                            // 显示名：自定义名优先，否则默认名（单行省略，已隐藏页面置灰显示）
                             Text(
-                                TabOrderPrefs.displayName(homeTabNames, pageId),
-                                fontSize = 15.sp,
+                                text = TabOrderPrefs.displayName(homeTabNames, pageId),
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 color = if (isHidden) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 } else {
@@ -128,26 +131,33 @@ fun GeneralSettings(
                             if (homeTabNames.getOrNull(pageId)?.isNotBlank() == true) {
                                 Text(
                                     "原名：${TabOrderPrefs.PAGE_TITLES[pageId]}",
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             if (isHidden) {
                                 Text(
-                                    "已隐藏（主页不显示）",
-                                    fontSize = 11.sp,
+                                    "已隐藏",
+                                    fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.error,
                                 )
                             }
                         }
+                        // 紧凑按钮：缩小左右内边距与最小尺寸，避免把页面名称挤掉
                         TextButton(
+                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 32.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                             onClick = {
                                 renameTarget = pageId
                                 renameText = TabOrderPrefs.displayName(homeTabNames, pageId)
                             },
-                        ) { Text("改名", fontSize = 13.sp) }
+                        ) { Text("改名", fontSize = 12.sp, maxLines = 1) }
                         // 上移（首位禁用）
                         TextButton(
+                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 32.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                             onClick = {
                                 if (pos > 0) {
                                     val next = homeTabOrder.toMutableList()
@@ -156,9 +166,11 @@ fun GeneralSettings(
                                 }
                             },
                             enabled = pos > 0,
-                        ) { Text("上移", fontSize = 13.sp) }
+                        ) { Text("上移", fontSize = 12.sp, maxLines = 1) }
                         // 下移（末位禁用）
                         TextButton(
+                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 32.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                             onClick = {
                                 if (pos < homeTabOrder.size - 1) {
                                     val next = homeTabOrder.toMutableList()
@@ -167,16 +179,18 @@ fun GeneralSettings(
                                 }
                             },
                             enabled = pos < homeTabOrder.size - 1,
-                        ) { Text("下移", fontSize = 13.sp) }
+                        ) { Text("下移", fontSize = 12.sp, maxLines = 1) }
                         // 隐藏/显示切换（至少保留一个可见页面，末个可见页面禁用隐藏）
                         TextButton(
+                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 32.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                             onClick = {
                                 val next = homeTabHidden.toMutableSet()
                                 if (isHidden) next.remove(pageId) else next.add(pageId)
                                 onHomeTabHiddenChange(next)
                             },
                             enabled = isHidden || visibleCount > 1,
-                        ) { Text(if (isHidden) "显示" else "隐藏", fontSize = 13.sp) }
+                        ) { Text(if (isHidden) "显示" else "隐藏", fontSize = 12.sp, maxLines = 1) }
                     }
                 }
                 Text(

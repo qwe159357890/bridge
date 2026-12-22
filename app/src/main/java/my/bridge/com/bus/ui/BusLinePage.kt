@@ -212,7 +212,7 @@ fun BusLinePage(entry: BusNavEntry.Line) {
                                 Text(statusLine, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (!d.nextDepartureFromStart.isNullOrBlank()) {
                                     Spacer(Modifier.width(8.dp))
-                                    Text("下一班 $d.nextDepartureFromStart", fontSize = 12.sp, color = BusColors.BrandBlue)
+                                    Text("下一班 ${d.nextDepartureFromStart}", fontSize = 12.sp, color = BusColors.BrandBlue)
                                 }
                             }
                             Text(
