@@ -24,6 +24,30 @@
 
 ---
 
+## 2026-12-22 · 📍 路线规划当前位置改为显示具体地址（v0.3.095）
+
+**需求**：路线规划起点不再固定显示“我的位置”，改为展示具体当前位置信息。
+
+### 修改内容
+
+- [BusRoutePage.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusRoutePage.kt)：
+  - 自动定位获取 GCJ02 坐标后调用高德逆地理编码 `BusRepository.reverseGeocodeAddress`，起点名称显示具体地址；失败时降级为“当前位置 纬度,经度”；
+  - 起点输入框初始为空，占位符改为“起点（自动定位当前位置）”；地图选点初始关键词过滤逻辑不再依赖固定“我的位置”文案。
+- [BusMapPickerDialog.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/ui/BusMapPickerDialog.kt)：
+  - 点击“使用当前位置”后先显示“正在解析当前位置…”，逆地理成功回填具体地址名，失败降级为“当前位置 纬度,经度”。
+
+### 仓库同步锚点（v0.3.095 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道；仅推送 main 不建 tag，沿用 v0.3.086~094 做法） |
+| 更新通道产物（mbh） | `bridge-v0.3.095.apk`，sha256 `87EA871D48FB29AD24B1261746069E55A0CFFB53CE704E97FFC4E05F928E30C9`，166,848,226 字节 |
+| aapt 验证 | `versionCode=3095` / `versionName=0.3.095` |
+| 构建 | `BUILD SUCCESSFUL in 6m 32s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160，`/download` 页面已显示 0.3.095；待真机验证路线规划起点显示具体地址 |
+
+---
+
 ## 2026-12-22 · 🚏 修复实时公交「等待发车」被误判为「运行中」（v0.3.094）
 
 **根因（实测 K72 车来了线路详情原始字段）**：

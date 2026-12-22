@@ -156,8 +156,15 @@ fun BusMapPickerDialog(
                     BusUiState.lastLocationWgs = wgs
                     BusUiState.lastLocationGcj = gcj
                     selectedPoint = gcj
-                    selectedName = "我的位置"
+                    selectedName = "正在解析当前位置…"
                     cameraTarget = gcj
+                    val address = runCatching {
+                        BusRepository.reverseGeocodeAddress(context, gcj)
+                    }.getOrNull()
+                    if (selectedPoint == gcj) {
+                        selectedName = address?.name?.takeIf { it.isNotBlank() }
+                            ?: "当前位置 %.5f,%.5f".format(gcj.lat, gcj.lng)
+                    }
                 } else {
                     Toast.makeText(context, "定位失败，请检查定位服务是否开启", Toast.LENGTH_SHORT).show()
                 }

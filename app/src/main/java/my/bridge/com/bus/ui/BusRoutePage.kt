@@ -73,7 +73,7 @@ fun BusRoutePage() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var originName by remember { mutableStateOf("我的位置") }
+    var originName by remember { mutableStateOf("") }
     var originPoint by remember { mutableStateOf<BusLatLng?>(null) }
     var destName by remember { mutableStateOf("") }
     var destPoint by remember { mutableStateOf<BusLatLng?>(null) }
@@ -95,7 +95,7 @@ fun BusRoutePage() {
         Timber.i("[实时公交] 路线页定位权限结果：${result.values.any { it }}")
     }
 
-    // 获取当前位置（WGS84 -> GCJ02）
+    // 获取当前位置（WGS84 -> GCJ02，并用逆地理编码显示具体位置名称）
     suspend fun acquireLocation() {
         locating = true
         try {
@@ -106,7 +106,11 @@ fun BusRoutePage() {
                 BusUiState.lastLocationWgs = wgs
                 BusUiState.lastLocationGcj = gcj
                 originPoint = gcj
-                originName = "我的位置"
+                val address = runCatching {
+                    BusRepository.reverseGeocodeAddress(context, gcj)
+                }.getOrNull()
+                originName = address?.name?.takeIf { it.isNotBlank() }
+                    ?: "当前位置 %.5f,%.5f".format(gcj.lat, gcj.lng)
                 if (BusRepository.currentCity.value == null) {
                     BusRepository.setCityByLocation(context, wgs.lat, wgs.lng)
                 }
@@ -190,7 +194,7 @@ fun BusRoutePage() {
                             },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
-                            placeholder = { Text("起点", fontSize = 13.sp) },
+                            placeholder = { Text("起点（自动定位当前位置）", fontSize = 13.sp) },
                             trailingIcon = {
                                 IconButton(
                                     onClick = {
@@ -563,7 +567,7 @@ fun BusRoutePage() {
             initialPoint = if (isOrigin) originPoint else destPoint,
             initialName = if (isOrigin) originName else destName,
             initialKeyword = if (isOrigin) {
-                originName.takeIf { it != "我的位置" && originPoint == null } ?: ""
+                originName.takeIf { originPoint == null && it.isNotBlank() && it != "当前位置" } ?: ""
             } else {
                 destName.takeIf { destPoint == null } ?: ""
             },

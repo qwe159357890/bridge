@@ -248,8 +248,10 @@ android {
         //   主页页面排序按钮改 clickable Text 真正紧凑；修复输入提示协程取消误判回落。
         // v0.3.094：修复车来了“等待发车”在 line.shortDesc/desc/textTip 中标识时被误判为运行中的问题，
         //   未发车判定优先于已过站判定，发车时间兼容 preArrivalTime 与 textTip 提取。
-        versionCode = 3094
-        versionName = "0.3.094"
+        // v0.3.095：路线规划当前位置不再显示固定“我的位置”，自动定位与地图选点“使用当前位置”
+        //   均经高德逆地理编码显示具体地址，失败才降级为“当前位置 纬度,经度”。
+        versionCode = 3095
+        versionName = "0.3.095"
 
         // 实时公交（v0.3.091）：高德 Key 默认内置，同时支持运行期在「实时公交 → 我的」覆盖。
         // Android 平台 Key 用于 3dmap 地图/搜索/定位 SDK（绑定包名 my.bridge.com + 调试签名 SHA-1）；

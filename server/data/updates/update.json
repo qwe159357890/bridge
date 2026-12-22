@@ -1,9 +1,9 @@
 {
-    "version": "0.3.094",
-    "versionCode": 3094,
-    "sha256": "EDD8D371472821366279989F58C5B20BF1160D48FCC8A4C6AAE42A02693D629A",
+    "version": "0.3.095",
+    "versionCode": 3095,
+    "sha256": "87EA871D48FB29AD24B1261746069E55A0CFFB53CE704E97FFC4E05F928E30C9",
     "size": 166848226,
-    "url": "/api/updates/bridge-v0.3.094.apk",
-    "notes": "修复实时公交“等待发车”被误判为“运行中”：兼容车来了 line.shortDesc/desc 的“等待发车”、textTip 的“预计 HH:mm 发车”标识，未发车判定优先于过站判定，发车时间同时兼容 preArrivalTime 与 textTip 提取。",
-    "released_at": "2026-12-22T11:56:53+08:00"
+    "url": "/api/updates/bridge-v0.3.095.apk",
+    "notes": "路线规划当前位置展示优化：自动定位与地图选点“使用当前位置”均通过高德逆地理编码显示具体地址信息，不再固定显示“我的位置”；逆地理失败时降级显示“当前位置 纬度,经度”。",
+    "released_at": "2026-12-22T12:15:14+08:00"
 }
