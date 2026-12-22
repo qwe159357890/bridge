@@ -172,8 +172,18 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var homeTabOrder by remember { mutableStateOf(TabOrderPrefs.load(context)) }
     // 主页页面自定义名称（v0.2.08）：homeTabNames[页面id]，空串=用默认名。
     var homeTabNames by remember { mutableStateOf(TabOrderPrefs.loadNames(context)) }
-    // 显示标题 = 顺序表翻译 + 名称表解析（HomePage 只管渲染，计算收敛在此）
-    val homeTitles = homeTabOrder.map { TabOrderPrefs.displayName(homeTabNames, it) }
+    // 已隐藏的主页页面 id 集合（设置→通用可隐藏）：隐藏后主页顶部导航不显示该页面。
+    var homeTabHidden by remember { mutableStateOf(TabOrderPrefs.loadHidden(context)) }
+    // 可见页面顺序 = 完整顺序过滤掉已隐藏项（兜底：极端情况全部隐藏时退回完整顺序）
+    val visibleTabOrder = homeTabOrder.filter { it !in homeTabHidden }.ifEmpty { homeTabOrder }
+    // 显示标题 = 可见顺序表翻译 + 名称表解析（HomePage 只管渲染，计算收敛在此）
+    val homeTitles = visibleTabOrder.map { TabOrderPrefs.displayName(homeTabNames, it) }
+    // 当前主页 Tab 位置钳制到可见范围内（隐藏页面后旧索引可能越界）
+    val safeHomeTab = homeTab.coerceIn(0, visibleTabOrder.size - 1)
+    // 可见页面数量变化（隐藏/显示页面）后，越界的当前 Tab 位置归零
+    LaunchedEffect(visibleTabOrder.size) {
+        if (homeTab >= visibleTabOrder.size) homeTab = 0
+    }
     // 退出提醒冒泡 + 二次退出时间窗
     var showExitHint by remember { mutableStateOf(false) }
     var lastBackAt by remember { mutableLongStateOf(0L) }
@@ -192,7 +202,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
         if (JkUiState.immersive) {
             JkUiState.immersive = false
         } else {
-            homeTab = homeTabOrder.indexOfFirst { it != 6 }.coerceAtLeast(0)
+            homeTab = visibleTabOrder.indexOfFirst { it != 6 }.coerceAtLeast(0)
         }
     }
 
@@ -218,7 +228,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
             selectedBottom = 0
             return@BackHandler
         }
-        val onLanding = if (selectedBottom == 0) homeTab == 0 else settingsTab == 0
+        val onLanding = if (selectedBottom == 0) safeHomeTab == 0 else settingsTab == 0
         if (!onLanding) {
             // 非首 tab：切回当前页的首 tab
             if (selectedBottom == 0) homeTab = 0 else settingsTab = 0
@@ -280,8 +290,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
             when (selectedBottom) {
                 0 -> HomePage(
                     titles = homeTitles,
-                    currentTab = homeTab,
-                    tabOrder = homeTabOrder,
+                    currentTab = safeHomeTab,
+                    tabOrder = visibleTabOrder,
                     onTabChange = { homeTab = it },
                 )
                 1 -> WechatPage(
@@ -306,6 +316,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     currentTab = settingsTab,
                     homeTabOrder = homeTabOrder,
                     homeTabNames = homeTabNames,
+                    homeTabHidden = homeTabHidden,
                     onHomeTabOrderChange = { order ->
                         homeTabOrder = order
                         TabOrderPrefs.save(context, order)
@@ -313,6 +324,10 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     onHomeTabNameChange = { names ->
                         homeTabNames = names
                         TabOrderPrefs.saveNames(context, names)
+                    },
+                    onHomeTabHiddenChange = { hidden ->
+                        homeTabHidden = hidden
+                        TabOrderPrefs.saveHidden(context, hidden)
                     },
                     onTabChange = { settingsTab = it },
                 )
@@ -418,14 +433,14 @@ fun MainScreen(modifier: Modifier = Modifier) {
         // v0.2.171：相册页沉浸（用户拍板，销售页同款语义）——隐藏 APP 底部导航栏
         //（主页/微信/销售/工具/设置），相册自己的底部导航保持显示。
         val jkImmersive = selectedBottom == 0 &&
-            homeTabOrder.getOrElse(homeTab) { 0 } == 6 &&
+            visibleTabOrder.getOrElse(safeHomeTab) { 0 } == 6 &&
             JkUiState.immersive
         val immichImmersive = selectedBottom == 0 &&
-            homeTabOrder.getOrElse(homeTab) { 0 } == 8 &&
+            visibleTabOrder.getOrElse(safeHomeTab) { 0 } == 8 &&
             my.bridge.com.immich.ImmichUiState.immersive
         // 聚合监控沉浸（v0.3.062）：进入聚合监控页即隐藏 APP 底部工具栏，双击返回退出沉浸
         val aggImmersive = selectedBottom == 0 &&
-            homeTabOrder.getOrElse(homeTab) { 0 } == 9 &&
+            visibleTabOrder.getOrElse(safeHomeTab) { 0 } == 9 &&
             my.bridge.com.aggmonitor.AggMonitorUiState.immersive
         // 黄历页（v0.3.088）自带底部 5 分区导航：打开时隐藏 APP 底部工具栏，避免双底栏。
         val huangliOpen = my.bridge.com.huangli.HuangliUiState.showPage
@@ -606,8 +621,10 @@ fun SettingsPage(
     currentTab: Int,
     homeTabOrder: List<Int>,
     homeTabNames: List<String>,
+    homeTabHidden: Set<Int>,
     onHomeTabOrderChange: (List<Int>) -> Unit,
     onHomeTabNameChange: (List<String>) -> Unit,
+    onHomeTabHiddenChange: (Set<Int>) -> Unit,
     onTabChange: (Int) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -617,7 +634,14 @@ fun SettingsPage(
             onTabChange = onTabChange,
         )
         when (currentTab) {
-            0 -> GeneralSettings(homeTabOrder, homeTabNames, onHomeTabOrderChange, onHomeTabNameChange)
+            0 -> GeneralSettings(
+                homeTabOrder = homeTabOrder,
+                homeTabNames = homeTabNames,
+                homeTabHidden = homeTabHidden,
+                onHomeTabOrderChange = onHomeTabOrderChange,
+                onHomeTabNameChange = onHomeTabNameChange,
+                onHomeTabHiddenChange = onHomeTabHiddenChange,
+            )
             1 -> ConnectionSettings()
             2 -> KeepAliveSettings()
             3 -> ReportSettings()

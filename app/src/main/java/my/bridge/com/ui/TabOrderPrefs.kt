@@ -123,4 +123,40 @@ object TabOrderPrefs {
     /** 显示名 = 自定义名（非空）否则默认名。 */
     fun displayName(names: List<String>, pageId: Int): String =
         names.getOrNull(pageId)?.takeIf { it.isNotBlank() } ?: PAGE_TITLES[pageId]
+
+    // ---- 隐藏页面（设置→通用可隐藏主页顶部不显示的页面）----
+
+    private const val KEY_HIDDEN = "home_tab_hidden"
+
+    // 读取已隐藏页面 id 集合
+    /**
+     * 读取已隐藏页面 id 集合
+     *
+     * 以逗号分隔的页面 id 持久化在 ui_prefs 中，非法值自动过滤，缺省/异常回空集合（全部显示）
+     *
+     * @param context 应用上下文，用于读取 SharedPreferences
+     * @return 已隐藏页面 id 的集合
+     */
+    fun loadHidden(context: Context): Set<Int> = runCatching {
+        val sp = context.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE)
+        val raw = sp.getString(KEY_HIDDEN, null) ?: return@runCatching emptySet()
+        raw.split(",").mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in PAGE_TITLES.indices }
+            .toSet()
+    }.getOrDefault(emptySet())
+
+    // 保存已隐藏页面 id 集合
+    /**
+     * 保存已隐藏页面 id 集合
+     *
+     * 仅保存合法页面 id 并按 id 升序持久化，集合为空表示全部显示
+     *
+     * @param context 应用上下文，用于写入 SharedPreferences
+     * @param hidden 已隐藏页面 id 的集合
+     */
+    fun saveHidden(context: Context, hidden: Set<Int>) {
+        val valid = hidden.filter { it in PAGE_TITLES.indices }.sorted()
+        context.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE)
+            .edit().putString(KEY_HIDDEN, valid.joinToString(",")).apply()
+    }
 }

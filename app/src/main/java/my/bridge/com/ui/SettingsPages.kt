@@ -67,8 +67,11 @@ fun GeneralSettings(
     // v0.2.30：主页扩到 5 页，默认值跟随 PAGE_TITLES，避免再出现硬编码 4
     homeTabOrder: List<Int> = TabOrderPrefs.PAGE_TITLES.indices.toList(),
     homeTabNames: List<String> = TabOrderPrefs.PAGE_TITLES.map { "" },
+    // 已隐藏的主页页面 id 集合（隐藏后主页顶部不显示该页面）
+    homeTabHidden: Set<Int> = emptySet(),
     onHomeTabOrderChange: (List<Int>) -> Unit = {},
     onHomeTabNameChange: (List<String>) -> Unit = {},
+    onHomeTabHiddenChange: (Set<Int>) -> Unit = {},
 ) {
     val context = LocalContext.current
     // 改名弹窗：非空 = 正在为该页面 id 改名，输入框预填当前显示名
@@ -92,7 +95,11 @@ fun GeneralSettings(
             // v0.2.08：主页顶部页面顺序/名称自定义（改动即时生效并持久化）。
             // 只调显示层，页面 id 与功能零改动。
             SettingCard {
+                // 当前可见页面数量（用于限制至少保留一个页面显示）
+                val visibleCount = homeTabOrder.count { it !in homeTabHidden }
                 homeTabOrder.forEachIndexed { pos, pageId ->
+                    // 当前页面是否已被隐藏
+                    val isHidden = pageId in homeTabHidden
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -108,16 +115,28 @@ fun GeneralSettings(
                         Text(TabOrderPrefs.PAGE_ICONS[pageId], fontSize = 16.sp)
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
-                            // 显示名：自定义名优先，否则默认名
+                            // 显示名：自定义名优先，否则默认名（已隐藏页面置灰显示）
                             Text(
                                 TabOrderPrefs.displayName(homeTabNames, pageId),
                                 fontSize = 15.sp,
+                                color = if (isHidden) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                             )
                             if (homeTabNames.getOrNull(pageId)?.isNotBlank() == true) {
                                 Text(
                                     "原名：${TabOrderPrefs.PAGE_TITLES[pageId]}",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (isHidden) {
+                                Text(
+                                    "已隐藏（主页不显示）",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.error,
                                 )
                             }
                         }
@@ -149,8 +168,23 @@ fun GeneralSettings(
                             },
                             enabled = pos < homeTabOrder.size - 1,
                         ) { Text("下移", fontSize = 13.sp) }
+                        // 隐藏/显示切换（至少保留一个可见页面，末个可见页面禁用隐藏）
+                        TextButton(
+                            onClick = {
+                                val next = homeTabHidden.toMutableSet()
+                                if (isHidden) next.remove(pageId) else next.add(pageId)
+                                onHomeTabHiddenChange(next)
+                            },
+                            enabled = isHidden || visibleCount > 1,
+                        ) { Text(if (isHidden) "显示" else "隐藏", fontSize = 13.sp) }
                     }
                 }
+                Text(
+                    "点击「隐藏」后，该页面不再显示在主页顶部导航；已隐藏页面可点击「显示」恢复（至少保留一个可见页面）。",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 6.dp),
+                )
             }
         }
         item {

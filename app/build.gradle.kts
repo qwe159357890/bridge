@@ -234,8 +234,10 @@ android {
         // v0.3.089：跟进 Python 客户端和家亲 T242MC 适配——对讲 INVITE 音频 offer 收敛为仅 PCMA(8)+
         //   telephone-event(106)、200OK 音频块按 PT 词元精确匹配 8（避免视频 PT=98 误命中）；
         //   告警 getAlarmList / 区域 JWT 遇 1011/1014 登录态失效自动重登并重试。
-        versionCode = 3089
-        versionName = "0.3.089"
+        // v0.3.090：设置→通用→主页页面排序每项新增「隐藏/显示」切换，隐藏后的页面不再显示在主页顶部导航，
+        //   至少保留一个可见页面；隐藏集合持久化到 ui_prefs（home_tab_hidden），主页 Tab 索引自动钳制防越界。
+        versionCode = 3090
+        versionName = "0.3.090"
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），

@@ -1,9 +1,9 @@
 {
-    "version": "0.3.089",
-    "versionCode": 3089,
-    "sha256": "D89D48C3AADAC071F92A422316838CEDB900A30A0D2C11E5A99D7E6BC994A56E",
+    "version": "0.3.090",
+    "versionCode": 3090,
+    "sha256": "51A8319DEF8000865251B4CD2C85397DB53E0455DD604F13E2C9588F70AD6156",
     "size": 96873885,
-    "url": "/api/updates/bridge-v0.3.089.apk",
-    "notes": "跟进 Python 客户端和家亲 T242MC 适配：对讲 INVITE 音频编码收敛为仅 PCMA(8)+telephone-event(106)，200OK 音频媒体块按 PT 词元精确匹配 8（修复新机型对讲只有提示音无人声、视频 PT=98 误命中音频端口）；告警 getAlarmList 与区域 JWT 遇 1011/1014 登录态失效自动重新登录并重试。",
-    "released_at": "2026-12-21T22:40:32+08:00"
+    "url": "/api/updates/bridge-v0.3.090.apk",
+    "notes": "设置→通用→主页页面排序新增「隐藏/显示」切换：每项在「下移」后新增开关，隐藏后该页面不再显示在主页顶部导航，已隐藏页面置灰并标注，可随时点「显示」恢复，至少保留一个可见页面；隐藏状态持久化保存。",
+    "released_at": "2026-12-22T08:04:57+08:00"
 }

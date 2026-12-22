@@ -24,6 +24,35 @@
 
 ---
 
+## 2026-12-22 · 🙈 设置→通用·主页页面排序新增「隐藏/显示」切换：可隐藏主页顶部不显示的页面（v0.3.090）
+
+**需求**：设置 → 通用 → 「主页页面排序」每项在「下移」后新增「隐藏」按钮，用户选中后该页面不再显示在主页顶部导航。
+
+### 安卓端实现内容
+
+- [TabOrderPrefs.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/ui/TabOrderPrefs.kt)：
+  - 新增 `loadHidden(context)` / `saveHidden(context, hidden)`，隐藏页面 id 集合以逗号分隔持久化至 `ui_prefs` 的 `home_tab_hidden`，读取时过滤非法 id、缺省/异常回空集合；
+- [SettingsPages.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/ui/SettingsPages.kt)：
+  - `GeneralSettings` 新增 `homeTabHidden` 与 `onHomeTabHiddenChange` 参数；
+  - 页面排序列表每项在「下移」按钮后新增「隐藏/显示」切换按钮：点击后切换该页面隐藏状态；已隐藏页面名称置灰并显示红色「已隐藏（主页不显示）」标注，按钮文字变为「显示」；
+  - 至少保留一个可见页面：仅剩最后一个可见页面时其「隐藏」按钮禁用；卡片底部增加操作说明文字；
+- [MainScreen.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/ui/MainScreen.kt)：
+  - 新增 `homeTabHidden` 状态并接入设置页回调与持久化；
+  - 主页顶部 Tab 改为渲染过滤隐藏页面后的 `visibleTabOrder`，标题同步按可见列表解析；
+  - 当前主页 Tab 索引通过 `safeHomeTab` 钳制到可见范围，并在可见页面数量变化时自动复位越界索引；极空页返回跳转、极空/相册/聚合监控沉浸判定同步改用可见列表。
+
+### 仓库同步锚点（v0.3.090 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道；仅推送 main 不建 tag，沿用 v0.3.086~089 做法） |
+| 更新通道产物（mbh） | `bridge-v0.3.090.apk`，sha256 `51A8319DEF8000865251B4CD2C85397DB53E0455DD604F13E2C9588F70AD6156`，96,873,885 字节 |
+| aapt 验证 | `versionCode=3090` / `versionName=0.3.090` |
+| 构建 | `BUILD SUCCESSFUL in 6m 54s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160，`/download` 页面已显示 0.3.090；待真机验证主页页面隐藏/显示与排序联动 |
+
+---
+
 ## 2026-12-21 · 📹 和家亲 T242MC 适配跟进 Python 客户端：对讲音频收敛 PCMA + 告警 1011/1014 自动重登（v0.3.089）
 
 **参考端更新**（`O:\pythonWork\NVR\docs\和家亲\和家亲T242MC对讲适配与告警1014自愈实录-2026-12-21.md`）：
