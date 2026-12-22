@@ -59,7 +59,7 @@
 
 | 项 | 值 |
 |---|---|
-| main 同步提交 | 本条发布提交（GitHub API 通道；仅推送 main 不建 tag，沿用 v0.3.086~090 做法） |
+| main 同步提交 | `29138afc40833916424bfcd12ca48487aa661263`（发布提交，GitHub API 通道；仅推送 main 不建 tag，沿用 v0.3.086~090 做法） |
 | 更新通道产物（mbh） | `bridge-v0.3.091.apk`，sha256 `11A6100AD915FBE387BACC1DD36439390A06ADE97AFE022B449EC32E053C4F39`，166,799,074 字节（新增高德 SDK 原生库致体积较上版增加约 70 MB） |
 | aapt 验证 | `versionCode=3091` / `versionName=0.3.091` |
 | 构建 | `BUILD SUCCESSFUL in 12m 11s`（`gradlew :app:assembleDebug`；先 `compileDebugKotlin` 修复 5 处编译错误后通过） |
