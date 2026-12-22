@@ -639,8 +639,10 @@ object BusRepository {
             val targetStopName = session.targetStopName.ifBlank {
                 detail.stops.firstOrNull { it.order == targetOrder }?.name.orEmpty().ifBlank { "目标站" }
             }
-            // 已过站判定：指定车辆已超过目标站，或线路所有车辆都已超过目标站
-            val passed = targetOrder > 0 && (
+            // 等待发车（上游可能在 depDesc、line.shortDesc 或 textTip 中标识）优先展示未发车，不做过站/到站判定
+            val notDeparted = detail.operatingState == "未发车"
+            // 已过站判定：指定车辆已超过目标站，或线路所有车辆都已超过目标站（未发车场景跳过）
+            val passed = !notDeparted && targetOrder > 0 && (
                 (specificBus != null && specificBus.order > targetOrder) ||
                     (allBuses.isNotEmpty() && allBuses.all { it.order > targetOrder })
                 )
@@ -674,7 +676,6 @@ object BusRepository {
             } else {
                 -1
             }
-            val notDeparted = detail.operatingState == "未发车"
             val nextDeparture = detail.nextDepartureFromStart?.takeIf { it.isNotBlank() }
                 ?: detail.line.firstTime.takeIf { it.isNotBlank() }
             val statusText = when {

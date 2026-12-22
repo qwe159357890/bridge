@@ -24,6 +24,33 @@
 
 ---
 
+## 2026-12-22 · 🚏 修复实时公交「等待发车」被误判为「运行中」（v0.3.094）
+
+**根因（实测 K72 车来了线路详情原始字段）**：
+- `depDesc` = “上一班16分钟前发车”；真正的未发车标识在 `line.shortDesc` / `line.desc` = “等待发车”，以及 `textTip.firstTip` = “预计 13:40 发车”、`preArrivalTime` = “13:40”。
+- 旧逻辑只检查 `depDesc` 是否含“等待发车”，因此漏判为“运行中”。
+
+### 修复内容
+
+- [ChelaileProvider.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/provider/ChelaileProvider.kt)：
+  - 未发车判定扩展为同时检查 `depDesc`、`line.shortDesc`、`line.desc`、`textTip.firstTip`、`predictionText`（含“等待发车/未发车/尚未发车/发车/发车时间”）；
+  - 发车时间优先取 `preArrivalTime`，缺失时从 `textTip`/`predictionText` 正则提取 `HH:mm`；
+  - 未发车时 `statusDescription` 使用 `line.shortDesc/desc`（如“等待发车”）。
+- [BusRepository.kt](file:///f:/pythonWork/appClient/app/src/main/java/my/bridge/com/bus/BusRepository.kt)：
+  - 追踪刷新时“未发车”判定优先于“已过站/在途车”判定；未发车状态显示“未发车 · 预计 HH:mm 发车 · 车牌”，且不触发到站提醒。
+
+### 仓库同步锚点（v0.3.094 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道；仅推送 main 不建 tag，沿用 v0.3.086~093 做法） |
+| 更新通道产物（mbh） | `bridge-v0.3.094.apk`，sha256 `EDD8D371472821366279989F58C5B20BF1160D48FCC8A4C6AAE42A02693D629A`，166,848,226 字节 |
+| aapt 验证 | `versionCode=3094` / `versionName=0.3.094` |
+| 构建 | `BUILD SUCCESSFUL in 5m 3s`（`gradlew :app:assembleDebug`） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160，`/download` 页面已显示 0.3.094；待真机验证等待发车线路显示“未发车 + 预计发车时间” |
+
+---
+
 ## 2026-12-22 · 🗺️ 实时公交二轮优化：地图选点 + 分级提醒/已过站/未发车 + 主页排序真正紧凑（v0.3.093）
 
 **需求与日志结论**：

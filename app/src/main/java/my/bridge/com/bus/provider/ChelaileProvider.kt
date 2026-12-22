@@ -753,7 +753,13 @@ class ChelaileProvider(
         }
 
         val depDesc = data.optString("depDesc")
-        val preArrival = data.optString("preArrivalTime").takeIf { it.isNotBlank() }
+        val preArrivalRaw = data.optString("preArrivalTime").takeIf { it.isNotBlank() }
+        val lineDesc = lineObj.optString("shortDesc").ifBlank { lineObj.optString("desc") }
+        val firstTip = data.optJSONObject("textTip")?.optString("firstTip").orEmpty()
+        val predictionText = data.optString("predictionText").orEmpty()
+        val timeFromTip = Regex("\\d{1,2}:\\d{2}").find(firstTip)?.value
+            ?: Regex("\\d{1,2}:\\d{2}").find(predictionText)?.value
+        val nextDeparture = preArrivalRaw ?: timeFromTip
         val beijingNow = Calendar.getInstance(
             TimeZone.getTimeZone("Asia/Shanghai"),
             Locale.CHINA,
@@ -764,9 +770,12 @@ class ChelaileProvider(
         )
         val beforeFirst = firstTime.isNotBlank() && nowHm < firstTime
         val afterLast = lastTime.isNotBlank() && nowHm > lastTime
-        val waitingDeparture = depDesc.contains("等待发车") || depDesc.contains("未发车") || depDesc.contains("尚未发车")
+        // 上游“等待发车”可能出现在 depDesc，也可能出现在 line.shortDesc/desc 或 textTip（预计 HH:mm 发车）
+        val waitingDeparture = depDesc.contains("等待发车") || depDesc.contains("未发车") || depDesc.contains("尚未发车") ||
+            lineDesc.contains("等待发车") || lineDesc.contains("未发车") || lineDesc.contains("尚未发车") ||
+            firstTip.contains("发车") || predictionText.contains("发车时间")
         val operatingState = when {
-            depDesc.contains("停运") -> "停运"
+            depDesc.contains("停运") || lineDesc.contains("停运") -> "停运"
             depDesc.contains("末班已过") || depDesc.contains("不在运营时间") -> "已结束"
             waitingDeparture || beforeFirst -> "未发车"
             afterLast && liveBuses.isEmpty() -> "已结束"
@@ -778,8 +787,12 @@ class ChelaileProvider(
             stops = stops,
             buses = liveBuses,
             operatingState = operatingState,
-            statusDescription = depDesc,
-            nextDepartureFromStart = preArrival,
+            statusDescription = if (operatingState == "未发车") {
+                lineDesc.ifBlank { "等待发车" }
+            } else {
+                depDesc
+            },
+            nextDepartureFromStart = nextDeparture,
             targetOrder = targetOrder ?: 0,
             updatedAtMillis = System.currentTimeMillis(),
         )

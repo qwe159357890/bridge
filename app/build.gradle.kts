@@ -246,8 +246,10 @@ android {
         //   追踪提醒改为每少一站提醒一次、剩余≤1站每60秒提醒、已到站只提醒一次、未发车不提醒；
         //   车辆已过目标站自动结束追踪并提示“已过站点”；未发车状态显示“未发车 + 预计发车时间”；
         //   主页页面排序按钮改 clickable Text 真正紧凑；修复输入提示协程取消误判回落。
-        versionCode = 3093
-        versionName = "0.3.093"
+        // v0.3.094：修复车来了“等待发车”在 line.shortDesc/desc/textTip 中标识时被误判为运行中的问题，
+        //   未发车判定优先于已过站判定，发车时间兼容 preArrivalTime 与 textTip 提取。
+        versionCode = 3094
+        versionName = "0.3.094"
 
         // 实时公交（v0.3.091）：高德 Key 默认内置，同时支持运行期在「实时公交 → 我的」覆盖。
         // Android 平台 Key 用于 3dmap 地图/搜索/定位 SDK（绑定包名 my.bridge.com + 调试签名 SHA-1）；
