@@ -236,8 +236,18 @@ android {
         //   告警 getAlarmList / 区域 JWT 遇 1011/1014 登录态失效自动重登并重试。
         // v0.3.090：设置→通用→主页页面排序每项新增「隐藏/显示」切换，隐藏后的页面不再显示在主页顶部导航，
         //   至少保留一个可见页面；隐藏集合持久化到 ui_prefs（home_tab_hidden），主页 Tab 索引自动钳制防越界。
-        versionCode = 3090
-        versionName = "0.3.090"
+        // v0.3.091：工具页新增「实时公交」一步到位（车来了直连：城市/搜索/附近站/站点多站台/线路横纵走向图+车队雷达/
+        //   时刻表/一起等；高德 SDK 地图与公交算路 + Web 兜底；收藏/追踪/到站与定时提醒/常驻通知/我的诊断；
+        //   含域名轮换、自定义域名/参数覆盖、离线城市快照与降级）。
+        versionCode = 3091
+        versionName = "0.3.091"
+
+        // 实时公交（v0.3.091）：高德 Key 默认内置，同时支持运行期在「实时公交 → 我的」覆盖。
+        // Android 平台 Key 用于 3dmap 地图/搜索/定位 SDK（绑定包名 my.bridge.com + 调试签名 SHA-1）；
+        // Web 服务 Key 用于 restapi.amap.com（逆地理/周边检索/输入提示/公交算路兜底）。
+        manifestPlaceholders["AMAP_ANDROID_KEY"] = "c4bca683ad9d66efd74cc9b3ae2485eb"
+        buildConfigField("String", "AMAP_ANDROID_KEY", "\"c4bca683ad9d66efd74cc9b3ae2485eb\"")
+        buildConfigField("String", "AMAP_WEB_KEY", "\"173183ffcef8212ba55b26c0222826fa\"")
 
         // VNT 组网（v0.2.131，2.x）：服务端已升级到 VNT 2.0，客户端随升官方 v2.0.12。
         // 官方 v2.0.12 提供 3 套 ABI 的 libvnt_jni.so（arm64-v8a / armeabi-v7a / x86_64），
@@ -373,6 +383,8 @@ dependencies {
     implementation(libs.sshd.mina)
     implementation(libs.bouncycastle)
     implementation(libs.slf4j.android)
+    // ---- 实时公交（v0.3.091）：高德地图 + 定位 + 搜索一体化 SDK（仅 arm 原生库，x86_64 走降级）----
+    implementation(libs.amap.sdk)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     testImplementation(libs.junit)

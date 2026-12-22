@@ -137,6 +137,22 @@
         android:usesCleartextTraffic="true"
         tools:targetApi="34">
 
+        <!-- 实时公交（v0.3.091）：高德 Android 平台 Key（绑定包名 my.bridge.com + 调试签名 SHA-1），
+             运行期由 BusAmapManager 再用 MapsInitializer/ServiceSettings 注入一次 -->
+        <meta-data
+            android:name="com.amap.api.v2.apikey"
+            android:value="${AMAP_ANDROID_KEY}" />
+
+        <!-- 实时公交：高德定位组件服务（仅 SDK 需要时启用，避免无用常驻） -->
+        <service
+            android:name="com.amap.api.location.APSService"
+            android:exported="false" />
+
+        <!-- 实时公交：到站/定时提醒广播接收器（AlarmManager 单次闹钟触发） -->
+        <receiver
+            android:name="my.bridge.com.bus.BusReminderReceiver"
+            android:exported="false" />
+
         <!-- 自动更新：经 FileProvider 把私有目录里的 APK 共享给系统安装器 -->
         <provider
             android:name="androidx.core.content.FileProvider"

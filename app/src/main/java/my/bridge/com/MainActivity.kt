@@ -15,6 +15,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import dagger.hilt.android.AndroidEntryPoint
 import my.bridge.com.core.ui.theme.BridgeTheme
+import my.bridge.com.bus.BusRepository
+import my.bridge.com.bus.BusUiState
 import my.bridge.com.keepalive.KeepAlivePrefs
 import my.bridge.com.vnt.VntAutoStart
 import my.bridge.com.keepalive.KeepAliveUtils
@@ -97,12 +99,24 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         handleWechatDeepLink(intent, "onNewIntent")
         handleBleKeyIntent(intent)
+        handleBusIntent(intent)
+    }
+
+    // 处理公交通知点击跳转（打开实时公交覆盖层）
+    private fun handleBusIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(my.bridge.com.bus.BusReminder.EXTRA_OPEN_BUS, false) == true) {
+            intent.removeExtra(my.bridge.com.bus.BusReminder.EXTRA_OPEN_BUS)
+            BusUiState.open()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleWechatDeepLink(intent, "onCreate")
         handleBleKeyIntent(intent)
+        handleBusIntent(intent)
+        // 初始化实时公交仓库（恢复上次追踪会话与轮询）
+        BusRepository.init(applicationContext)
         enableEdgeToEdge()
 
         // 全量申请尚未授予的危险权限（任何一条被拒都只记日志，绝不阻断主流程）

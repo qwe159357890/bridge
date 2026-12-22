@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import my.bridge.com.core.common.DiagLog
+import my.bridge.com.bus.BusUiState
+import my.bridge.com.bus.ui.BusPage
 import my.bridge.com.admin.AdminWebPage
 import my.bridge.com.familytree.FamilyTreeUiState
 import my.bridge.com.familytree.FamilyTreeWebPage
@@ -332,6 +334,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     onTabChange = { settingsTab = it },
                 )
             }
+            // 实时公交工具页（v0.3.091）：工具页「🚌 实时公交」进入的全屏覆盖层。
+            // 页内自带底部 3 Tab、子页路由栈与 BackHandler，进入时隐藏 Bridge 底部工具栏。
+            if (BusUiState.showPage) {
+                BusPage()
+            }
             // SSH 服务状态页（v0.2.34）：设置→连接页卡片进入的独立覆盖层（无 NavHost，
             // 照项目状态驱动惯例）。SSH 页内注册的 BackHandler 后组合、优先接管返回键。
             if (SshUiState.showPage) {
@@ -444,7 +451,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
             my.bridge.com.aggmonitor.AggMonitorUiState.immersive
         // 黄历页（v0.3.088）自带底部 5 分区导航：打开时隐藏 APP 底部工具栏，避免双底栏。
         val huangliOpen = my.bridge.com.huangli.HuangliUiState.showPage
-        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen)) {
+        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen || BusUiState.showPage)) {
             BridgeBottomBar(
                 selected = selectedBottom,
                 unreadWechat = my.bridge.com.wechat.WechatState.state.unreadTotal,

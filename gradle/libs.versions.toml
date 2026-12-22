@@ -5,6 +5,9 @@ kotlin = "2.0.21"
 ksp = "2.0.21-1.0.28"
 javaTarget = "17"
 
+# ---- 实时公交（高德 3D 地图/定位/搜索一体化 SDK；11.2.100+ 原生库按 16KB 页对齐）----
+amap3dBundle = "11.3.100_loc11.3.101_sea9.8.1"
+
 # ---- AndroidX 基础 ----
 coreKtx = "1.13.1"
 lifecycle = "2.8.7"
@@ -130,6 +133,9 @@ sshd-mina = { group = "org.apache.sshd", name = "sshd-mina", version.ref = "sshd
 bouncycastle = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
 slf4j-android = { group = "org.slf4j", name = "slf4j-android", version.ref = "slf4jAndroid" }
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugar" }
+
+# 实时公交（高德 SDK 一体化包：地图 + 定位 + 搜索）
+amap-sdk = { group = "com.amap.api", name = "3dmap-location-search", version.ref = "amap3dBundle" }
 
 # 测试
 junit = { group = "junit", name = "junit", version.ref = "junit" }

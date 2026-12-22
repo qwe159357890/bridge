@@ -24,6 +24,49 @@
 
 ---
 
+## 2026-12-22 · 🚌 工具页新增「实时公交」一步到位：车来了直连 + 高德 SDK/Web 一体化（v0.3.091）
+
+**需求与调研**：
+- 参考文章《国产实时公交 App：车来了数据 + 高德，国内直接能用》与上游 `5151561/Trackr`；核查发现文章基于旧版 v0.1.x，当前上游已移除内置车来了数据源，但旧版 v0.1.13 仍保留完整 `ChelaileCrypto/ChelaileApiClient/ChelaileTransitProvider` 可参考重写（MIT）。
+- 2026-12-22 冒烟验证：车来了城市列表（493 个城市）与加密搜索接口当前可用；旧版兜底城市 ID 已失效，改为内置线上快照。
+- 高德双 Key：Web 服务 Key `173183ffcef8212ba55b26c0222826fa` 实测可用；Android 平台 Key `c4bca683ad9d66efd74cc9b3ae2485eb`（Web 接口返回 `USERKEY_PLAT_NOMATCH` 属平台隔离正常；控制台绑定包名 `my.bridge.com` + 调试签名 SHA-1）。
+- 定档文档：[实时公交工具集成设计.md](file:///f:/pythonWork/appClient/docs/research/实时公交工具集成设计.md)（v1.0）；评估报告：[实时公交工具集成评估报告.md](file:///f:/pythonWork/appClient/docs/research/实时公交工具集成评估报告.md)。
+
+### 安卓端实现内容
+
+- **数据层**（`app/src/main/java/my/bridge/com/bus/`）：
+  - `BusModels.kt` / `BusGeo.kt` / `BusPrefs.kt`：领域模型、WGS84↔GCJ02、距离/ETA/投影、SharedPreferences 持久化（城市、收藏、历史、域名/参数覆盖、高德 Key 覆盖、追踪会话、一起等）。
+  - `provider/ChelaileConfig/ChelaileCrypto/ChelaileClient`：车来了集中协议配置（域名/端点/默认参数/请求头/签名盐/AES 双密钥）；MD5 签名、AES/ECB/PKCS5 解密、`**YGKJ` 信封解析；OkHttp 直连、域名轮换重试、自定义域名与 `v/src/scene` 覆盖。
+  - `provider/ChelaileProvider.kt` / `BusProvider.kt`：城市、搜索（拼音/汉字）、附近站、站点多站台、线路详情+在途车辆、时刻表解析；纯地铁过滤、多物理站台并发补全、同源经纬度就近兜底、缓存与并发上限。
+  - `assets/bus/chelaile_cities.json`：线上抓取的 493 城市离线快照。
+  - `BusRepository.kt`：仓库调度、2 秒短缓存、收藏（线路/站点/路线、分组/排序）、搜索历史、追踪会话轮询（前台 3 秒 / 后台 10 秒）、到站提醒判定、一键自检诊断。
+- **高德层**（`bus/amap/`）：
+  - `gradle/libs.versions.toml` + `app/build.gradle.kts` + `AndroidManifest.xml`：新增 `com.amap.api:3dmap-location-search:11.3.100_loc11.3.101_sea9.8.1`（16 KB 页对齐）、Android/Web Key 内置默认值与运行期覆盖、高德 meta-data 与定位 service、提醒 Receiver。
+  - `BusAmapConfig/BusAmapManager`：双 Key 分离、隐私合规声明、Key 注入、ABI 检查与失败降级。
+  - `AmapSdkService/AmapWebClient/AmapRouteGateway`：SDK 优先的输入提示与公交算路 + Web 服务兜底；逆地理、周边公交站；最快/少换乘/少走路标签。
+- **界面层**（`bus/ui/`）：
+  - `BusPage.kt`：底部 3 Tab（公交/路线/我的）+ 子页栈 + 统一返回键；`ToolsPage.kt` 新增「🚌 实时公交」入口；`MainScreen.kt` 挂载覆盖层并隐藏底部栏；`MainActivity.kt` 通知点击打开公交页并初始化仓库。
+  - `BusHomePage.kt`：天气无关的城市定位/切换、搜索入口、追踪卡片、收藏（线路/站点/路线）、附近站 3 秒轮询。
+  - `BusSearchPage.kt` / `BusCityPickerPage.kt`：搜索防抖、历史、城市拼音/汉字搜索。
+  - `BusLinePage.kt`：横/纵双模式走向图、车队雷达（距候车站排序/ETA/速度/距离/追此车）、时刻表、换向、收藏、开始/结束追踪、定时提醒。
+  - `BusStopPage.kt`：多物理站台切换、地铁换乘标签、途经线路实时到站、一起等（勾选/开始/已上车结束/定时提醒）、收藏。
+  - `BusRoutePage.kt` / `BusRouteMap.kt`：高德输入提示、算路、方案卡片、分段详情、收藏路线、查看关联线路；`TextureMapView` 地图绘制折线/标记，地图不可用时降级 Canvas 矢量示意。
+  - `BusMePage.kt` / `BusFavoritesEditPage.kt`：一键自检、自定义域名/参数、清理缓存/历史/收藏、高德双 Key 状态与包名/SHA-1/SHA-256 复制、收藏分组/排序/删除。
+  - `BusReminder.kt`：常驻追踪通知、到站提醒通知、AlarmManager 定时提醒、`BusReminderReceiver`。
+- 已确认不纳入：桌面小组件、长辈版、乘车码跳转、小米焦点通知（D2）。
+
+### 仓库同步锚点（v0.3.091 发布）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 本条发布提交（GitHub API 通道；仅推送 main 不建 tag，沿用 v0.3.086~090 做法） |
+| 更新通道产物（mbh） | `bridge-v0.3.091.apk`，sha256 `11A6100AD915FBE387BACC1DD36439390A06ADE97AFE022B449EC32E053C4F39`，166,799,074 字节（新增高德 SDK 原生库致体积较上版增加约 70 MB） |
+| aapt 验证 | `versionCode=3091` / `versionName=0.3.091` |
+| 构建 | `BUILD SUCCESSFUL in 12m 11s`（`gradlew :app:assembleDebug`；先 `compileDebugKotlin` 修复 5 处编译错误后通过） |
+| 验证 | mbh 上传 sha256 一致，服务已重启并监听 15160，`/download` 页面已显示 0.3.091；待真机验证实时公交各功能与高德真机 SDK 鉴权 |
+
+---
+
 ## 2026-12-22 · 🙈 设置→通用·主页页面排序新增「隐藏/显示」切换：可隐藏主页顶部不显示的页面（v0.3.090）
 
 **需求**：设置 → 通用 → 「主页页面排序」每项在「下移」后新增「隐藏」按钮，用户选中后该页面不再显示在主页顶部导航。
