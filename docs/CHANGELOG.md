@@ -55,7 +55,7 @@
 
 | 项 | 值 |
 |---|---|
-| main 文档同步提交 | 本条文档同步提交（GitHub API 通道；仅推送 main 不建 tag） |
+| main 文档同步提交 | `c93dae2b5897391350757f1ab45de14e24a96831`（发布提交，GitHub API 通道；仅推送 main 不建 tag） |
 | 代表版本更新通道产物（mbh） | `bridge-v0.3.095.apk`，sha256 `87EA871D48FB29AD24B1261746069E55A0CFFB53CE704E97FFC4E05F928E30C9`，166,848,226 字节 |
 | aapt 验证 | v0.3.095：`versionCode=3095` / `versionName=0.3.095` |
 | 构建 | v0.3.095：`gradlew :app:assembleDebug` 成功（6m 32s） |
