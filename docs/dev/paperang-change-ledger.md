@@ -724,3 +724,6 @@ cp $S/PaperangEditorTest.kt app/src/test/java/my/bridge/com/paperang/
 - `docs/CHANGELOG.md` 的里程碑条目里增加「仓库同步锚点」。
 
 **仓库同步**：喵喵机目录的文件此前一直没有进 Git。本次推送的提交是 `cd0a302f10cedae23e9dae4ba9432de6ad8f10b3`，共 42 个文件，推送清单见 `docs/CHANGELOG.md` 的「仓库同步锚点（喵喵机编辑器 v0.3.107）」。
+- 推送后核对时发现，前两次推送的提交说明误用了旧模板的文字（生成发布脚本时 `MESSAGE` 留下了新旧两行，取到了旧的一行）。两个提交都在 main 最末尾，没有标签、没有触发仓库打包，已用 `tools/release/api_push_v030107_fixmsg.py` 按原文件内容重做成说明正确的新提交（发布提交编号见上，锚点回填提交 `ded59f1af5ffd57f76780ea3144916d37e37c31c`）。
+- 核对结果：本地与远程逐文件比对（换行符归一化后），内容不同的文件为 0；远程没有的本地文件只剩 `app/src/main/jniLibs/arm64-v8a/librtcsdk.so`、`todolist.md` 和 `tools/release/` 下 48 个历史发布脚本，都不属于本次改动。
+- 以后用旧脚本模板生成新的发布脚本时，替换 `FILES` 和 `MESSAGE` 两个整段，生成后检查 `MESSAGE` 只有一行。

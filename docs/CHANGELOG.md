@@ -50,7 +50,7 @@
 
 | 项 | 值 |
 |---|---|
-| main 同步提交 | `cd0a302f10cedae23e9dae4ba9432de6ad8f10b3`（GitHub API 通道，42 个文件；其后有一次只改本文件的锚点回填提交） |
+| main 同步提交 | `cd0a302f10cedae23e9dae4ba9432de6ad8f10b3`（GitHub API 通道，42 个文件。其后 main 上依次有：锚点回填提交 `ded59f1a`、说明文字修正提交。前两次推送的提交说明误用了旧模板的文字，已按原文件内容重做成说明正确的新提交，出错的那两个提交不再在 main 上） |
 | 更新通道产物（mbh） | `bridge-v0.3.107.apk`，sha256 `66A02FB184C8FC660FABED753B1EC456A2F512D6DFCC21D2C3DD93E2F6E9C5D0`，167,421,666 字节；传输后两端 sha256 一致 |
 | aapt 验证 | `versionCode=3107` / `versionName=0.3.107` |
 | 构建 | `gradlew :app:testDebugUnitTest --tests my.bridge.com.paperang.* :app:assembleDebug`：`PaperangEditorTest` 29 项、`PaperangProtocolTest` 12 项全部通过，`BUILD SUCCESSFUL` |
