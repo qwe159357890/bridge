@@ -723,4 +723,4 @@ cp $S/PaperangEditorTest.kt app/src/test/java/my/bridge/com/paperang/
 - `docs/INDEX.md` 登记喵喵机相关的六份文档。
 - `docs/CHANGELOG.md` 的里程碑条目里增加「仓库同步锚点」。
 
-**仓库同步**：喵喵机目录的文件此前一直没有进 Git。本次推送的内容见 `docs/CHANGELOG.md` 的「仓库同步锚点（喵喵机编辑器 v0.3.107）」。
+**仓库同步**：喵喵机目录的文件此前一直没有进 Git。本次推送的提交是 `cd0a302f10cedae23e9dae4ba9432de6ad8f10b3`，共 42 个文件，推送清单见 `docs/CHANGELOG.md` 的「仓库同步锚点（喵喵机编辑器 v0.3.107）」。
