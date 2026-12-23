@@ -43,6 +43,7 @@ import my.bridge.com.bus.BusUiState
 import my.bridge.com.familytree.FamilyTreeUiState
 import my.bridge.com.huangli.HuangliUiState
 import my.bridge.com.news.NewsUiState
+import my.bridge.com.paperang.PaperangUiState
 import my.bridge.com.query.GoldTrendUiState
 import my.bridge.com.query.GoldUiState
 import my.bridge.com.query.HistoryUiState
@@ -129,6 +130,8 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                             }
                             // 「实时公交」宫格 → 实时公交页（v0.3.091，车来了直连 + 高德 SDK/Web 一体化）
                             "实时公交" -> BusUiState.open()
+                            // 「喵喵机打印」宫格 → 喵喵机打印页（v0.3.096，Paperang_P1S，Protocol_02 + 蓝牙串口）
+                            "喵喵机打印" -> PaperangUiState.showPage = true
                             else -> Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -153,6 +156,7 @@ private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("🌦️", "天气预报"),
     ToolPlaceholder("📜", "黄历"),
     ToolPlaceholder("🚌", "实时公交"),
+    ToolPlaceholder("🖨️", "喵喵机打印"),
     ToolPlaceholder("🧮", "计算器"),
     ToolPlaceholder("📝", "记事本"),
     ToolPlaceholder("⏱️", "秒表"),

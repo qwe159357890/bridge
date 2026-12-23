@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>喵喵机打印 · 编辑交互对照说明</title>
+<style>
+  :root {
+    --brand: #2f6bff; --brand-soft: #eaf0ff;
+    --red: #e5484d; --red-soft: #fdeaea;
+    --green: #30a46c; --green-soft: #e7f5ee;
+    --ink: #1a1d21; --sub: #6b7280; --muted: #9aa0a6;
+    --bg: #f4f5f7; --card: #ffffff; --line: #e5e7eb;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.65; padding: 24px 16px 60px; }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 22px; margin-bottom: 6px; }
+  .sub { color: var(--sub); font-size: 14px; margin-bottom: 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin-bottom: 20px; }
+  h2 { font-size: 17px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+  .tag { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 20px; }
+  .tag.red { background: var(--red-soft); color: var(--red); }
+  .tag.green { background: var(--green-soft); color: var(--green); }
+  .tag.blue { background: var(--brand-soft); color: var(--brand); }
+  .tag.gray { background: #eef0f2; color: var(--sub); }
+  p { font-size: 14px; margin-bottom: 10px; }
+  p strong { color: var(--ink); }
+  .hl { background: #fff3c2; padding: 1px 5px; border-radius: 4px; font-weight: 600; }
+  .hlr { background: var(--red-soft); padding: 1px 5px; border-radius: 4px; font-weight: 600; color: var(--red); }
+  .hlb { background: var(--brand-soft); padding: 1px 5px; border-radius: 4px; font-weight: 600; color: var(--brand); }
+
+  /* 纸张演示 */
+  .phone { width: 300px; margin: 0 auto 16px; background: #fff; border: 1px solid var(--line); border-radius: 24px; padding: 16px 12px 20px; box-shadow: 0 8px 30px rgba(0,0,0,.06); }
+  .phone .bar { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 10px; }
+  .phone .bar .t { font-size: 13px; font-weight: 600; }
+  .paper { width: 100%; background: #fff; border: 1px solid #ddd; border-radius: 4px; padding: 14px 10px; min-height: 200px; position: relative; }
+  .block { padding: 6px 8px; border-radius: 6px; font-size: 14px; margin-bottom: 6px; position: relative; transition: background .12s; }
+  .block.sel { background: rgba(47,107,255,.10); outline: 2px dashed var(--brand); outline-offset: 2px; }
+  .block.clickable { cursor: pointer; }
+  .block.clickable:hover { background: #f0f4ff; }
+  .block .lbl { position: absolute; right: 6px; top: 4px; font-size: 10px; color: var(--brand); font-weight: 700; opacity: 0; }
+  .block.sel .lbl { opacity: 1; }
+  .b-title { font-size: 18px; font-weight: 700; }
+  .b-body { font-size: 14px; }
+  .b-note { font-size: 11px; color: var(--sub); }
+  .tools { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+  .tools .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tbtn { font-size: 12px; padding: 6px 12px; border-radius: 8px; background: #f1f3f5; cursor: pointer; border: 1px solid transparent; }
+  .tbtn.act { background: var(--brand-soft); color: var(--brand); border-color: var(--brand); }
+  .tip { font-size: 12px; color: var(--muted); margin-top: 8px; }
+
+  .flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
+  .flow .step { background: var(--brand-soft); color: var(--brand); font-weight: 600; font-size: 13px; padding: 8px 14px; border-radius: 10px; }
+  .flow .arr { color: var(--muted); font-size: 16px; }
+
+  ul { padding-left: 20px; font-size: 14px; }
+  li { margin-bottom: 6px; }
+  .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+  .cmp .col { border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .cmp .col.wrong { border-color: var(--red); background: #fffafa; }
+  .cmp .col.right { border-color: var(--green); background: #fbfffc; }
+  .cmp h3 { font-size: 14px; margin-bottom: 8px; }
+  .cmp .col.wrong h3 { color: var(--red); }
+  .cmp .col.right h3 { color: var(--green); }
+  @media (max-width: 640px) { .cmp { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>喵喵机打印 · 「无法修改」现象对照</h1>
+  <div class="sub">对齐你我理解的差异 —— 定稿后据此改客户端代码（不直接改原型）</div>
+
+  <!-- 1. 你描述的现象 -->
+  <div class="card">
+    <h2><span class="tag red">你说的问题</span> 你看到的三个现象</h2>
+    <p>① <strong>点进模板后，双击模板里的内容，无法修改</strong>（字体大小已解决，但内容仍改不动）。</p>
+    <p>② <strong>新建打印</strong>：之前没内容时显示「在这里输入要打印的文字」；之前有草稿时「接着草稿」，但<strong>草稿内容也改不动</strong>。</p>
+    <p>③ 二维码打印后不知道怎么「扫描」。</p>
+  </div>
+
+  <!-- 2. 我理解的正确交互 -->
+  <div class="card">
+    <h2><span class="tag green">我理解后</span> 原型 v3 本来的交互（关键）</h2>
+    <p>进入编辑器后，纸张上每一块内容（文字/图片/二维码/清单…）<span class="hlb">本身就应该是可以「点一下选中」的</span>：</p>
+    <div class="flow">
+      <span class="step">点纸张上的某块内容</span>
+      <span class="arr">→</span>
+      <span class="step">该块高亮选中</span>
+      <span class="arr">→</span>
+      <span class="step">底部工具条变成它的编辑项</span>
+      <span class="arr">→</span>
+      <span class="step">点「文字」进入输入框改内容</span>
+    </div>
+    <p>也就是说，<span class="hl">「修改内容」的前提是先「点中」纸张上的那一块</span>。不是「双击」、也不是直接点一下就弹出输入框，而是<strong>单击选中 → 底部工具条出现该块的属性 → 再点编辑</strong>。</p>
+  </div>
+
+  <!-- 3. 手机演示：正确交互 -->
+  <div class="card">
+    <h2><span class="tag blue">正确交互示意</span> 点纸张选中块</h2>
+    <div class="phone">
+      <div class="bar"><span class="t">待办清单</span><span style="color:#999">⋯</span></div>
+      <div class="paper" id="paper-demo">
+        <div class="block b-title clickable" data-i="0">本周待办 <span class="lbl">文字 · 18号</span></div>
+        <div class="block b-body clickable" data-i="1">☐ 给喵喵机换纸<br>☐ 整理相册<br>☐ 打印测试页 <span class="lbl">清单</span></div>
+        <div class="block clickable" data-i="2">- - - - - - - - - - - <span class="lbl">分割线</span></div>
+        <div class="block b-note clickable" data-i="3">完成一项划掉一项 <span class="lbl">文字 · 9号</span></div>
+      </div>
+      <div class="tools">
+        <div class="row">
+          <span class="tbtn">A−</span><span class="tbtn act">18</span><span class="tbtn">A+</span><span class="tbtn">B</span><span class="tbtn">左</span><span class="tbtn act">中</span><span class="tbtn">右</span>
+          <span class="tbtn">↑</span><span class="tbtn">↓</span><span class="tbtn">删除</span>
+        </div>
+        <div class="tip">↑ 点「本周待办」这一块后，它高亮，底部工具条变成文字编辑项（字号/加粗/对齐）。点中间的数字「18」或进面板即可改内容与格式。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. 当前实现的问题 -->
+  <div class="card">
+    <h2><span class="tag red">根因</span> 当前 Compose 实现漏了什么</h2>
+    <div class="cmp">
+      <div class="col wrong">
+        <h3>✗ 当前实现（你看到的）</h3>
+        <ul>
+          <li>纸张预览只是一张<strong>静态图片</strong>，<span class="hlr">没有绑定「点击命中块」</span>。</li>
+          <li>点纸张上的文字，<strong>没有任何反应</strong>（不选中、不高亮）。</li>
+          <li>进入编辑器时选中块 = -1（无选中），底部工具条只显示「插入」按钮，<strong>没有可编辑的当前块</strong>。</li>
+          <li>结果：模板、草稿里的内容全都「点不动、改不了」。</li>
+        </ul>
+      </div>
+      <div class="col right">
+        <h3>✓ 应该这样（原型 v3）</h3>
+        <ul>
+          <li>纸张上每个内容块<strong>可单击</strong>。</li>
+          <li>点击通过 <span class="hlb">y 坐标命中</span>对应块 → 选中它 → 高亮。</li>
+          <li>底部工具条立刻变成<strong>该块的编辑项</strong>（字号/加粗/对齐/上移/下移/删除）。</li>
+          <li>点「编辑内容」或点字号数字，进入底部面板改文字。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. 修复方案 -->
+  <div class="card">
+    <h2><span class="tag green">要做的修改</span> 补齐「点纸张选中块」</h2>
+    <ul>
+      <li><strong>① 给纸张预览加点击命中</strong>：用 `pointerInput`/`detectTapGestures` 拿点击的 y 坐标，按 `blockTopRows` 反查命中的块索引，赋值给 `sel`。</li>
+      <li><strong>② 选中高亮已有</strong>：`sel >= 0` 时高亮那块的代码已经在，命中后就会显示。</li>
+      <li><strong>③ 底部工具条已有</strong>：`ToolsBar` 已按 `sel` 显示对应编辑项，命中后自然可用。</li>
+      <li><strong>④ 进入编辑器时自动选中第一块</strong>（可选）：让「新建打印」那个默认文字块一进去就是选中态，直接能改。</li>
+      <li><strong>⑤ 二维码概念</strong>：二维码是<strong>打印内容</strong>，打印后用手机相机/微信「扫一扫」识别，工具里没有也不需要「扫描按钮」——已在面板补说明。</li>
+    </ul>
+    <p style="margin-top:12px;color:var(--sub)">关键点：你之前说的「双击」，实际原型是<strong>单击选中</strong>（不是双击）。请确认你要的是「单击选中」还是真的要「双击」。</p>
+  </div>
+</div>
+
+<script>
+  // 演示：点纸张块 → 选中高亮
+  document.querySelectorAll('#paper-demo .clickable').forEach(el => {
+    el.addEventListener('click', () => {
+      document.querySelectorAll('#paper-demo .clickable').forEach(x => x.classList.remove('sel'));
+      el.classList.add('sel');
+    });
+  });
+</script>
+</body>
+</html>

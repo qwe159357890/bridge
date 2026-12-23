@@ -113,6 +113,9 @@ camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", versi
 camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 mlkit-barcode-scanning = { group = "com.google.mlkit", name = "barcode-scanning", version.ref = "mlkitBarcode" }
 
+# 二维码生成（喵喵机打印：二维码块，仅生成不做识别，识别用上方的 ML Kit）
+zxing-core = { group = "com.google.zxing", name = "core", version = "3.5.3" }
+
 # 日志
 timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "timber" }
 

@@ -385,6 +385,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
             if (my.bridge.com.huangli.HuangliUiState.showPage) {
                 my.bridge.com.huangli.HuangliPage()
             }
+            // 喵喵机打印页（v0.3.096，工具页「喵喵机打印」宫格进入）：Paperang_P1S，
+            // 蓝牙串口 + Protocol_02 帧协议，客户端直连，不经服务端。
+            if (my.bridge.com.paperang.PaperangUiState.showPage) {
+                my.bridge.com.paperang.PaperangPage()
+            }
             // 退出提醒冒泡（内容区底部居中，自动 2 秒消失）。
             // v0.1.57 美化：品牌蓝图标圆徽 + 深色渐变胶囊 + 投影（用户要求美观，
             // 旧版是纯色块白字毫无设计感）

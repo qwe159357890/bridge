@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>喵喵机编辑器 v4 交互原型</title>
+<style>
+  :root{
+    --brand:#2F6BEF; --brand-soft:#E8EFFF; --ink:#17181C; --muted:#8A9099; --sub:#5B6168;
+    --line:#E3E6EA; --bg:#F3F4F6; --chip:#F1F3F5; --green:#1E9E5A; --red:#D9363E;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:#E9EBEE;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink)}
+  .wrap{display:flex;gap:36px;justify-content:center;align-items:flex-start;padding:28px 20px 60px;flex-wrap:wrap}
+  .notes{width:340px;font-size:14px;line-height:1.7;color:var(--sub)}
+  .notes h1{font-size:20px;color:var(--ink);margin:0 0 10px}
+  .notes h2{font-size:15px;color:var(--ink);margin:20px 0 6px}
+  .notes ol,.notes ul{padding-left:20px;margin:6px 0}
+  .notes li{margin:4px 0}
+  .notes kbd{background:#fff;border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:12px}
+  .phone{width:390px;height:800px;background:var(--bg);border-radius:34px;border:10px solid #1B1C1F;overflow:hidden;display:flex;flex-direction:column;position:relative;flex:none}
+  /* ---------- 首页 ---------- */
+  .home{flex:1;overflow:auto;padding:18px 16px 24px;display:none}
+  .home.on{display:block}
+  .h1{font-size:22px;font-weight:700;margin:4px 0 14px}
+  .h2{font-size:13px;color:var(--muted);margin:18px 0 8px}
+  .tgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .tcard{background:#fff;border-radius:14px;padding:14px;font-size:15px;font-weight:600;cursor:pointer;border:1px solid transparent}
+  .tcard:active{border-color:var(--brand)}
+  .tcard small{display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:4px}
+  .newrow{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .newbtn{background:#fff;border-radius:12px;padding:12px 4px;text-align:center;font-size:13px;cursor:pointer}
+  .newbtn b{display:block;font-size:20px;color:var(--brand);font-weight:600}
+  /* ---------- 编辑器 ---------- */
+  .editor{flex:1;display:none;flex-direction:column;min-height:0}
+  .editor.on{display:flex}
+  .top{height:52px;display:flex;align-items:center;padding:0 6px;background:#fff;border-bottom:1px solid var(--line);flex:none}
+  .top .ttl{flex:1;text-align:center;min-width:0}
+  .top .ttl div:first-child{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .top .ttl div:last-child{font-size:11px;color:var(--muted)}
+  .ib{width:40px;height:40px;display:flex;align-items:center;justify-content:center;font-size:20px;cursor:pointer;border-radius:10px;background:none;border:0;color:var(--ink)}
+  .ib:disabled{color:#C5C9CE;cursor:default}
+  .ib.on{color:var(--brand)}
+  .paperwrap{flex:1;overflow:auto;padding:14px 0 18px;display:flex;justify-content:center;align-items:flex-start}
+  .paper{width:300px;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.12);padding:10px 0;min-height:150px;position:relative;cursor:default}
+  .paper .empty{color:#B9BEC5;font-size:13px;text-align:center;padding:46px 0}
+  .blk{position:relative;margin:0 12px;padding:3px 4px;border:2px solid transparent;border-radius:4px;cursor:pointer}
+  .blk.sel{border-color:var(--brand);background:var(--brand-soft)}
+  .blk.sel::after{content:attr(data-kind);position:absolute;right:-2px;top:-20px;background:var(--brand);color:#fff;font-size:10px;line-height:1;padding:4px 6px;border-radius:4px 4px 4px 0}
+  .blk.text{white-space:pre-wrap;word-break:break-all;line-height:1.42;min-height:1.42em}
+  .blk.box{border-width:2px;border-style:solid;border-color:#000;padding:8px 9px;white-space:pre-wrap;word-break:break-all;line-height:1.42;font-size:11.6px}
+  .blk.box.sel{border-color:var(--brand)}
+  .blk.box .tt{font-weight:700;font-size:13.3px;margin-bottom:4px}
+  .blk.list .lt{font-weight:700;font-size:13.3px;margin:0 0 4px 22px}
+  .blk.list .li{display:flex;align-items:flex-start;gap:7px;margin:3px 0;font-size:11.6px;line-height:1.3}
+  .blk.list .cb{width:15px;height:15px;border:1.6px solid #000;border-radius:2px;flex:none;margin-top:1px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;line-height:1}
+  .blk.list .li.done .tx{text-decoration:line-through}
+  .blk.divider{height:2px;background:#000;margin:10px 12px;padding:0}
+  .blk.divider.thick{height:5px}
+  .blk.divider.dashed{background:repeating-linear-gradient(90deg,#000 0 7px,transparent 7px 13px)}
+  .blk.spacer{margin:0 12px;padding:0}
+  .blk.spacer .g{height:100%;background:repeating-linear-gradient(135deg,transparent 0 6px,#D5DAE1 6px 7px)}
+  .blk.qr{width:96px;height:96px;padding:3px;margin:0 auto;background:
+      conic-gradient(#000 25%,#fff 0 50%,#000 0 75%,#fff 0) 0 0/12px 12px;border:4px solid #fff;outline:2px solid #000}
+  .len{text-align:center;font-size:12px;color:var(--sub);padding-bottom:4px}
+  /* ---------- 底部面板 ---------- */
+  .panel{flex:none;background:#fff;border-top:1px solid var(--line);padding:10px 14px 8px;max-height:300px;overflow:auto}
+  .ph{font-size:12px;color:var(--muted);margin:0 0 6px}
+  .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+  .field{width:100%;font:inherit;font-size:15px;border:1.5px solid var(--line);border-radius:10px;padding:9px 11px;resize:none;min-height:42px;outline:none;background:#fff;color:var(--ink)}
+  .field:focus{border-color:var(--brand)}
+  .tbtn{font:inherit;font-size:14px;color:var(--ink);background:var(--chip);border:0;border-radius:9px;padding:8px 12px;cursor:pointer;line-height:1.2}
+  .tbtn.on{background:var(--brand-soft);color:var(--brand);font-weight:600}
+  .tbtn:disabled{opacity:.4;cursor:default}
+  .slabel{min-width:46px;text-align:center;font-weight:600;font-size:14px}
+  .lab{font-size:13px;color:var(--sub);margin-right:2px}
+  .item{display:flex;align-items:center;gap:8px;margin:6px 0}
+  .item .cb{width:24px;height:24px;border:1.6px solid #333;border-radius:6px;flex:none;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:700;cursor:pointer;background:#fff}
+  .item .cb.on{background:var(--brand);border-color:var(--brand);color:#fff}
+  .item .field{flex:1;min-width:0;min-height:38px;padding:7px 10px}
+  .item.done .field{text-decoration:line-through;color:var(--muted)}
+  .x{width:32px;height:32px;border:0;background:none;color:var(--muted);font-size:18px;cursor:pointer;flex:none}
+  .addbtn{font:inherit;font-size:14px;color:var(--brand);background:var(--brand-soft);border:0;border-radius:9px;padding:8px 14px;cursor:pointer}
+  .danger{color:var(--red)}
+  .inserts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .printbar{flex:none;display:flex;gap:10px;align-items:center;padding:8px 14px 14px;background:#fff;border-top:1px solid var(--line)}
+  .copies{display:flex;align-items:center;background:var(--chip);border-radius:12px}
+  .copies button{font:inherit;font-size:20px;width:38px;height:40px;border:0;background:none;cursor:pointer}
+  .copies span{font-weight:600;min-width:48px;text-align:center}
+  .pbtn{flex:1;font:inherit;font-size:16px;font-weight:600;color:#fff;background:var(--brand);border:0;border-radius:12px;height:46px;cursor:pointer}
+  .pbtn small{display:block;font-size:11px;font-weight:400;opacity:.85}
+  #toast{position:absolute;left:50%;bottom:120px;transform:translateX(-50%);background:rgba(23,24,28,.92);color:#fff;font-size:13px;padding:9px 14px;border-radius:10px;display:none;white-space:nowrap;z-index:9}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="notes">
+    <h1>喵喵机编辑器 v4 · 交互原型</h1>
+    <div>右边是可以实际操作的模拟手机，请按下面的步骤试一遍。</div>
+    <h2>试这几步</h2>
+    <ol>
+      <li>在首页点「待办清单」进入编辑器。</li>
+      <li>点纸上的「本周待办」：这块被选中，底部出现它的文字框和样式按钮。</li>
+      <li>把文字改成「今日待办」，点 A+、B、居中：纸上的内容<b>立刻跟着变</b>，不用再点别处。</li>
+      <li>点纸上的清单，在底部直接勾选「给面包机换纸」。</li>
+      <li>点纸上的空白处取消选中，底部变成「添加内容」。</li>
+      <li>点顶部的撤销、重做。</li>
+    </ol>
+    <h2>和现在的区别</h2>
+    <ul>
+      <li><b>不再弹遮挡纸张的窗口。</b>选中的内容和修改它的工具在同一个画面里，改一步看到一步。</li>
+      <li><b>文字和样式在一起。</b>文字框、字号、加粗、对齐同在一处，不会出现「能改字不能改字号」。</li>
+      <li><b>清单直接勾选。</b>每条待办前面有勾选框。</li>
+      <li><b>有撤销和重做。</b>改错了可以退回。</li>
+    </ul>
+    <div style="color:var(--muted);font-size:12px;margin-top:14px">说明：这是交互演示，纸张是示意效果，二维码为占位图案，「打印」不会真的打印。</div>
+  </div>
+
+  <div class="phone">
+    <div class="home on" id="home">
+      <div class="h1">新建打印</div>
+      <div class="newrow" id="newrow"></div>
+      <div class="h2">常用模板</div>
+      <div class="tgrid" id="tgrid"></div>
+    </div>
+
+    <div class="editor" id="editor">
+      <div class="top">
+        <button class="ib" id="back">‹</button>
+        <div class="ttl"><div id="docname"></div><div>改动自动保存</div></div>
+        <button class="ib" id="undo" title="撤销">↶</button>
+        <button class="ib" id="redo" title="重做">↷</button>
+        <button class="ib" id="more">⋯</button>
+      </div>
+      <div class="paperwrap"><div>
+        <div class="paper" id="paper"></div>
+        <div class="len" id="len"></div>
+      </div></div>
+      <div class="panel" id="panel"></div>
+      <div class="printbar">
+        <div class="copies"><button id="cminus">−</button><span id="ctext">1 份</span><button id="cplus">+</button></div>
+        <button class="pbtn" id="print">打印<small id="plen"></small></button>
+      </div>
+    </div>
+    <div id="toast"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+
+  /* ---------- 1. 数据：内容块全部是不可变对象，修改 = 生成新对象 ---------- */
+  var T  = function(text,size,bold,align){ return {type:'text',text:text||'',size:size||12,bold:!!bold,align:align||'left'}; };
+  var L  = function(title,items){ return {type:'list',title:title||'',items:(items||[]).map(function(x){return {text:x[0],done:!!x[1]};})}; };
+  var B  = function(text){ return {type:'box',text:text||''}; };
+  var D  = function(style){ return {type:'divider',style:style||'solid'}; };
+  var SP = function(rows){ return {type:'spacer',rows:rows||24}; };
+  var Q  = function(qrText){ return {type:'qr',qrText:qrText||'https://example.com',qrSize:120}; };
+  var I  = function(){ return {type:'image',widthPct:100,dither:true}; };
+
+  var TPLS = [
+    {name:'待办清单', blocks:[T('本周待办',18,true), L('',[['给面包机换纸'],['买菜'],['给妈妈打电话'],['取快递',true]]), D(), T('做完一项就勾掉一项',9)]},
+    {name:'便签卡片', blocks:[B('温馨提示\n出门带钥匙\n记得关窗户\n下午三点取件'), SP(16), Q()]},
+    {name:'文字便签', blocks:[T('在这里输入要打印的文字')]},
+    {name:'图文混排', blocks:[T('今日份记录',16,true,'center'), I(), D('dashed'), T('下面写点什么',12)]}
+  ];
+  var NEW_KINDS = [['text','文字','T'],['image','图片','图'],['qr','二维码','码'],['list','清单','单']];
+  var KIND_NAME = {text:'文字',image:'图片',qr:'二维码',box:'边框卡片',list:'清单',divider:'分割线',spacer:'留白'};
+  var QUICK = [['正文',12,false,'left'],['标题',18,true,'left'],['居中标题',18,true,'center'],['横幅',26,true,'center'],['小字',9,false,'left']];
+  var SIZE_NAME = {7:'小六',9:'小五',10:'五号',12:'小四',14:'四号',16:'三号',18:'小二',22:'二号',26:'一号'};
+
+  /* ---------- 2. 状态：只有这一个地方保存文档，所有修改都经过 update ---------- */
+  var S = { doc:null, sel:-1, past:[], future:[], copies:1, lastKey:null, lastAt:0, panelKey:null, sync:null, focus:null };
+  var SCALE = 300/384;          // 纸张显示 300 像素，对应打印 384 点
+  var ROWS_PER_CM = 80;
+
+  function clone(o){ return JSON.parse(JSON.stringify(o)); }
+  function patchBlock(i, fn){
+    return { name:S.doc.name, blocks:S.doc.blocks.map(function(b,k){ return k===i ? fn(b) : b; }) };
+  }
+  function pushHistory(coalesceKey){
+    var now = Date.now();
+    if (coalesceKey && S.lastKey===coalesceKey && now-S.lastAt<1500){ S.lastAt=now; return; }
+    S.past.push(JSON.stringify(S.doc));
+    if (S.past.length>60) S.past.shift();
+    S.future.length = 0; S.lastKey = coalesceKey||null; S.lastAt = now;
+  }
+  function update(nextDoc, coalesceKey){
+    pushHistory(coalesceKey);
+    S.doc = nextDoc; render();
+  }
+  function act(i, fn){ update(patchBlock(i, fn)); }
+  function undo(){ if(!S.past.length) return; S.future.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.past.pop()); render(); }
+  function redo(){ if(!S.future.length) return; S.past.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.future.pop()); render(); }
+
+  /* ---------- 3. 小工具 ---------- */
+  function el(tag, cls, html){ var e=document.createElement(tag); if(cls) e.className=cls; if(html!=null) e.innerHTML=html; return e; }
+  function $(id){ return document.getElementById(id); }
+  var toastTimer=null;
+  function toast(msg){
+    var t=$('toast'); t.textContent=msg; t.style.display='block';
+    clearTimeout(toastTimer); toastTimer=setTimeout(function(){ t.style.display='none'; },1600);
+  }
+  function btn(label, on, fn, cls){
+    var b=el('button','tbtn'+(on?' on':'')+(cls?' '+cls:''),label);
+    b.addEventListener('click',fn); return b;
+  }
+  function sizeLabel(n){ return n + (SIZE_NAME[n] ? ' '+SIZE_NAME[n] : ''); }
+
+  /* ---------- 4. 纸张：每一块是一个独立的元素，点哪块就是哪块 ---------- */
+  function paperHeightPx(){ return $('paper').getBoundingClientRect().height; }
+
+  function renderPaper(){
+    var p=$('paper'), d=S.doc; p.innerHTML='';
+    if(!d.blocks.length){ p.appendChild(el('div','empty','点下方按钮添加内容')); return; }
+    d.blocks.forEach(function(b,i){
+      var n=buildBlock(b); n.classList.add('blk'); n.dataset.i=i; n.dataset.kind=KIND_NAME[b.type];
+      if(i===S.sel) n.classList.add('sel');
+      n.addEventListener('click',function(ev){ ev.stopPropagation(); tapBlock(i); });
+      p.appendChild(n);
+    });
+  }
+  function buildBlock(b){
+    var n;
+    if(b.type==='text'){
+      n=el('div','text'); n.textContent=b.text||' '; 
+      n.style.fontSize=(b.size*203/72*SCALE)+'px'; n.style.fontWeight=b.bold?'700':'400'; n.style.textAlign=b.align;
+    } else if(b.type==='box'){
+      n=el('div','box'); var lines=(b.text||'').split('\n');
+      n.appendChild(el('div','tt',lines[0]||' '));
+      n.appendChild(document.createTextNode(lines.slice(1).join('\n')));
+    } else if(b.type==='list'){
+      n=el('div','list');
+      if(b.title) n.appendChild(el('div','lt',b.title));
+      b.items.forEach(function(it){
+        var li=el('div','li'+(it.done?' done':''));
+        li.appendChild(el('span','cb',it.done?'✓':''));
+        var tx=el('span','tx'); tx.textContent=it.text||' '; li.appendChild(tx);
+        n.appendChild(li);
+      });
+      if(!b.items.length) n.appendChild(el('div','li',' '));
+    } else if(b.type==='divider'){
+      n=el('div','divider'+(b.style!=='solid'?' '+b.style:''));
+    } else if(b.type==='spacer'){
+      n=el('div','spacer'); n.style.height=Math.max(6,b.rows*SCALE)+'px'; n.appendChild(el('div','g'));
+    } else if(b.type==='qr'){
+      n=el('div','qr');
+    } else {
+      n=el('div','text'); n.textContent='（图片）'; n.style.fontSize='13px'; n.style.textAlign='center'; n.style.padding='30px 0';
+    }
+    return n;
+  }
+  function tapBlock(i){
+    var b=S.doc.blocks[i];
+    if(i===S.sel && S.focus){ S.focus(); return; }     // 已选中再点一次：直接进入文字输入
+    S.sel=i; render();
+  }
+
+  /* ---------- 5. 底部面板：跟随选中的内容变化 ---------- */
+  function renderPanel(){
+    var panel=$('panel'), d=S.doc;
+    if(S.sel>=d.blocks.length) S.sel=-1;
+    var key = S.sel<0 ? 'none' : S.sel+':'+d.blocks[S.sel].type;
+    if(key!==S.panelKey){
+      panel.innerHTML=''; S.panelKey=key; S.sync=null; S.focus=null;
+      if(S.sel<0) buildInsertPanel(panel); else buildPanel(panel,d.blocks[S.sel],S.sel);
+    } else if(S.sync){ S.sync(); }
+    panel.scrollTop = panel.scrollHeight;
+  }
+
+  function commonRow(panel,i){
+    var d=S.doc, row=el('div','row');
+    var up=btn('上移',false,function(){ move(i,-1); }); up.disabled = i<=0;
+    var dn=btn('下移',false,function(){ move(i,1); }); dn.disabled = i>=d.blocks.length-1;
+    row.appendChild(up); row.appendChild(dn);
+    row.appendChild(btn('复制',false,function(){
+      var nb=clone(d.blocks[i]);
+      update({name:d.name,blocks:d.blocks.concat([nb])});
+      S.sel=S.doc.blocks.length-1; render();
+    }));
+    var del=el('button','tbtn danger','删除');
+    del.addEventListener('click',function(){
+      update({name:d.name,blocks:d.blocks.filter(function(_,k){ return k!==i; })}); S.sel=-1; render();
+    });
+    row.appendChild(del);
+    panel.appendChild(row);
+  }
+  function move(i,dir){
+    var d=S.doc, j=i+dir; if(j<0||j>=d.blocks.length) return;
+    var arr=d.blocks.slice(), t=arr[i]; arr[i]=arr[j]; arr[j]=t;
+    update({name:d.name,blocks:arr}); S.sel=j; render();
+  }
+
+  function buildInsertPanel(panel){
+    panel.appendChild(el('div','ph','添加内容（点纸上的内容可以修改它）'));
+    var g=el('div','inserts');
+    NEW_KINDS.concat([['box','边框卡片','框'],['divider','分割线','—'],['spacer','留白','空']]).forEach(function(k){
+      var b=el('button','newbtn','<b>'+k[2]+'</b>'+k[1]);
+      b.addEventListener('click',function(){
+        var mk = k[0]==='text'?T('新的文字') : k[0]==='image'?I() : k[0]==='qr'?Q() : k[0]==='list'?L('',[['新的一项']])
+                : k[0]==='box'?B('标题\n内容') : k[0]==='divider'?D() : SP();
+        update({name:S.doc.name,blocks:S.doc.blocks.concat([mk])});
+        S.sel=S.doc.blocks.length-1; render();
+      });
+      g.appendChild(b);
+    });
+    panel.appendChild(g);
+  }
+
+  function buildPanel(panel,b,i){
+    if(b.type==='text') textPanel(panel,b,i);
+    else if(b.type==='list') listPanel(panel,b,i);
+    else if(b.type==='box') boxPanel(panel,b,i);
+    else if(b.type==='qr') qrPanel(panel,b,i);
+    else if(b.type==='divider') dividerPanel(panel,b,i);
+    else if(b.type==='spacer') spacerPanel(panel,b,i);
+    else imagePanel(panel,b,i);
+    commonRow(panel,i);
+  }
+
+  function textPanel(panel,b,i){
+    panel.appendChild(el('div','ph','文字内容与样式'));
+    var inp=el('textarea','field'); inp.value=b.text; inp.placeholder='输入要打印的文字';
+    inp.addEventListener('input',function(){ update(patchBlock(i,function(x){ return Object.assign({},x,{text:inp.value}); }), 'text'+i); });
+    panel.appendChild(inp);
+    S.focus=function(){ inp.focus(); var v=inp.value; inp.setSelectionRange(v.length,v.length); };
+
+    var r1=el('div','row');
+    r1.appendChild(el('span','lab','字号'));
+    r1.appendChild(btn('A−',false,function(){ act(i,function(x){ return Object.assign({},x,{size:Math.max(7,x.size-1)}); }); }));
+    var sz=el('span','slabel',sizeLabel(b.size)); r1.appendChild(sz);
+    r1.appendChild(btn('A+',false,function(){ act(i,function(x){ return Object.assign({},x,{size:Math.min(32,x.size+1)}); }); }));
+    var bb=btn('B',b.bold,function(){ act(i,function(x){ return Object.assign({},x,{bold:!x.bold}); }); });
+    bb.style.fontWeight='700'; r1.appendChild(bb);
+    var al={}; ['left','center','right'].forEach(function(a,n){
+      al[a]=btn(['左','中','右'][n],b.align===a,function(){ act(i,function(x){ return Object.assign({},x,{align:a}); }); }); r1.appendChild(al[a]);
+    });
+    panel.appendChild(r1);
+
+    var r2=el('div','row'); r2.appendChild(el('span','lab','快捷样式'));
+    var qs=QUICK.map(function(q){
+      var isOn=b.size===q[1]&&b.bold===q[2]&&b.align===q[3];
+      var qb=btn(q[0],isOn,function(){ act(i,function(x){ return Object.assign({},x,{size:q[1],bold:q[2],align:q[3]}); }); });
+      r2.appendChild(qb); return qb;
+    });
+    panel.appendChild(r2);
+
+    S.sync=function(){
+      var x=S.doc.blocks[i];
+      sz.textContent=sizeLabel(x.size);
+      bb.classList.toggle('on',x.bold);
+      ['left','center','right'].forEach(function(a){ al[a].classList.toggle('on',x.align===a); });
+      QUICK.forEach(function(q,k){ qs[k].classList.toggle('on',x.size===q[1]&&x.bold===q[2]&&x.align===q[3]); });
+      if(document.activeElement!==inp) inp.value=x.text;
+    };
+  }
+
+  function listPanel(panel,b,i){
+    panel.appendChild(el('div','ph','清单：勾选表示完成，直接改文字'));
+    var t=el('input','field'); t.value=b.title; t.placeholder='标题（可不填）'; t.style.minHeight='38px';
+    t.addEventListener('input',function(){ update(patchBlock(i,function(x){ return Object.assign({},x,{title:t.value}); }), 'ltitle'+i); });
+    panel.appendChild(t);
+
+    var box=el('div'); panel.appendChild(box);
+    var rows=[];
+    function buildRows(){
+      box.innerHTML=''; rows=[];
+      S.doc.blocks[i].items.forEach(function(it,k){
+        var li=el('div','item'+(it.done?' done':''));
+        var cb=el('div','cb'+(it.done?' on':''),it.done?'✓':'');
+        cb.addEventListener('click',function(){ act(i,function(x){
+          return Object.assign({},x,{items:x.items.map(function(y,m){ return m===k ? {text:y.text,done:!y.done} : y; })});
+        }); });
+        var f=el('input','field'); f.value=it.text; f.placeholder='要做什么';
+        f.addEventListener('input',function(){ update(patchBlock(i,function(x){
+          return Object.assign({},x,{items:x.items.map(function(y,m){ return m===k ? {text:f.value,done:y.done} : y; })});
+        }), 'litem'+i+':'+k); });
+        var x=el('button','x','×'); x.title='删除这一项';
+        x.addEventListener('click',function(){ act(i,function(z){ return Object.assign({},z,{items:z.items.filter(function(_,m){ return m!==k; })}); }); });
+        li.appendChild(cb); li.appendChild(f); li.appendChild(x); box.appendChild(li); rows.push(li);
+      });
+      var add=el('button','addbtn','+ 添加一项');
+      add.addEventListener('click',function(){ act(i,function(z){ return Object.assign({},z,{items:z.items.concat([{text:'',done:false}])}); }); });
+      box.appendChild(add);
+    }
+    buildRows();
+    S.sync=function(){
+      var items=S.doc.blocks[i].items;
+      if(rows.length!==items.length){ buildRows(); return; }
+      items.forEach(function(it,k){
+        rows[k].classList.toggle('done',it.done);
+        var cb=rows[k].firstChild; cb.classList.toggle('on',it.done); cb.textContent=it.done?'✓':'';
+        var f=rows[k].children[1]; if(document.activeElement!==f) f.value=it.text;
+      });
+    };
+  }
+
+  function boxPanel(panel,b,i){
+    panel.appendChild(el('div','ph','边框卡片：第一行是标题'));
+    var lines=(b.text||'').split('\n');
+    var t=el('input','field'); t.value=lines[0]; t.placeholder='标题'; t.style.minHeight='38px';
+    var body=el('textarea','field'); body.value=lines.slice(1).join('\n'); body.placeholder='内容，每行一条';
+    function read(){ update(patchBlock(i,function(x){ return Object.assign({},x,{text:t.value+'\n'+body.value}); }), 'box'+i); }
+    t.addEventListener('input',read); body.addEventListener('input',read);
+    panel.appendChild(t); panel.appendChild(body);
+    S.focus=function(){ t.focus(); var v=t.value; t.setSelectionRange(v.length,v.length); };
+    S.sync=function(){
+      var ls=(S.doc.blocks[i].text||'').split('\n');
+      if(document.activeElement!==t) t.value=ls[0];
+      if(document.activeElement!==body) body.value=ls.slice(1).join('\n');
+    };
+  }
+
+  function qrPanel(panel,b,i){
+    panel.appendChild(el('div','ph','二维码内容（网址或文字）'));
+    var f=el('input','field'); f.value=b.qrText; f.style.minHeight='38px';
+    f.addEventListener('input',function(){ update(patchBlock(i,function(x){ return Object.assign({},x,{qrText:f.value}); }), 'qr'+i); });
+    panel.appendChild(f);
+    var r=el('div','row'); r.appendChild(el('span','lab','尺寸'));
+    var sizes=[88,'小',120,'中',152,'大'], bs=[];
+    for(var k=0;k<sizes.length;k+=2){ (function(sz,nm){
+      bs.push([sz, btn(nm,b.qrSize===sz,function(){ act(i,function(x){ return Object.assign({},x,{qrSize:sz}); }); })]);
+    })(sizes[k],sizes[k+1]); }
+    bs.forEach(function(x){ r.appendChild(x[1]); }); panel.appendChild(r);
+    S.focus=function(){ f.focus(); f.select(); };
+    S.sync=function(){ var x=S.doc.blocks[i]; if(document.activeElement!==f) f.value=x.qrText; bs.forEach(function(y){ y[1].classList.toggle('on',x.qrSize===y[0]); }); };
+  }
+
+  function dividerPanel(panel,b,i){
+    panel.appendChild(el('div','ph','分割线样式'));
+    var r=el('div','row'), ds=[];
+    [['solid','细线'],['thick','粗线'],['dashed','虚线']].forEach(function(o){
+      ds.push([o[0], btn(o[1],b.style===o[0],function(){ act(i,function(x){ return Object.assign({},x,{style:o[0]}); }); })]);
+    });
+    ds.forEach(function(x){ r.appendChild(x[1]); }); panel.appendChild(r);
+    S.sync=function(){ var x=S.doc.blocks[i]; ds.forEach(function(y){ y[1].classList.toggle('on',x.style===y[0]); }); };
+  }
+
+  function spacerPanel(panel,b,i){
+    panel.appendChild(el('div','ph','留白高度'));
+    var r=el('div','row'), lab=el('span','slabel',Math.round(b.rows/8)+' 毫米');
+    r.appendChild(btn('−',false,function(){ act(i,function(x){ return Object.assign({},x,{rows:Math.max(8,x.rows-8)}); }); }));
+    r.appendChild(lab);
+    r.appendChild(btn('+',false,function(){ act(i,function(x){ return Object.assign({},x,{rows:Math.min(96,x.rows+8)}); }); }));
+    panel.appendChild(r);
+    S.sync=function(){ lab.textContent=Math.round(S.doc.blocks[i].rows/8)+' 毫米'; };
+  }
+
+  function imagePanel(panel,b,i){
+    panel.appendChild(el('div','ph','图片'));
+    var r=el('div','row');
+    r.appendChild(el('button','addbtn','更换图片'));
+    var w=el('span','slabel',b.widthPct+'%');
+    r.appendChild(btn('变窄',false,function(){ act(i,function(x){ return Object.assign({},x,{widthPct:Math.max(40,x.widthPct-20)}); }); }));
+    r.appendChild(w);
+    r.appendChild(btn('变宽',false,function(){ act(i,function(x){ return Object.assign({},x,{widthPct:Math.min(100,x.widthPct+20)}); }); }));
+    panel.appendChild(r);
+    r.querySelector('.addbtn').addEventListener('click',function(){ toast('这里是示意，正式版会打开相册'); });
+    S.sync=function(){ w.textContent=S.doc.blocks[i].widthPct+'%'; };
+  }
+
+  /* ---------- 6. 整体绘制 ---------- */
+  function render(){
+    var d=S.doc; if(!d) return;
+    if(S.sel>=d.blocks.length) S.sel=-1;
+    $('docname').textContent=d.name;
+    renderPaper(); renderPanel();
+    $('undo').disabled=!S.past.length; $('redo').disabled=!S.future.length;
+    $('ctext').textContent=S.copies+' 份';
+    var rows=Math.round(paperHeightPx()/SCALE), cm=(rows/ROWS_PER_CM).toFixed(1);
+    $('len').textContent='约 '+cm+' 厘米'; $('plen').textContent='约 '+cm+' 厘米';
+  }
+
+  function openDoc(tpl){
+    S.doc=clone(tpl); S.sel=0; S.past=[]; S.future=[]; S.copies=1; S.panelKey=null;
+    $('home').classList.remove('on'); $('editor').classList.add('on'); render();
+  }
+  function goHome(){
+    S.doc=null; S.sel=-1;
+    $('editor').classList.remove('on'); $('home').classList.add('on');
+  }
+
+  /* ---------- 7. 事件绑定 ---------- */
+  function init(){
+    var tg=$('tgrid');
+    TPLS.forEach(function(t){
+      var c=el('div','tcard',t.name+'<small>'+t.blocks.length+' 项内容</small>');
+      c.addEventListener('click',function(){ openDoc(t); }); tg.appendChild(c);
+    });
+    var nr=$('newrow');
+    NEW_KINDS.forEach(function(k){
+      var n=el('div','newbtn','<b>'+k[2]+'</b>'+k[1]);
+      var first = k[0]==='text'?T('在这里输入要打印的文字') : k[0]==='image'?I() : k[0]==='qr'?Q() : L('',[['新的一项']]);
+      n.addEventListener('click',function(){ openDoc({name:'新建'+k[1],blocks:[first]}); });
+      nr.appendChild(n);
+    });
+    $('paper').addEventListener('click',function(ev){ if(ev.target===$('paper')){ S.sel=-1; render(); } });
+    $('back').addEventListener('click',goHome);
+    $('undo').addEventListener('click',undo);
+    $('redo').addEventListener('click',redo);
+    $('more').addEventListener('click',function(){ toast('更多：存为模板、恢复原样（示意）'); });
+    $('cminus').addEventListener('click',function(){ S.copies=Math.max(1,S.copies-1); render(); });
+    $('cplus').addEventListener('click',function(){ S.copies=Math.min(20,S.copies+1); render(); });
+    $('print').addEventListener('click',function(){ toast('演示版不会真的打印'); });
+  }
+  init();
+})();
+</script>
+</body>
+</html>

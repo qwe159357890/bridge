@@ -21,6 +21,7 @@
 | [jikong.md](guides/jikong.md) | **极空（JK BMS）保护板使用文档**（扫描连接/实时数据/语音播报/里程统计/靠近自动连接/连接提示音/演示模式：怎么连、四页怎么用、各设置项、能做与不能做、FAQ；功能怎么用见本文，怎么实现见 research/） |
 | [ble-key.md](guides/ble-key.md) | **蓝牙钥匙（BLE iBeacon 广播）使用文档**（这是什么/防什么不防什么、原理、手机侧四步开启、对端登记（Qt 工具 vs 手打命令的三条硬规矩）、四个档位与省电（快速/宽限/慢速/静默）、界面说明、FAQ 排障、配置项一览、排障命令（dumpsys/logcat）、8 条已知限制；功能怎么用见本文，怎么实现见 research/） |
 | [实时公交.md](guides/实时公交.md) | **实时公交使用文档**（工具页入口、公交首页/搜索/线路/站点/路线规划/地图选点/追踪与分级提醒/已过站/未发车/我的诊断、配置项、能做与不能做、高德 SDK 与 Web 来源日志排查 FAQ；功能怎么用见本文，怎么实现见 research/实时公交工具集成设计.md） |
+| [喵喵机打印.md](guides/喵喵机打印.md) | **喵喵机打印使用文档**（适配机型 Paperang_P1S、启动与连接、首页四块、编辑器的选中与样式、每种内容能改什么、标题和内容分别设置样式、打印步骤与长内容等待、能做与不能做、设置项、常见问题、日志；功能怎么用见本文，怎么实现见 dev/paperang-change-ledger.md） |
 
 ### 架构类（architecture/）
 | 文档 | 说明 |
@@ -51,6 +52,11 @@
 | [ble-key-change-ledger.md](dev/ble-key-change-ledger.md) | **蓝牙钥匙改前留档台账**（4 处既有文件改动点 + 插入锚点 + 回滚配方 + 触发回滚信号 + 发布面；**改前原文待 P0/P1 动手时逐字回填**，设计见 `research/ble-key-broadcast.md`） |
 | [蓝牙钥匙息屏断连修复里程碑.md](dev/蓝牙钥匙息屏断连修复里程碑.md) | **蓝牙钥匙息屏断连修复里程碑（v0.3.009→v0.3.012）**（问题→观测工具链→ColorOS 节流实锤→误断电实锤→深睡验证→250ms 根治→2.6 小时 soak 统计→经验沉淀；ESP 端零改动） |
 | [新手机ADB一次性装机清单.md](dev/新手机ADB一次性装机清单.md) | **新手机 ADB 一次性装机清单**（v0.3.015：连一次 ADB 跑完装机全流程——安装 / WRITE_SECURE_SETTINGS / appops 防杀放行 / 未知来源 / 运行时权限批量预授 / 验证；附 adb 做不了的手动项与诊断命令；换新机先看这里） |
+| [paperang-change-ledger.md](dev/paperang-change-ledger.md) | **喵喵机打印改前留档台账**（§一~五 = v0.3.096~0.3.104 打印协议、A5 探测、出纸长度与打印页；§六 = 界面原型阶段；§七 = 按原型 v3 落地与编辑器重写：7.11 编辑器 v4、7.12 所有文字可改样式、7.13 标题与内容样式按钮分开、7.14 真机验收回填与遗留；**喵喵机相关改动前先看此台账**） |
+| [paperang-editor-v4-design.md](dev/paperang-editor-v4-design.md) | **喵喵机编辑器 v4 设计方案**（要解决的问题、根因、参考产品、设计原则、交互规格、技术方案、验收清单；第十一节 = v0.3.106、v0.3.107 的后续修改与验收情况） |
+| [paperang-ui-prototype.html](dev/paperang-ui-prototype.html) | **喵喵机工具界面原型 v3（定档）**：首页、编辑器、设置页的可操作原型 |
+| [paperang-editor-v4-prototype.html](dev/paperang-editor-v4-prototype.html) | **喵喵机编辑器 v4 交互原型**：点纸上的内容选中、底部面板即时修改、撤销重做 |
+| [paperang-edit-interaction-note.html](dev/paperang-edit-interaction-note.html) | **喵喵机编辑交互问题标注页**：在原型上标出「选中有高亮但样式改不动」的现象，用于定位根因 |
 | coding-style.md | 代码规范（待补充） |
 | git-workflow.md | Git 协作规范（待补充） |
 | commit-convention.md | 提交信息规范（待补充） |
