@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import my.bridge.com.R
 import my.bridge.com.bus.BusUiState
+import my.bridge.com.carcontrol.CarControlUiState
 import my.bridge.com.familytree.FamilyTreeUiState
 import my.bridge.com.huangli.HuangliUiState
 import my.bridge.com.news.NewsUiState
@@ -134,6 +135,8 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                             "喵喵机打印" -> PaperangUiState.showPage = true
                             // 「视频播放」宫格 → 内置播放器页（本地视频 + 串流 + 字幕 + 默认播放器入口）
                             "视频播放" -> my.bridge.com.player.PlayerUiState.showPage = true
+                            // 「车控助手」宫格 → 车控助手页（内嵌本地 HTML 原型，三页交互百分百复刻）
+                            "车控助手" -> CarControlUiState.showPage = true
                             else -> Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -159,6 +162,7 @@ private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("📜", "黄历"),
     ToolPlaceholder("🚌", "实时公交"),
     ToolPlaceholder("🎬", "视频播放"),
+    ToolPlaceholder("🚗", "车控助手"),
     ToolPlaceholder("🖨️", "喵喵机打印"),
     ToolPlaceholder("🧮", "计算器"),
     ToolPlaceholder("📝", "记事本"),

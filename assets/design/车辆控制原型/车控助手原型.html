@@ -1,0 +1,2253 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>车控助手 · 原型复刻</title>
+<style>
+/* ========== 全局基础 ========== */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  font-family: -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+  background: #e9e4ec;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  padding: 24px 12px;
+}
+
+/* 手机外框 */
+.phone {
+  width: 390px;
+  height: 844px;
+  background: #000;
+  border-radius: 54px;
+  padding: 10px;
+  box-shadow: 0 30px 80px rgba(80, 40, 80, .35);
+  position: relative;
+  flex-shrink: 0;
+}
+
+.screen {
+  width: 100%;
+  height: 100%;
+  border-radius: 44px;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: #f5d3de;
+}
+
+/* ========== 状态栏（深色图标适配浅粉背景） ========== */
+.status-bar {
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 26px 0 30px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #3e2f38;
+  position: relative;
+  z-index: 30;
+}
+
+.notch {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 118px;
+  height: 30px;
+  background: #000;
+  border-radius: 20px;
+  z-index: 40;
+}
+
+.status-icons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-icons svg { display: block; }
+
+/* ========== 页面容器 ========== */
+.pages {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  padding-top: 44px;
+}
+
+.page {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .28s ease;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.page::-webkit-scrollbar { display: none; }
+
+.page.active {
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+/* 首页背景：粉→紫粉→白粉渐变 + 云朵星星 */
+.page-home {
+  background:
+    radial-gradient(70px 36px at 10% 24%, rgba(255,255,255,.75), transparent 72%),
+    radial-gradient(90px 44px at 86% 16%, rgba(255,255,255,.6), transparent 72%),
+    radial-gradient(60px 34px at 78% 44%, rgba(255,255,255,.5), transparent 72%),
+    radial-gradient(46px 26px at 16% 52%, rgba(255,255,255,.45), transparent 72%),
+    linear-gradient(180deg, #f5d3de 0%, #ebd7e8 40%, #e3d2ec 58%, #fbf3f6 100%);
+}
+
+/* 车辆状态页背景：粉米渐变 + 柔光斑 */
+.page-car {
+  background:
+    radial-gradient(220px 150px at 88% 5%, rgba(255,255,255,.8), transparent 72%),
+    radial-gradient(190px 130px at 4% 18%, rgba(255,255,255,.55), transparent 72%),
+    radial-gradient(230px 160px at 94% 40%, rgba(255,245,240,.65), transparent 72%),
+    radial-gradient(200px 140px at 6% 58%, rgba(255,248,243,.6), transparent 72%),
+    radial-gradient(230px 160px at 82% 82%, rgba(255,244,238,.6), transparent 72%),
+    linear-gradient(180deg, #f6d9dc 0%, #f8e5e0 34%, #f9eae4 68%, #faf0ea 100%);
+}
+
+/* 设置页背景：粉色 bokeh 光斑 */
+.page-me {
+  background:
+    radial-gradient(280px 200px at 88% 4%, rgba(247,183,207,.75), transparent 70%),
+    radial-gradient(230px 170px at 4% 18%, rgba(252,214,228,.65), transparent 70%),
+    radial-gradient(260px 200px at 94% 42%, rgba(248,196,217,.62), transparent 70%),
+    radial-gradient(240px 200px at 8% 66%, rgba(246,190,213,.55), transparent 70%),
+    radial-gradient(240px 180px at 72% 90%, rgba(250,214,228,.5), transparent 70%),
+    linear-gradient(180deg, #f7e5e9 0%, #f4dce3 48%, #f2d8e0 100%);
+}
+
+/* ========== 通用卡片 ========== */
+.card {
+  background: rgba(255,255,255,.88);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-radius: 22px;
+  box-shadow: 0 4px 16px rgba(120, 60, 90, .06);
+}
+
+/* ========== 顶部胶囊导航（三页共用变体） ========== */
+.nav-pill {
+  margin: 5px 16px 0;
+  min-height: 56px;
+  border-radius: 26px;
+  background: rgba(255,255,255,.62);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 4px 14px rgba(120,60,90,.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px 9px 14px;
+  gap: 8px;
+}
+
+/* 左侧两行车型信息（首页） */
+.nav-car {
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+
+.nav-car-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: #3e2f38;
+}
+
+.nav-car-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #8a7c84;
+  margin-top: 1px;
+}
+
+.offline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f0704e;
+  flex-shrink: 0;
+}
+
+/* 中部彩点组 */
+.dots-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.cdot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(255,255,255,.85);
+}
+
+.cdot.c1 { background: #3a5bd9; }
+.cdot.c2 { background: #e86a96; }
+.cdot.c3 { background: #56b8e8; }
+.cdot.c4 { background: #58c37e; }
+.cdot.c5 { background: #4e6bd8; }
+
+/* 带环彩点（车辆页导航：前3环后2实心） */
+.cdot.ring {
+  background: transparent;
+  box-shadow: none;
+  position: relative;
+  width: 13px;
+  height: 13px;
+}
+
+.cdot.ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2.5px solid #b8c4ee;
+  background: transparent;
+}
+
+.cdot.ring.k1::before { border-color: #6d8df0; }
+.cdot.ring.k2::before { border-color: #f4a6c4; }
+.cdot.ring.k3::before { border-color: #7fd0ec; }
+
+.cdot.k4 { background: #ef6a6a; width: 8px; height: 8px; }
+.cdot.k5 { background: #58c37e; width: 8px; height: 8px; }
+
+/* 加号小方块 */
+.plus-box {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: #fff;
+  color: #4a3b44;
+  font-size: 15px;
+  line-height: 20px;
+  text-align: center;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(120,60,90,.12);
+}
+
+/* 右侧按钮组 */
+.nav-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.nav-dot3 {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #e4dbee;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.nav-dot3 i {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: #fff;
+  display: block;
+}
+
+.nav-target {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  background: transparent;
+}
+
+/* 返回按钮 */
+.nav-back {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #3e2f38;
+  flex-shrink: 0;
+}
+
+/* 车辆页导航标题组 */
+.nav-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #1a1a1a;
+}
+
+/* "卡"徽章 */
+.ka-badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 11px;
+  background: #ffffffb3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e86a96;
+}
+
+/* 灰色胶囊 ···+环形（深灰半透明底 + 白色图标，悬浮在导航右上角） */
+.nav-grey-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 81px;
+  height: 30px;
+  border-radius: 15px;
+  background: rgba(104, 80, 90, .28);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  padding: 0 10px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.nav-grey-pill .g-dots {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nav-grey-pill .g-dots i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(255,255,255,.92);
+  display: block;
+}
+
+.nav-grey-pill .g-dots i:nth-child(2) {
+  width: 5px;
+  height: 5px;
+}
+
+/* ========== 首页主视觉 ========== */
+.hero {
+  position: relative;
+  padding: 10px 20px 0;
+}
+
+.slogan {
+  font-size: 16px;
+  font-weight: 700;
+  color: #3a3436;
+  line-height: 1.3;
+  letter-spacing: .5px;
+}
+
+.hero-img {
+  width: 100%;
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 8px 16px rgba(214,110,150,.2)) saturate(.95);
+  transition: filter .4s;
+}
+
+/* 车图容器：浮动动画作用于整车（车身+车轮一体） */
+.car-wrap {
+  position: relative;
+  width: 230px;
+  margin: -18px auto 0;
+}
+
+/* ========== 锁定/解锁状态的车辆差异化效果 ========== */
+/* 解锁态：车身提亮 + 暖色光晕 + 整车缓慢浮动 */
+.hero.unlocked .car-wrap { animation: carFloat 3.2s ease-in-out infinite; }
+.hero.unlocked .hero-img {
+  filter: drop-shadow(0 10px 22px rgba(255,180,110,.35)) brightness(1.07);
+}
+
+/* 旋转轮毂（叠加在车图车轮位置，仅解锁时显示） */
+.wheel {
+  position: absolute;
+  border-radius: 50%;
+  border: 3px solid #23222a;
+  background:
+    radial-gradient(circle, #dfe3ea 0 20%, transparent 20%),
+    repeating-conic-gradient(#b7bec9 0 30deg, #4d5058 30deg 60deg);
+  box-shadow: inset 0 0 3px rgba(0,0,0,.5), 0 2px 5px rgba(0,0,0,.3);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .5s;
+  z-index: 2;
+}
+
+/* 前轮：辐条圆心x39.5% y85.8% 直径31px（对应原图 (468,633) 像素处轮毂） */
+.wheel-front { left: 39.5%; top: 85.8%; width: 31px; height: 31px; }
+/* 后轮：辐条圆心x90% y63.6% 直径29px（对应原图 (1067,469) 像素处轮毂） */
+.wheel-rear { left: 90%; top: 63.6%; width: 29px; height: 29px; opacity: 0; }
+
+/* 锁车态：旋转轮毂立即隐藏，不保留淡出与旋转动画 */
+.hero:not(.unlocked) .wheel { opacity: 0; animation: none; transition: none; }
+
+/* 解锁态：轮毂显示并旋转 */
+.hero.unlocked .wheel { opacity: .96; }
+.hero.unlocked .wheel-front { animation: wheelSpin .85s linear infinite; }
+.hero.unlocked .wheel-rear { animation: wheelSpin .85s linear infinite; opacity: .85; }
+
+/* 解锁态：车头两侧灯光光斑（脉动） */
+.car-beam {
+  position: absolute;
+  width: 92px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(255,228,150,.9) 0%, rgba(255,210,120,.45) 45%, transparent 72%);
+  filter: blur(3px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .5s;
+  z-index: 2;
+}
+
+.car-beam.beam-l { left: 44px; top: 56%; }
+.car-beam.beam-r { right: 44px; top: 56%; transform: scaleX(-1); }
+
+.hero.unlocked .car-beam {
+  opacity: 1;
+  animation: beamPulse 1.8s ease-in-out infinite;
+}
+
+/* 解锁态状态文字：绿色 */
+.lock-line.unlocked { color: #0a9c62; }
+
+@keyframes carFloat {
+  0%   { transform: translateY(0); }
+  50%  { transform: translateY(-4px); }
+  100% { transform: translateY(0); }
+}
+
+@keyframes wheelSpin {
+  0%   { transform: translate(-50%, -50%) rotate(0deg); }
+  100% { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes beamPulse {
+  0%   { opacity: .45; }
+  50%  { opacity: 1; }
+  100% { opacity: .45; }
+}
+
+.mascot-img {
+  width: 48px;
+  height: auto;
+  display: block;
+  align-self: flex-start;
+  margin-top: -2px;
+  filter: drop-shadow(0 4px 10px rgba(214,110,150,.18));
+}
+
+.hero-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* ========== 锁车状态 + 三圆按钮 ========== */
+.lock-line {
+  text-align: center;
+  font-size: 24px;
+  color: #4a4145;
+  font-weight: 700;
+  margin-top: 6px;
+  line-height: 1.2;
+  letter-spacing: 1px;
+}
+
+.circles-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  margin-top: 10px;
+}
+
+.side-circle {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #fbf0f3, #f6d6df);
+  border: 1.5px solid #fff;
+  box-shadow: 0 8px 18px rgba(214,110,150,.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border: none;
+  transition: transform .15s;
+}
+
+.side-circle:active { transform: scale(.92); }
+
+.main-circle {
+  width: 100px;
+  height: 100px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  background: radial-gradient(circle at 50% 30%, #ffb6cb 0%, #ff7fa5 46%, #e4517d 100%);
+  box-shadow: 0 14px 30px rgba(228,81,125,.38), inset 0 3px 6px rgba(255,255,255,.5);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 5px;
+  text-indent: 5px;
+  transition: transform .15s;
+}
+
+.main-circle:active { transform: scale(.95); }
+
+/* 油量提示行（空心星标文字，无底色） */
+.fuel-line {
+  text-align: center;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: #7e7679;
+  font-weight: 400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.fuel-line .star-mark { color: #b9aea8; font-size: 13px; }
+
+/* 提示胶囊行（健康分 / 油量） */
+.tip-pills {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.tip-pills span {
+  background: #f4f1f0;
+  color: #8a8285;
+  font-size: 11.5px;
+  font-weight: 400;
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+/* ========== 首页卡片区 ========== */
+.home-body { padding: 6px 16px 100px; }
+
+/* 空调卡 */
+.ac-card { padding: 10px 14px 9px; }
+
+.ac-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.ac-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #3e2f38;
+}
+
+.ac-state {
+  font-size: 11px;
+  color: #8a7c84;
+  margin-top: 1px;
+}
+
+.ac-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.step-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: none;
+  background: #f4e5ec;
+  color: #4a3b44;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.step-btn:active { transform: scale(.9); }
+
+.ac-num {
+  font-size: 17px;
+  font-weight: 800;
+  color: #3e2f38;
+  min-width: 46px;
+  text-align: center;
+}
+
+.close-btn {
+  border: none;
+  background: linear-gradient(135deg, #f9839e, #e4517d);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 15px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 4px 10px rgba(228,81,125,.3);
+}
+
+.close-btn:active { transform: scale(.95); }
+
+/* 滑块 */
+.ac-slider {
+  position: relative;
+  height: 26px;
+  margin-top: 6px;
+}
+
+.ac-track {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  right: 0;
+  height: 8px;
+  border-radius: 5px;
+  background: #f4dde4;
+}
+
+.ac-fill {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  height: 8px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #f9839e, #e4517d);
+  transition: width .18s;
+}
+
+.ac-handle {
+  position: absolute;
+  top: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 7px rgba(180,90,120,.35);
+  transform: translateX(-50%);
+  transition: left .18s;
+  border: none;
+  z-index: 2;
+}
+
+.ac-scale {
+  position: absolute;
+  top: 19px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #b8a2ad;
+}
+
+.ac-scale .mid { color: #e4517d; font-weight: 700; }
+
+/* ========== 快捷按钮 ========== */
+.quick-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.quick-btn {
+  border: none;
+  background: rgba(255,255,255,.92);
+  border-radius: 18px;
+  padding: 9px 0 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #8a7c84;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(120,60,90,.06);
+  transition: transform .12s;
+}
+
+.quick-btn:active { transform: scale(.93); }
+
+.quick-btn.on {
+  background: linear-gradient(160deg, #ffb0c6, #e4517d);
+  color: #fff;
+  box-shadow: 0 6px 14px rgba(228,81,125,.32);
+}
+
+.quick-btn.on svg [stroke] { stroke: #fff; }
+.quick-btn.on svg [fill] { fill: #fff; }
+
+/* ========== 数据容器（一卡四列） ========== */
+.metric-card { margin-top: 12px; padding: 12px 6px 10px; }
+
+.metric-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.metric-cell { text-align: center; position: relative; }
+
+.metric-cell + .metric-cell::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 1px;
+  background: #f3e3ea;
+}
+
+.m-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  margin: 0 auto 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.m-val {
+  font-size: 17px;
+  font-weight: 800;
+  color: #1a1a1a;
+  line-height: 1.1;
+}
+
+.m-val small { font-size: 10px; font-weight: 600; color: #8a7c84; }
+
+.m-label { font-size: 10px; color: #8a7c84; margin-top: 3px; }
+
+/* ========== 车辆状态页 ========== */
+/* 车辆页导航胶囊：标题行 + 数据时间行，右侧悬浮灰色胶囊 */
+.page-car .nav-pill {
+  position: relative;
+  margin: 16px 14px 0;
+  min-height: 0;
+  height: 48px;
+  border-radius: 22px;
+  padding: 5px 10px 2px 12px;
+  background: rgba(255,250,250,.58);
+  border: 1px solid rgba(255,255,255,.65);
+  box-shadow: 0 4px 14px rgba(140,90,110,.07);
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+}
+
+.car-nav-left {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-width: 0;
+  flex: 1;
+}
+
+.car-nav-row {
+  display: flex;
+  align-items: center;
+  height: 27px;
+}
+
+.page-car .nav-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #2e2228;
+  margin-left: 8px;
+  letter-spacing: .3px;
+}
+
+.page-car .ka-badge {
+  width: 26px;
+  height: 26px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: rgba(255,255,255,.58);
+  color: #5c4952;
+  font-size: 12.5px;
+  font-weight: 500;
+  margin-left: 9px;
+  transform: translateY(6px);
+}
+
+/* 彩点白色胶囊 */
+.dots-capsule {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 27px;
+  padding: 0 10px;
+  margin-left: 8px;
+  border-radius: 14px;
+  background: rgba(255,255,255,.6);
+  transform: translateY(6px);
+}
+
+.dots-capsule .cdot {
+  width: 9.5px;
+  height: 9.5px;
+  border-radius: 50%;
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+.dots-capsule .cdot.d1 { background: #5079f6; }
+.dots-capsule .cdot.d2 {
+  background: #ef789b;
+  box-shadow: 0 0 0 1.8px #fff, 0 0 0 3.2px #583b43;
+}
+.dots-capsule .cdot.d3 { background: #4c9aeb; }
+.dots-capsule .cdot.d4 { background: #e47f9f; }
+.dots-capsule .cdot.d5 { background: #61ac68; }
+
+.page-car .nav-grey-pill {
+  position: absolute;
+  top: -1px;
+  right: -6px;
+}
+
+/* 数据时间（位于导航胶囊第二行左侧） */
+.data-time {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  height: 13px;
+  font-size: 10.5px;
+  color: #8f7f86;
+  line-height: 13px;
+}
+
+.data-time .red-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f43f5e;
+}
+
+/* 车辆页卡片：磨砂玻璃质感 */
+.page-car .card {
+  background: rgba(255,252,252,.62);
+  border: 1px solid rgba(255,255,255,.72);
+  box-shadow: 0 4px 18px rgba(150,100,120,.06);
+  border-radius: 20px;
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.car-body-wrap { padding: 14px 14px 0; }
+
+/* 健康分卡 */
+.health-card {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 20px 16px 18px 18px;
+  height: 110px;
+}
+
+.health-ring {
+  position: relative;
+  width: 70px;
+  height: 70px;
+  flex-shrink: 0;
+}
+
+.health-ring svg {
+  width: 70px;
+  height: 70px;
+  transform: none;
+  display: block;
+}
+
+.ring-line {
+  fill: none;
+  stroke: #e98ea8;
+  stroke-width: 1.6;
+}
+
+.ring-center {
+  position: absolute;
+  inset: 0;
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.ring-num {
+  font-size: 27px;
+  font-weight: 800;
+  color: #33242b;
+  line-height: 1;
+  letter-spacing: .5px;
+}
+
+.ring-label { font-size: 10.5px; color: #8f7f86; margin-top: 2px; }
+
+.health-info { flex: 1; margin-left: 18px; position: relative; top: 5px; }
+
+.health-desc { font-size: 15px; color: #4f3d45; font-weight: 600; }
+
+.health-tags { display: flex; align-items: center; gap: 7px; margin-top: 8px; }
+
+.htag {
+  font-size: 11px;
+  line-height: 17px;
+  height: 21px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  font-weight: 500;
+}
+
+.htag.white { background: rgba(255,255,255,.62); color: #a09197; }
+.htag.pink { background: #f9d7e2; color: #e2859f; }
+.htag.pink-strong { background: #f9d2df; color: #e36b8e; font-weight: 600; }
+
+.health-lock { font-size: 11px; color: #a09197; margin-top: 8px; }
+
+/* 四轮胎压卡 */
+.tire-card { margin-top: 14px; padding: 13px 15px 12px 14px; }
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.card-title { font-size: 15px; font-weight: 700; color: #2e2228; }
+
+.ok-text { font-size: 11px; color: #4fa46f; font-weight: 500; }
+
+.tire-layout {
+  position: relative;
+  display: grid;
+  grid-template-columns: 102px 1fr 102px;
+  grid-template-rows: 80px 80px;
+  row-gap: 83px;
+  margin-top: 6px;
+  align-items: stretch;
+}
+
+.tire-item {
+  background: rgba(255,255,255,.42);
+  border: 1px solid rgba(255,255,255,.8);
+  border-radius: 12px;
+  padding: 9px 8px 7px 12px;
+  text-align: left;
+  box-shadow: 0 2px 8px rgba(140,90,110,.04);
+}
+
+.tire-item.brand { background: #f9dfe6; }
+
+.tire-item.tl { grid-column: 1; grid-row: 1; }
+.tire-item.tr { grid-column: 3; grid-row: 1; }
+.tire-item.bl { grid-column: 1; grid-row: 2; }
+.tire-item.br { grid-column: 3; grid-row: 2; }
+
+.tire-val {
+  font-size: 25px;
+  font-weight: 800;
+  color: #33242b;
+  line-height: 1.02;
+  letter-spacing: .2px;
+}
+
+.tire-unit { font-size: 10px; color: #8f8086; margin-top: 4px; line-height: 1.2; }
+
+.tire-pos { font-size: 11px; color: #8f8086; margin-top: 2px; line-height: 1.2; }
+
+.tire-car {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  width: 114px;
+}
+
+.tire-car svg { width: 114px; height: 205px; display: block; }
+
+.tire-note {
+  margin-top: 16px;
+  font-size: 10.5px;
+  color: #8d7e84;
+  text-align: center;
+  line-height: 14px;
+}
+
+.tire-note b { color: #de6f8f; font-weight: 600; }
+
+/* 车身状态卡 */
+.body-card { margin-top: 7px; padding: 14px 15px 18px 15px; }
+
+.off-text { font-size: 11.5px; color: #8d7e84; }
+
+.body-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  column-gap: 0;
+  row-gap: 26px;
+  margin-top: 18px;
+  padding: 0 8px;
+}
+
+.body-item .b-label { font-size: 11px; color: #a09197; line-height: 1.2; }
+
+.body-item .b-val { font-size: 14px; color: #3a2c33; font-weight: 600; margin-top: 4px; line-height: 1.2; }
+
+.door-section { margin-top: 22px; padding-top: 0; border-top: none; }
+
+.door-title { font-size: 11.5px; color: #8d7e84; font-weight: 500; line-height: 14px; }
+
+.door-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-top: 11px;
+}
+
+.door-item { text-align: center; }
+
+.door-icon {
+  width: 30px;
+  height: 26px;
+  margin: 0 auto;
+  border-radius: 0;
+  background: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.door-item .d-name { font-size: 9.5px; color: #a09197; margin-top: 3px; line-height: 1.2; }
+
+.door-item .d-state { font-size: 11px; color: #473a40; font-weight: 600; margin-top: 2px; line-height: 1.2; }
+
+/* ========== 设置页 ========== */
+.me-wrap { padding: 0 14px; }
+
+/* 设置页导航：与车辆页同款磨砂胶囊，副标题位于左下 */
+.me-header {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  height: 48px;
+  margin-top: 16px;
+  padding: 5px 10px 4px 12px;
+  background: rgba(255,250,250,.58);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255,255,255,.65);
+  border-radius: 22px;
+  box-shadow: 0 4px 14px rgba(140,90,110,.06);
+}
+
+.me-head-left { display: flex; flex-direction: column; }
+
+.me-title-row { display: flex; align-items: center; height: 26px; }
+
+.me-title-row .nav-back { width: 26px; height: 26px; }
+
+.me-head-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #2e2228;
+  margin-left: 13px;
+  letter-spacing: .3px;
+}
+
+.me-sub { font-size: 9.5px; color: #9c8d92; line-height: 12px; margin-top: -1px; }
+
+.me-header .nav-grey-pill { position: absolute; top: -1px; right: -6px; }
+
+.me-group { margin-top: 2px; }
+
+.me-header + .me-group { margin-top: 17px; }
+
+.me-card {
+  background: rgba(255,252,252,.46);
+  backdrop-filter: blur(26px);
+  -webkit-backdrop-filter: blur(26px);
+  border: none;
+  border-radius: 20px;
+  box-shadow: 0 4px 18px rgba(140,90,110,.05), inset 0 0 0 1px rgba(255,255,255,.62);
+  padding: 0;
+  overflow: hidden;
+}
+
+.me-group-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #35272e;
+  padding: 10px 14px 3px;
+  line-height: 15px;
+}
+
+.me-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 12px 0 14px;
+  cursor: pointer;
+  transition: background .15s;
+}
+
+.me-row + .me-row { border-top: 1px solid rgba(226,188,201,.28); }
+
+.me-row:active { background: rgba(255,190,215,.2); }
+
+.me-row .name {
+  flex: 1;
+  font-size: 14px;
+  color: #33262c;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.me-row .val { font-size: 12px; color: #9d8d93; white-space: nowrap; }
+
+.me-row .chev {
+  width: 7px;
+  height: 12px;
+  color: #ab9ba1;
+  display: flex;
+  align-items: center;
+  margin-left: 1px;
+  flex-shrink: 0;
+}
+
+.me-row .chev svg { display: block; }
+
+/* 粉色线形图标（无底色） */
+.me-ico {
+  width: 20px;
+  height: 20px;
+  border-radius: 0;
+  background: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* 主题色板 */
+.swatch-card { padding: 10px 8px 10px; }
+
+.swatch-row {
+  display: flex;
+  justify-content: space-around;
+  align-items: flex-start;
+}
+
+.swatch { text-align: center; cursor: pointer; width: 64px; }
+
+.swatch .ball {
+  width: 33px;
+  height: 33px;
+  border-radius: 50%;
+  margin: 0 auto;
+  position: relative;
+  box-shadow: 0 3px 8px rgba(150,90,130,.18);
+}
+
+.swatch .ball::after {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.swatch.sel .ball::after { display: flex; }
+
+.swatch.sel .ball {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3.6px #5c3f47, 0 4px 10px rgba(212,74,106,.22);
+}
+
+.swatch .sname {
+  font-size: 9.5px;
+  color: #4b3f45;
+  margin-top: 5px;
+  line-height: 12px;
+}
+
+.swatch.sel .sname { color: #4b3f45; font-weight: 500; }
+
+/* ========== 悬浮底部导航（仅首页） ========== */
+.tabbar {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  height: 64px;
+  background: rgba(255,255,255,.92);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-radius: 32px;
+  box-shadow: 0 10px 26px rgba(120,60,90,.16);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  z-index: 20;
+  display: none;
+}
+
+.screen[data-page="home"] .tabbar { display: grid; }
+
+.tab-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 10px;
+  color: #8e7f9a;
+  cursor: pointer;
+  border: none;
+  background: none;
+  font-weight: 600;
+  padding: 0;
+}
+
+.tab-item.active { color: #e4517d; }
+
+.tab-item.active svg .t-stroke { stroke: #e4517d; }
+.tab-item.active svg .t-fill { fill: #e4517d; }
+
+/* 中央凸起车辆圆钮 */
+.tab-center {
+  width: 64px;
+  height: 64px;
+  margin-top: -30px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  background: radial-gradient(circle at 50% 26%, #fba8c1 0%, #f9839e 52%, #e4517d 100%);
+  box-shadow: 0 10px 22px rgba(228,81,125,.4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  border-top: 3px solid #fff;
+}
+
+.tab-center:active { transform: scale(.95); }
+
+.home-indicator {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 120px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(180,150,170,.35);
+  z-index: 21;
+}
+
+/* ========== vConsole 面板（保留结构以备调试，默认隐藏） ========== */
+
+/* Toast */
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 150px;
+  transform: translateX(-50%) translateY(10px);
+  background: rgba(74,61,76,.9);
+  color: #fff;
+  font-size: 13px;
+  padding: 10px 22px;
+  border-radius: 999px;
+  z-index: 50;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .25s, transform .25s;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ========== 移动端全屏适配（窄视口去掉手机外框） ========== */
+@media (max-width: 430px) {
+  body { padding: 0; min-height: 100vh; }
+  .phone { width: 100vw; height: 100vh; height: 100dvh; border-radius: 0; padding: 0; box-shadow: none; }
+  .screen { border-radius: 0; }
+  .notch { display: none; }
+}
+</style>
+</head>
+<body>
+
+<!-- SVG 图标库 -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <!-- 信号 -->
+    <symbol id="i-signal" viewBox="0 0 18 12">
+      <rect x="0" y="8" width="3" height="4" rx="1" fill="currentColor"/>
+      <rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="currentColor"/>
+      <rect x="10" y="3" width="3" height="9" rx="1" fill="currentColor"/>
+      <rect x="15" y="0" width="3" height="12" rx="1" fill="currentColor"/>
+    </symbol>
+    <!-- WiFi -->
+    <symbol id="i-wifi" viewBox="0 0 16 12">
+      <path d="M8 10.2 L6.4 8.4 a2.4 2.4 0 0 1 3.2 0 Z" fill="currentColor"/>
+      <path d="M3.9 6.2 a6 6 0 0 1 8.2 0" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+      <path d="M1.6 3.7 a9.4 9.4 0 0 1 12.8 0" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    </symbol>
+    <!-- 电池 -->
+    <symbol id="i-battery" viewBox="0 0 26 12">
+      <rect x="0.8" y="0.8" width="21" height="10.4" rx="3" stroke="currentColor" stroke-width="1.1" fill="none" opacity=".45"/>
+      <rect x="2.6" y="2.6" width="14" height="6.8" rx="1.6" fill="currentColor"/>
+      <rect x="23.4" y="3.6" width="2" height="4.8" rx="1" fill="currentColor" opacity=".45"/>
+    </symbol>
+    <!-- 返回 -->
+    <symbol id="i-back" viewBox="0 0 20 20">
+      <path d="M12.5 4.5 L6.5 10 L12.5 15.5" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <!-- 定位（首页侧圆） -->
+    <symbol id="i-pin" viewBox="0 0 22 22">
+      <path d="M11 19 C11 19 17.5 13 17.5 8.6 C17.5 5.1 14.6 2.5 11 2.5 C7.4 2.5 4.5 5.1 4.5 8.6 C4.5 13 11 19 11 19 Z" stroke="#c46f8c" stroke-width="2" fill="none"/>
+      <circle cx="11" cy="8.6" r="2.4" fill="#c46f8c"/>
+    </symbol>
+    <!-- 仪表盘（首页侧圆） -->
+    <symbol id="i-dash" viewBox="0 0 22 22">
+      <path d="M4 16 a8 8 0 1 1 14 0" stroke="#c46f8c" stroke-width="2" fill="none" stroke-linecap="round"/>
+      <path d="M11 15 L14.5 9.5" stroke="#c46f8c" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="11" cy="16" r="1.6" fill="#c46f8c"/>
+    </symbol>
+    <!-- 雪花（空调） -->
+    <symbol id="i-snow" viewBox="0 0 20 20">
+      <g stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+        <path d="M10 2.5 V17.5 M3.6 6 L16.4 14 M16.4 6 L3.6 14"/>
+      </g>
+    </symbol>
+    <!-- 风（通风） -->
+    <symbol id="i-wind" viewBox="0 0 22 22">
+      <g stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none">
+        <path d="M3 7.5 h9 a2.5 2.5 0 1 0 -2.5 -2.5"/>
+        <path d="M3 11.5 h14 a2.6 2.6 0 1 1 -2.6 2.6"/>
+        <path d="M3 15.5 h8 a2.3 2.3 0 1 1 -2.3 2.3"/>
+      </g>
+    </symbol>
+    <!-- 尾门 -->
+    <symbol id="i-tailgate" viewBox="0 0 22 22">
+      <path d="M11 3 C11 3 4.5 3.6 3.6 9.5 C3.2 12 3.2 15.8 3.4 18.5 h15.2 c.2 -2.7 .2 -6.5 -.2 -9 C17.5 3.6 11 3 11 3 Z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/>
+      <path d="M7 18 v-5 c0 -1.6 1.2 -2.6 4 -2.6 s4 1 4 2.6 v5" stroke="currentColor" stroke-width="1.6" fill="none"/>
+    </symbol>
+    <!-- 电源（启动） -->
+    <symbol id="i-power" viewBox="0 0 20 20">
+      <path d="M10 3 v6.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M5.6 5.6 a6.2 6.2 0 1 0 8.8 0" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>
+    </symbol>
+    <!-- 全部（格子） -->
+    <symbol id="i-grid" viewBox="0 0 20 20">
+      <rect x="3" y="3" width="5.6" height="5.6" rx="1.8" stroke="currentColor" stroke-width="1.8" fill="none"/>
+      <rect x="11.4" y="3" width="5.6" height="5.6" rx="1.8" stroke="currentColor" stroke-width="1.8" fill="none"/>
+      <rect x="3" y="11.4" width="5.6" height="5.6" rx="1.8" stroke="currentColor" stroke-width="1.8" fill="none"/>
+      <rect x="11.4" y="11.4" width="5.6" height="5.6" rx="1.8" stroke="currentColor" stroke-width="1.8" fill="none"/>
+    </symbol>
+    <!-- 数据卡小图标 -->
+    <symbol id="i-tire" viewBox="0 0 20 20">
+      <circle cx="10" cy="10" r="7" stroke="#5a5a62" stroke-width="1.8" fill="none"/>
+      <circle cx="10" cy="10" r="2.4" stroke="#5a5a62" stroke-width="1.6" fill="none"/>
+      <path d="M10 3 v3 M10 14 v3 M3 10 h3 M14 10 h3" stroke="#5a5a62" stroke-width="1.4"/>
+    </symbol>
+    <symbol id="i-road" viewBox="0 0 20 20">
+      <path d="M5 17 L8 3 h4 l3 14" stroke="#e8b04f" stroke-width="1.8" fill="none" stroke-linejoin="round"/>
+      <path d="M10 4.5 v3 M10 10 v3 M10 15 v2" stroke="#e8b04f" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-odo" viewBox="0 0 20 20">
+      <circle cx="10" cy="11" r="6.5" stroke="#9d8ae0" stroke-width="1.7" fill="none"/>
+      <path d="M10 11 L12.6 8" stroke="#9d8ae0" stroke-width="1.7" stroke-linecap="round"/>
+      <path d="M8 3.5 h4" stroke="#9d8ae0" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-pump" viewBox="0 0 20 20">
+      <rect x="4" y="4" width="8" height="13" rx="2" stroke="#e4779a" stroke-width="1.7" fill="none"/>
+      <rect x="6" y="6.5" width="4" height="3.4" rx="1" stroke="#e4779a" stroke-width="1.4" fill="none"/>
+      <path d="M12 8 h2.6 a1.6 1.6 0 0 1 1.6 1.6 v5 a1.5 1.5 0 0 1 -3 0 V11" stroke="#e4779a" stroke-width="1.6" fill="none"/>
+    </symbol>
+    <!-- 房子 -->
+    <symbol id="i-home" viewBox="0 0 24 24">
+      <path d="M4 11 L12 4 L20 11" class="t-stroke" stroke="#8e7f9a" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M6.5 10.5 V19 a1 1 0 0 0 1 1 h9 a1 1 0 0 0 1 -1 V10.5" class="t-stroke" stroke="#8e7f9a" stroke-width="2" fill="none" stroke-linecap="round"/>
+    </symbol>
+    <!-- 汽车（凸起钮内，白色） -->
+    <symbol id="i-car-w" viewBox="0 0 24 24">
+      <path d="M4.5 13.5 L6 9.4 a1.6 1.6 0 0 1 1.5 -1.1 h9 a1.6 1.6 0 0 1 1.5 1.1 l1.5 4.1 v3.6 a.8.8 0 0 1 -.8 .8 h-.9" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      <path d="M4.5 13.5 v3.6 a.8.8 0 0 0 .8 .8 h.9 M7.8 17.9 h8.4" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      <circle cx="7.6" cy="17" r="1.5" stroke="#fff" stroke-width="1.6" fill="none"/>
+      <circle cx="16.4" cy="17" r="1.5" stroke="#fff" stroke-width="1.6" fill="none"/>
+    </symbol>
+    <!-- 设置页线形图标（无底色，按参考图 1:1 绘制） -->
+    <!-- 主题：圆环 + 竖线 -->
+    <symbol id="i-art" viewBox="0 0 20 20">
+      <circle cx="10" cy="10" r="6.6" stroke="#e88fa3" stroke-width="1.8" fill="none"/>
+      <path d="M10 2.2 V17.8" stroke="#e88fa3" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <!-- 自选背景：圆角矩形 + 双点 -->
+    <symbol id="i-photo" viewBox="0 0 20 20">
+      <rect x="2.6" y="5" width="14.8" height="10" rx="3" stroke="#e88fa3" stroke-width="1.8" fill="none"/>
+      <circle cx="7.4" cy="10" r="1.35" fill="#e88fa3"/>
+      <circle cx="12.6" cy="10" r="1.35" fill="#e88fa3"/>
+    </symbol>
+    <!-- 恢复默认背景 / 定时任务：环形箭头 -->
+    <symbol id="i-reset" viewBox="0 0 20 20">
+      <path d="M16 8.2 A6 6 0 1 1 14.2 4.6" stroke="#e88fa3" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      <path d="M17.6 3.2 L16.6 8.2 L12.2 5.8 Z" fill="#e88fa3"/>
+    </symbol>
+    <!-- 数据源 / 车辆信息：定位水滴 -->
+    <symbol id="i-link" viewBox="0 0 20 20">
+      <path d="M10 17.4 C10 17.4 15.2 12.7 15.2 8.4 A5.2 5.2 0 0 0 4.8 8.4 C4.8 12.7 10 17.4 10 17.4 Z" stroke="#e88fa3" stroke-width="1.8" fill="none" stroke-linejoin="round"/>
+      <path d="M10 12.2 L11.4 15 L8.6 15 Z" fill="#e88fa3"/>
+    </symbol>
+    <!-- 车控密码：圆角方框 + 对勾 -->
+    <symbol id="i-lock2" viewBox="0 0 20 20">
+      <rect x="3.2" y="3.2" width="13.6" height="13.6" rx="4.2" stroke="#e88fa3" stroke-width="1.8" fill="none"/>
+      <path d="M6.8 10.2 L9 12.4 L13.4 8" stroke="#e88fa3" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <!-- 账号管理：圆角方框 + 对勾 -->
+    <symbol id="i-shield" viewBox="0 0 20 20">
+      <rect x="3.2" y="3.2" width="13.6" height="13.6" rx="4.2" stroke="#e88fa3" stroke-width="1.8" fill="none"/>
+      <path d="M6.8 10.2 L9 12.4 L13.4 8" stroke="#e88fa3" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <!-- 车辆信息：定位水滴 -->
+    <symbol id="i-car2" viewBox="0 0 20 20">
+      <path d="M10 17.4 C10 17.4 15.2 12.7 15.2 8.4 A5.2 5.2 0 0 0 4.8 8.4 C4.8 12.7 10 17.4 10 17.4 Z" stroke="#e88fa3" stroke-width="1.8" fill="none" stroke-linejoin="round"/>
+      <path d="M10 12.2 L11.4 15 L8.6 15 Z" fill="#e88fa3"/>
+    </symbol>
+    <!-- 检查更新：圆环 + 播放三角 -->
+    <symbol id="i-update" viewBox="0 0 20 20">
+      <circle cx="10" cy="10" r="6.7" stroke="#e88fa3" stroke-width="1.8" fill="none"/>
+      <path d="M8.6 7.1 L13.3 10 L8.6 12.9 Z" fill="#e88fa3"/>
+    </symbol>
+    <!-- 定时任务：环形箭头 -->
+    <symbol id="i-clock" viewBox="0 0 20 20">
+      <path d="M16 8.2 A6 6 0 1 1 14.2 4.6" stroke="#e88fa3" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      <path d="M17.6 3.2 L16.6 8.2 L12.2 5.8 Z" fill="#e88fa3"/>
+    </symbol>
+    <!-- 右箭头 -->
+    <symbol id="i-chev" viewBox="0 0 8 14">
+      <path d="M2 2 L6.2 7 L2 12" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <!-- 车门（线性图标，无底色） -->
+    <symbol id="i-door2" viewBox="0 0 30 26">
+      <rect x="6.5" y="2.5" width="9" height="21" rx="3" stroke="#7d6e74" stroke-width="1.5" fill="none"/>
+      <path d="M15.5 4.6 L23.5 6.2 V21.4 L15.5 23 Z" stroke="#7d6e74" stroke-width="1.5" fill="none" stroke-linejoin="round"/>
+      <path d="M19.6 9.2 V17" stroke="#7d6e74" stroke-width="1.2" stroke-linecap="round" opacity=".75"/>
+    </symbol>
+    <!-- 俯视白色 SUV（四轮胎压卡中央车辆，高质感手绘） -->
+    <symbol id="i-car-top" viewBox="0 0 120 216">
+      <defs>
+        <linearGradient id="ct-body" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#d6dce4"/>
+          <stop offset=".14" stop-color="#eef1f5"/>
+          <stop offset=".34" stop-color="#ffffff"/>
+          <stop offset=".62" stop-color="#fdfefe"/>
+          <stop offset=".84" stop-color="#eef1f5"/>
+          <stop offset="1" stop-color="#cfd6de"/>
+        </linearGradient>
+        <linearGradient id="ct-shade" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="rgba(255,255,255,.35)"/>
+          <stop offset=".16" stop-color="rgba(255,255,255,0)"/>
+          <stop offset=".72" stop-color="rgba(120,134,150,0)"/>
+          <stop offset="1" stop-color="rgba(104,120,138,.24)"/>
+        </linearGradient>
+        <linearGradient id="ct-glass-f" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#cdd5dd"/>
+          <stop offset=".38" stop-color="#a4b0bc"/>
+          <stop offset=".78" stop-color="#7d8997"/>
+          <stop offset="1" stop-color="#9aa5b1"/>
+        </linearGradient>
+        <linearGradient id="ct-glass-r" x1="0" y1="0" x2=".4" y2="1">
+          <stop offset="0" stop-color="#8a939e"/>
+          <stop offset=".45" stop-color="#5b636d"/>
+          <stop offset="1" stop-color="#737c87"/>
+        </linearGradient>
+        <linearGradient id="ct-glass-rear" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#bcc5ce"/>
+          <stop offset=".55" stop-color="#97a3af"/>
+          <stop offset="1" stop-color="#7f8b98"/>
+        </linearGradient>
+        <linearGradient id="ct-mirror" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#ffffff"/>
+          <stop offset="1" stop-color="#cfd6de"/>
+        </linearGradient>
+        <linearGradient id="ct-tire" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#5b616a"/>
+          <stop offset=".5" stop-color="#41464e"/>
+          <stop offset="1" stop-color="#2f3339"/>
+        </linearGradient>
+        <linearGradient id="ct-tail" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#a83f49"/>
+          <stop offset="1" stop-color="#c9555f"/>
+        </linearGradient>
+        <filter id="ct-blur" x="-30%" y="-20%" width="160%" height="140%">
+          <feGaussianBlur stdDeviation="4"/>
+        </filter>
+      </defs>
+
+      <!-- 地面柔和投影 -->
+      <ellipse cx="60" cy="112" rx="55" ry="103" fill="rgba(118,92,104,.20)" filter="url(#ct-blur)"/>
+      <ellipse cx="60" cy="110" rx="45" ry="96" fill="rgba(90,72,84,.12)" filter="url(#ct-blur)"/>
+
+      <!-- 前后车轮（半藏在车身下） -->
+      <rect x="6" y="44" width="9" height="34" rx="4.5" fill="url(#ct-tire)"/>
+      <rect x="105" y="44" width="9" height="34" rx="4.5" fill="url(#ct-tire)"/>
+      <rect x="6.5" y="146" width="9" height="34" rx="4.5" fill="url(#ct-tire)"/>
+      <rect x="104.5" y="146" width="9" height="34" rx="4.5" fill="url(#ct-tire)"/>
+      <rect x="7.4" y="48" width="1.8" height="26" rx=".9" fill="rgba(255,255,255,.16)"/>
+      <rect x="106.4" y="48" width="1.8" height="26" rx=".9" fill="rgba(255,255,255,.14)"/>
+      <rect x="7.9" y="150" width="1.8" height="26" rx=".9" fill="rgba(255,255,255,.16)"/>
+      <rect x="105.9" y="150" width="1.8" height="26" rx=".9" fill="rgba(255,255,255,.14)"/>
+
+      <!-- 左右后视镜 -->
+      <path d="M14 60 C9.4 60.4 4 62.6 2.4 66.4 C1.2 69.2 3.8 71.6 7.2 71.4 C9.8 71.3 12.6 70.6 14.6 70.2 Z" fill="url(#ct-mirror)" stroke="#bcc5d0" stroke-width=".7"/>
+      <path d="M106 60 C110.6 60.4 116 62.6 117.6 66.4 C118.8 69.2 116.2 71.6 112.8 71.4 C110.2 71.3 107.4 70.6 105.4 70.2 Z" fill="url(#ct-mirror)" stroke="#bcc5d0" stroke-width=".7"/>
+      <path d="M6.4 68.2 C8.6 67.4 11.2 67 13.4 67" stroke="rgba(150,162,176,.55)" stroke-width=".8" fill="none"/>
+      <path d="M113.6 68.2 C111.4 67.4 108.8 67 106.6 67" stroke="rgba(150,162,176,.55)" stroke-width=".8" fill="none"/>
+
+      <!-- 车身主体（带柔和落地投影） -->
+      <path d="M60 5
+        C77 5 91 9.5 99.5 18.5
+        C106 25.5 108.6 37 109.6 53
+        C110.6 71 111 92 111 112
+        C111 133 110.6 152 109.2 168
+        C107.4 185 99.5 196.5 86 202.4
+        C78 205.8 69 207 60 207
+        C51 207 42 205.8 34 202.4
+        C20.5 196.5 12.6 185 10.8 168
+        C9.4 152 9 133 9 112
+        C9 92 9.4 71 10.4 53
+        C11.4 37 14 25.5 20.5 18.5
+        C29 9.5 43 5 60 5 Z" fill="rgba(96,82,94,.26)" filter="url(#ct-blur)" transform="translate(0,2.5)"/>
+      <path d="M60 5
+        C77 5 91 9.5 99.5 18.5
+        C106 25.5 108.6 37 109.6 53
+        C110.6 71 111 92 111 112
+        C111 133 110.6 152 109.2 168
+        C107.4 185 99.5 196.5 86 202.4
+        C78 205.8 69 207 60 207
+        C51 207 42 205.8 34 202.4
+        C20.5 196.5 12.6 185 10.8 168
+        C9.4 152 9 133 9 112
+        C9 92 9.4 71 10.4 53
+        C11.4 37 14 25.5 20.5 18.5
+        C29 9.5 43 5 60 5 Z" fill="url(#ct-body)" stroke="#bcc5d0" stroke-width=".9"/>
+      <!-- 车身两侧弧面暗部（增强立体感） -->
+      <path d="M10.4 53 C9.4 71 9 92 9 112 C9 133 9.4 152 10.8 168 C12.6 185 20.5 196.5 34 202.4 C24 195 18 183 16 166.5 C14.2 150 13.6 130 13.7 110 C13.8 92 14.2 74 15 58 C15.6 44 17 34 20.5 26 C15 34 11.6 43 10.4 53 Z" fill="rgba(150,164,180,.32)"/>
+      <path d="M109.6 53 C110.6 71 111 92 111 112 C111 133 110.6 152 109.2 168 C107.4 185 99.5 196.5 86 202.4 C96 195 102 183 104 166.5 C105.8 150 106.4 130 106.3 110 C106.2 92 105.8 74 105 58 C104.4 44 103 34 99.5 26 C105 34 108.4 43 109.6 53 Z" fill="rgba(140,155,172,.3)"/>
+      <!-- 轮拱暗影 -->
+      <ellipse cx="10.6" cy="61" rx="3.4" ry="15" fill="rgba(110,122,138,.28)"/>
+      <ellipse cx="109.4" cy="61" rx="3.4" ry="15" fill="rgba(110,122,138,.28)"/>
+      <ellipse cx="11" cy="163" rx="3.4" ry="15" fill="rgba(110,122,138,.28)"/>
+      <ellipse cx="109" cy="163" rx="3.4" ry="15" fill="rgba(110,122,138,.28)"/>
+      <!-- 车身纵向明暗罩染 -->
+      <path d="M60 5
+        C77 5 91 9.5 99.5 18.5
+        C106 25.5 108.6 37 109.6 53
+        C110.6 71 111 92 111 112
+        C111 133 110.6 152 109.2 168
+        C107.4 185 99.5 196.5 86 202.4
+        C78 205.8 69 207 60 207
+        C51 207 42 205.8 34 202.4
+        C20.5 196.5 12.6 185 10.8 168
+        C9.4 152 9 133 9 112
+        C9 92 9.4 71 10.4 53
+        C11.4 37 14 25.5 20.5 18.5
+        C29 9.5 43 5 60 5 Z" fill="url(#ct-shade)"/>
+
+      <!-- 引擎盖：轮廓缝线、中央隆起高光 -->
+      <path d="M25 58 C31 42 37 26 48 14" stroke="rgba(150,161,174,.42)" stroke-width=".8" fill="none"/>
+      <path d="M95 58 C89 42 83 26 72 14" stroke="rgba(150,161,174,.42)" stroke-width=".8" fill="none"/>
+      <path d="M50 37 C54 35 66 35 70 37" stroke="rgba(160,170,182,.35)" stroke-width=".8" fill="none"/>
+      <path d="M45 12 C51 9.6 69 9.6 75 12" stroke="rgba(255,255,255,.85)" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+      <path d="M34 45 C31 34 33 22 39 14" stroke="rgba(255,255,255,.65)" stroke-width="1.2" fill="none"/>
+      <path d="M86 45 C89 34 87 22 81 14" stroke="rgba(255,255,255,.55)" stroke-width="1.2" fill="none"/>
+      <path d="M60 12 L60 42" stroke="rgba(255,255,255,.55)" stroke-width="3" fill="none" opacity=".7"/>
+
+      <!-- 前挡风玻璃（含车内座椅隐约轮廓与反光） -->
+      <path d="M30 46.5 C43 43 77 43 90 46.5 L99.5 74 C87 80 33 80 20.5 74 Z" fill="url(#ct-glass-f)" stroke="#5f6a76" stroke-width="1"/>
+      <path d="M28.5 52 C42 49 78 49 91.5 52" stroke="rgba(56,64,74,.20)" stroke-width="1" fill="none"/>
+      <!-- 车内中控与座椅的柔和暗部（避免具象形状） -->
+      <path d="M33 66 C43 63.4 77 63.4 87 66 L91 74 C78 77.4 42 77.4 29 74 Z" fill="rgba(48,56,66,.13)"/>
+      <path d="M29 73.4 C43 77 77 77 91 73.4" stroke="rgba(38,46,56,.18)" stroke-width="1" fill="none"/>
+      <path d="M34 46 L49 46 L35 78 L23 76 Z" fill="rgba(255,255,255,.20)"/>
+      <path d="M56 44.5 L64 44.5 L49 79 L42 79 Z" fill="rgba(255,255,255,.13)"/>
+      <path d="M22 73.6 C36 78.6 84 78.6 98 73.6" stroke="rgba(45,54,64,.30)" stroke-width="1" fill="none"/>
+      <!-- 雨刮器（贴合前挡下沿） -->
+      <path d="M33 74.8 L50 72.6" stroke="rgba(40,48,58,.55)" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M55 72.6 L72 74.8" stroke="rgba(40,48,58,.55)" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M50 72.6 L55 72.6" stroke="rgba(40,48,58,.35)" stroke-width=".9"/>
+
+      <!-- 车顶两侧行李架 -->
+      <path d="M21.6 79 C19.2 100 19.2 131 21.6 153" stroke="#9aa4b0" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      <path d="M98.4 79 C100.8 100 100.8 131 98.4 153" stroke="#9aa4b0" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      <path d="M22.4 80 C20.2 100 20.2 131 22.4 152" stroke="rgba(255,255,255,.75)" stroke-width=".7" fill="none"/>
+
+      <!-- 两侧车窗窄条 -->
+      <path d="M16.6 79 C15.2 98 15.1 123 16.5 146 L20.4 144 C19.2 123 19.3 100 20.8 79.6 Z" fill="#5b6571" opacity=".78"/>
+      <path d="M103.4 79 C104.8 98 104.9 123 103.5 146 L99.6 144 C100.8 123 100.7 100 99.2 79.6 Z" fill="#5b6571" opacity=".72"/>
+      <path d="M18 82 C16.8 100 16.8 124 17.8 143" stroke="rgba(255,255,255,.35)" stroke-width=".8" fill="none"/>
+
+      <!-- 全景天窗 -->
+      <rect x="32" y="87" width="56" height="55" rx="8" fill="url(#ct-glass-r)" stroke="#4d5660" stroke-width=".9"/>
+      <rect x="32" y="87" width="56" height="55" rx="8" fill="none" stroke="rgba(255,255,255,.25)" stroke-width=".6"/>
+      <path d="M38 87 L51 87 L45 142 L32 142 Z" fill="rgba(255,255,255,.10)"/>
+      <path d="M67 87 L80 87 L63 142 L52 142 Z" fill="rgba(255,255,255,.07)"/>
+      <rect x="34.5" y="89.5" width="51" height="19" rx="6" fill="rgba(255,255,255,.08)"/>
+      <path d="M40 120 C48 115 72 115 80 120" stroke="rgba(255,255,255,.16)" stroke-width="1.2" fill="none"/>
+      <path d="M42 128 C50 124 70 124 78 128" stroke="rgba(255,255,255,.10)" stroke-width="1" fill="none"/>
+      <path d="M33 133 C48 139 72 139 87 133 L87 135.5 C72 141.5 48 141.5 33 135.5 Z" fill="rgba(20,26,34,.16)"/>
+
+      <!-- 车顶后部细节（鲨鱼鳍天线） -->
+      <path d="M33 147 C45 151 75 151 87 147" stroke="rgba(150,161,174,.42)" stroke-width=".9" fill="none"/>
+      <path d="M58.6 150 C59.6 148.4 60.4 148.4 61.4 150 L61 152.8 L59 152.8 Z" fill="#c6ced8" stroke="rgba(150,162,176,.5)" stroke-width=".5"/>
+      <!-- 右后翼子板油箱盖 -->
+      <circle cx="101.2" cy="169.5" r="3.2" fill="none" stroke="rgba(150,162,176,.55)" stroke-width=".7"/>
+
+      <!-- 后扰流板与后挡风玻璃 -->
+      <path d="M27 157 C42 152 78 152 93 157" stroke="rgba(140,152,166,.55)" stroke-width="1" fill="none"/>
+      <path d="M35 160 C47 156 73 156 85 160 L94.5 183 C82 188.6 38 188.6 25.5 183 Z" fill="url(#ct-glass-rear)" stroke="#5f6a76" stroke-width="1"/>
+      <path d="M34 168 C46 165 74 165 86 168 L89 177 C75 175 45 175 31 177 Z" fill="rgba(255,255,255,.20)"/>
+      <path d="M40 164 C50 162 70 162 80 164" stroke="rgba(58,66,76,.25)" stroke-width=".9" fill="none"/>
+      <path d="M44 159 L56 159 L47 186 L34 185 Z" fill="rgba(255,255,255,.12)"/>
+
+      <!-- 尾灯：贴合车尾包角的暗红细灯带（不做过亮贯穿条） -->
+      <path d="M15.2 185.2 C19.4 186.8 24.4 187.8 29.6 188.2 L29.2 190.4 C23.8 189.9 18.8 188.8 14.4 187 Z" fill="url(#ct-tail)" opacity=".9"/>
+      <path d="M104.8 185.2 C100.6 186.8 95.6 187.8 90.4 188.2 L90.8 190.4 C96.2 189.9 101.2 188.8 105.6 187 Z" fill="url(#ct-tail)" opacity=".9"/>
+      <path d="M29.6 188.8 C42 190.4 78 190.4 90.4 188.8" stroke="rgba(150,72,82,.32)" stroke-width=".9" fill="none"/>
+      <path d="M16.8 185.8 C20.4 187 24 187.8 28 188.2" stroke="rgba(255,255,255,.35)" stroke-width=".5" fill="none"/>
+
+      <!-- 后保险杠与牌照区 -->
+      <path d="M20 195 C36 200.4 84 200.4 100 195 L98.4 199.4 C84 204.2 36 204.2 21.6 199.4 Z" fill="rgba(120,134,150,.34)"/>
+      <rect x="45" y="194.4" width="30" height="6.4" rx="2.4" fill="#eef1f4" stroke="#b9c1cb" stroke-width=".7"/>
+      <rect x="43" y="201" width="34" height="3.4" rx="1.7" fill="#aab3bd" opacity=".65"/>
+
+      <!-- 车身两侧腰线与车门缝 -->
+      <path d="M11.8 78 C10.8 100 10.8 128 12.2 152" stroke="rgba(135,148,163,.40)" stroke-width=".8" fill="none"/>
+      <path d="M108.2 78 C109.2 100 109.2 128 107.8 152" stroke="rgba(135,148,163,.40)" stroke-width=".8" fill="none"/>
+      <path d="M17 73 C16.2 74.5 16 76.5 16.3 78" stroke="rgba(135,148,163,.45)" stroke-width=".8" fill="none"/>
+      <path d="M103 73 C103.8 74.5 104 76.5 103.7 78" stroke="rgba(135,148,163,.45)" stroke-width=".8" fill="none"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="phone">
+  <div class="screen" id="screen" data-page="home">
+
+    <div class="pages">
+
+      <!-- ============ 首页 ============ -->
+      <section class="page page-home active" id="page-home">
+
+        <!-- 顶部胶囊导航 -->
+        <div class="nav-pill">
+          <div class="nav-car">
+            <div class="nav-car-name">瑞虎 5x</div>
+            <div class="nav-car-sub">
+              <span class="offline-dot"></span>离线 · 12-16 18:15
+            </div>
+          </div>
+          <div class="dots-group">
+            <span class="cdot c1"></span>
+            <span class="cdot c2"></span>
+            <span class="cdot c3"></span>
+            <span class="cdot c4"></span>
+            <span class="cdot c5"></span>
+            <span class="plus-box">＋</span>
+          </div>
+        </div>
+
+        <!-- 主视觉：标语（左） + 吉祥物（右） 同一行 -->
+        <div class="hero" id="hero-zone">
+          <div class="hero-head">
+            <div class="slogan">软软出发<br>去见喜欢的人</div>
+            <img class="mascot-img" src="mascot.png" alt="云朵吉祥物">
+          </div>
+          <!-- 解锁时显示的车灯灯光光斑 -->
+          <div class="car-beam beam-l"></div>
+          <div class="car-beam beam-r"></div>
+          <!-- 透明背景汽车模型（放大展示，解锁时车轮旋转） -->
+          <div class="car-wrap">
+            <img class="hero-img" src="car.png" alt="粉色小车">
+            <div class="wheel wheel-front"></div>
+            <div class="wheel wheel-rear"></div>
+          </div>
+        </div>
+
+        <!-- 锁车状态 + 油量行 + 三圆按钮 -->
+        <div class="lock-line" id="lock-text-line">已锁车</div>
+        <div class="fuel-line"><span class="star-mark">☆</span>15% 油 · 还能跑 103 km</div>
+        <div class="circles-row">
+          <button class="side-circle" onclick="showToast('正在定位车辆…')">
+            <svg width="20" height="20"><use href="#i-pin"/></svg>
+          </button>
+          <button class="main-circle" id="unlock-btn" onclick="toggleLock()">解锁</button>
+          <button class="side-circle" onclick="showToast('已闪灯鸣笛，方便找车')">
+            <svg width="20" height="20"><use href="#i-dash"/></svg>
+          </button>
+        </div>
+
+        <!-- 卡片区 -->
+        <div class="home-body">
+
+          <!-- 空调卡 -->
+          <div class="card ac-card">
+            <div class="ac-top">
+              <div>
+                <div class="ac-name">空调</div>
+                <div class="ac-state" id="ac-state">已开启 · 24°C</div>
+              </div>
+              <div class="ac-right">
+                <button class="step-btn" onclick="setTemp(acTemp - 1)">−</button>
+                <span class="ac-num" id="ac-num">24°C</span>
+                <button class="step-btn" onclick="setTemp(acTemp + 1)">＋</button>
+                <button class="close-btn" onclick="showToast('空调已关闭（原型演示）')">关闭</button>
+              </div>
+            </div>
+            <div class="ac-slider">
+              <div class="ac-track"></div>
+              <div class="ac-fill" id="ac-fill"></div>
+              <button class="ac-handle" id="ac-handle" onclick="showToast('拖动或用加减调整温度')"></button>
+              <div class="ac-scale">
+                <span>16°C 最冷</span>
+                <span class="mid">24°C 舒适</span>
+                <span>32°C 最暖</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 提示胶囊行：健康分 / 油量 -->
+          <div class="tip-pills">
+            <span>健康 · 80 分</span>
+            <span>油量 · 15% 该加油了</span>
+          </div>
+
+          <!-- 快捷按钮 -->
+          <div class="quick-row">
+            <button class="quick-btn on" onclick="toggleQuick(this)">
+              <svg width="22" height="22"><use href="#i-snow"/></svg>空调
+            </button>
+            <button class="quick-btn" onclick="toggleQuick(this)">
+              <svg width="22" height="22"><use href="#i-wind"/></svg>通风
+            </button>
+            <button class="quick-btn" onclick="toggleQuick(this)">
+              <svg width="22" height="22"><use href="#i-tailgate"/></svg>尾门
+            </button>
+            <button class="quick-btn" onclick="toggleQuick(this)">
+              <svg width="22" height="22"><use href="#i-power"/></svg>启动
+            </button>
+            <button class="quick-btn" onclick="showToast('全部车控（原型演示）')">
+              <svg width="22" height="22"><use href="#i-grid"/></svg>全部
+            </button>
+          </div>
+
+          <!-- 数据容器 -->
+          <div class="card metric-card">
+            <div class="metric-row">
+              <div class="metric-cell">
+                <span class="m-icon"><svg width="24" height="24"><use href="#i-tire"/></svg></span>
+                <div class="m-val">242 <small>kPa</small></div>
+                <div class="m-label">胎压</div>
+              </div>
+              <div class="metric-cell">
+                <span class="m-icon"><svg width="24" height="24"><use href="#i-road"/></svg></span>
+                <div class="m-val">103 <small>km</small></div>
+                <div class="m-label">续航</div>
+              </div>
+              <div class="metric-cell">
+                <span class="m-icon"><svg width="24" height="24"><use href="#i-odo"/></svg></span>
+                <div class="m-val">3011 <small>km</small></div>
+                <div class="m-label">里程</div>
+              </div>
+              <div class="metric-cell">
+                <span class="m-icon"><svg width="24" height="24"><use href="#i-pump"/></svg></span>
+                <div class="m-val">8.0 <small>L/100</small></div>
+                <div class="m-label">油耗</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 车辆状态页 ============ -->
+      <section class="page page-car" id="page-car">
+
+        <!-- 导航胶囊（标题行 + 数据时间行 + 右上灰色悬浮胶囊） -->
+        <div class="nav-pill">
+          <div class="car-nav-left">
+            <div class="car-nav-row">
+              <div class="nav-back" onclick="switchPage('home')">
+                <svg width="18" height="18"><use href="#i-back"/></svg>
+              </div>
+              <span class="nav-title">车辆状态</span>
+              <span class="ka-badge">卡</span>
+              <div class="dots-capsule">
+                <span class="cdot d1"></span>
+                <span class="cdot d2"></span>
+                <span class="cdot d3"></span>
+                <span class="cdot d4"></span>
+                <span class="cdot d5"></span>
+              </div>
+            </div>
+            <div class="data-time"><span class="red-dot"></span>数据时间 12-16 18:15</div>
+          </div>
+        </div>
+
+        <div class="car-body-wrap">
+
+          <!-- 健康分 -->
+          <div class="card health-card">
+            <div class="health-ring">
+              <svg width="70" height="70" viewBox="0 0 70 70">
+                <circle class="ring-line" cx="35" cy="35" r="34"/>
+              </svg>
+              <div class="ring-center">
+                <div class="ring-num">80</div>
+                <div class="ring-label">健康分</div>
+              </div>
+            </div>
+            <div class="health-info">
+              <div class="health-desc">状态不错</div>
+              <div class="health-tags">
+                <span class="htag white">锁车</span>
+                <span class="htag pink">油量</span>
+                <span class="htag white">胎压</span>
+                <span class="htag pink-strong">车机</span>
+              </div>
+              <div class="health-lock">已锁车</div>
+            </div>
+          </div>
+
+          <!-- 四轮胎压 -->
+          <div class="card tire-card">
+            <div class="card-head">
+              <span class="card-title">四轮胎压</span>
+              <span class="ok-text">全部正常</span>
+            </div>
+            <div class="tire-layout">
+              <div class="tire-item tl">
+                <div class="tire-val">243</div>
+                <div class="tire-unit">kPa · -2°C</div>
+                <div class="tire-pos">左前</div>
+              </div>
+              <div class="tire-item tr">
+                <div class="tire-val">238</div>
+                <div class="tire-unit">kPa · -1°C</div>
+                <div class="tire-pos">右前</div>
+              </div>
+              <!-- 中央俯视白色 SUV -->
+              <div class="tire-car">
+                <svg width="114" height="205" viewBox="0 0 120 216">
+                  <use href="#i-car-top"/>
+                </svg>
+              </div>
+              <div class="tire-item bl">
+                <div class="tire-val">243</div>
+                <div class="tire-unit">kPa · -1°C</div>
+                <div class="tire-pos">左后</div>
+              </div>
+              <div class="tire-item br">
+                <div class="tire-val">243</div>
+                <div class="tire-unit">kPa · -2°C</div>
+                <div class="tire-pos">右后</div>
+              </div>
+            </div>
+            <div class="tire-note">冷态标准 <b>230-250 kPa</b>，四轮偏差超 <b>20 kPa</b> 就要查一下</div>
+          </div>
+
+          <!-- 车身状态 -->
+          <div class="card body-card">
+            <div class="card-head">
+              <span class="card-title">车身状态</span>
+              <span class="off-text">发动机熄火</span>
+            </div>
+            <div class="body-grid">
+              <div class="body-item">
+                <div class="b-label">车门</div>
+                <div class="b-val">全关</div>
+              </div>
+              <div class="body-item">
+                <div class="b-label">车窗</div>
+                <div class="b-val">全关</div>
+              </div>
+              <div class="body-item">
+                <div class="b-label">尾门</div>
+                <div class="b-val">已关</div>
+              </div>
+              <div class="body-item">
+                <div class="b-label">天窗</div>
+                <div class="b-val">已关</div>
+              </div>
+              <div class="body-item">
+                <div class="b-label">空调</div>
+                <div class="b-val">24°C</div>
+              </div>
+              <div class="body-item">
+                <div class="b-label">发动机</div>
+                <div class="b-val">熄火</div>
+              </div>
+            </div>
+            <div class="door-section">
+              <div class="door-title">车门</div>
+              <div class="door-grid">
+                <div class="door-item">
+                  <span class="door-icon"><svg width="30" height="26" viewBox="0 0 30 26"><use href="#i-door2"/></svg></span>
+                  <div class="d-name">左前门</div>
+                  <div class="d-state">已关</div>
+                </div>
+                <div class="door-item">
+                  <span class="door-icon"><svg width="30" height="26" viewBox="0 0 30 26"><use href="#i-door2"/></svg></span>
+                  <div class="d-name">右前门</div>
+                  <div class="d-state">已关</div>
+                </div>
+                <div class="door-item">
+                  <span class="door-icon"><svg width="30" height="26" viewBox="0 0 30 26"><use href="#i-door2"/></svg></span>
+                  <div class="d-name">左后门</div>
+                  <div class="d-state">已关</div>
+                </div>
+                <div class="door-item">
+                  <span class="door-icon"><svg width="30" height="26" viewBox="0 0 30 26"><use href="#i-door2"/></svg></span>
+                  <div class="d-name">右后门</div>
+                  <div class="d-state">已关</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 设置页（我的） ============ -->
+      <section class="page page-me" id="page-me">
+        <div class="me-wrap">
+
+          <!-- 导航胶囊：返回 + 标题 + 副标题 + 右上灰色悬浮胶囊 -->
+          <div class="me-header">
+            <div class="me-head-left">
+              <div class="me-title-row">
+                <div class="nav-back" onclick="switchPage('home')">
+                  <svg width="18" height="18"><use href="#i-back"/></svg>
+                </div>
+                <div class="me-head-name">设置</div>
+              </div>
+              <div class="me-sub">本机自用版 · v1.1.0</div>
+            </div>
+          </div>
+
+          <!-- 第一组：外观（无标题） -->
+          <div class="me-group">
+            <div class="me-card">
+              <div class="me-row" onclick="showToast('主题：噜噜（原型演示）')">
+                <span class="me-ico"><svg width="20" height="20" viewBox="0 0 20 20"><use href="#i-art"/></svg></span>
+                <span class="name">主题</span>
+                <span class="val">噜噜</span>
+                <span class="chev"><svg width="7" height="12" viewBox="0 0 8 14"><use href="#i-chev"/></svg></span>
+              </div>
+              <div class="me-row" onclick="showToast('自选背景：未设置（原型演示）')">
+                <span class="me-ico"><svg width="20" height="20" viewBox="0 0 20 20"><use href="#i-photo"/></svg></span>
+                <span class="name">自选背景</span>
+                <span class="val">未设置</span>
+                <span class="chev"><svg width="7" height="12" viewBox="0 0 8 14"><use href="#i-chev"/></svg></span>
+              </div>
+              <div class="me-row" onclick="showToast('长按页面也可恢复默认背景')">
+                <span class="me-ico"><svg width="20" height="20" viewBox="0 0 20 20"><use href="#i-reset"/></svg></span>
+                <span class="name">恢复默认背景</span>
+                <span class="val">长按也可</span>
+                <span class="chev"><svg width="7" height="12" viewBox="0 0 8 14"><use href="#i-chev"/></svg></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 第二组：连接方式 -->
+          <div class="me-group">
+            <div class="me-card">
+              <div class="me-group-title">连接方式</div>
+              <div class="me-row" onclick="showToast('数据源：手机直连')">
+                <span class="me-ico"><svg width="20" height="20" viewBox="0 0 20 20"><use href="#i-link"/></svg></span>
+                <span class="name">数据源</span>
+                <span class="val">手机直连</span>
+                <span class="chev"><svg width="7" height="12" viewBox="0 0 8 14"><use href="#i-chev"/></svg></span>
+              </div>
+              <div class="me-row" onclick="showToast('车控密码（原型演示）')">
+                <span class="me-ico"><svg width="20" height="20" viewBox="0 0 20 20"><use href="#i-lock2"/></svg></span>
+                <span class="name">车控密码</span>
+                <span class="val">••••56</span>
+                <span class="chev"><svg width="7" height="12" viewBox="0 0 8 14"><use href="#i-chev"/></svg></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 第三组（无标题） -->
+          <div class="me-group">
+            <div class="me-card">
+              <div class="me-row" onclick="showToast('账号管理（原型演示）')">
+                <span class="me-ico"><svg width="20" height="20" viewBox="0 0 20 20"><use href="#i-shield"/></svg></span>
+                <span class="name">账号管理</span>
+                <span class="val">尾号 5206</span>
+                <span class="chev"><svg width="7" height="12" viewBox="0 0 8 14"><use href="#i-chev"/></svg></span>
+              </div>
+              <div class="me-row" onclick="showToast('车辆信息（原型演示）')">
+                <span class="me-ico"><svg width="20" height="20" viewBox="0 0 20 20"><use href="#i-car2"/></svg></span>
+                <span class="name">车辆信息</span>
+                <span class="val">瑞虎 5x · 尾号 6500</span>
+                <span class="chev"><svg width="7" height="12" viewBox="0 0 8 14"><use href="#i-chev"/></svg></span>
+              </div>
+              <div class="me-row" onclick="showToast('当前已是最新版本 v1.1.0')">
+                <span class="me-ico"><svg width="20" height="20" viewBox="0 0 20 20"><use href="#i-update"/></svg></span>
+                <span class="name">检查更新</span>
+                <span class="val">v1.1.0</span>
+                <span class="chev"><svg width="7" height="12" viewBox="0 0 8 14"><use href="#i-chev"/></svg></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 第四组：快捷切换 -->
+          <div class="me-group">
+            <div class="me-card">
+              <div class="me-group-title">快捷切换</div>
+              <div class="swatch-card">
+                <div class="swatch-row">
+                  <div class="swatch" onclick="pickTheme(this)">
+                    <div class="ball" style="background:#4f7af6;"></div>
+                    <div class="sname">极简夜</div>
+                  </div>
+                  <div class="swatch sel" onclick="pickTheme(this)">
+                    <div class="ball" style="background:#ed759b;"></div>
+                    <div class="sname">噜噜</div>
+                  </div>
+                  <div class="swatch" onclick="pickTheme(this)">
+                    <div class="ball" style="background:#4999e9;"></div>
+                    <div class="sname">云朵机器人</div>
+                  </div>
+                  <div class="swatch" onclick="pickTheme(this)">
+                    <div class="ball" style="background:#e37e9d;"></div>
+                    <div class="sname">樱粉小猫</div>
+                  </div>
+                  <div class="swatch" onclick="pickTheme(this)">
+                    <div class="ball" style="background:#60ab67;"></div>
+                    <div class="sname">草地小牛</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 第五组：自动化 -->
+          <div class="me-group">
+            <div class="me-card">
+              <div class="me-group-title">自动化</div>
+              <div class="me-row" onclick="showToast('定时任务：未设置（原型演示）')">
+                <span class="me-ico"><svg width="20" height="20" viewBox="0 0 20 20"><use href="#i-clock"/></svg></span>
+                <span class="name">定时任务</span>
+                <span class="val">未设置</span>
+                <span class="chev"><svg width="7" height="12" viewBox="0 0 8 14"><use href="#i-chev"/></svg></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 第六组：智能提醒（该行无图标，文字与分组标题左对齐） -->
+          <div class="me-group">
+            <div class="me-card">
+              <div class="me-group-title">智能提醒</div>
+              <div class="me-row" onclick="showToast('长时间没锁车：超 10 分钟提醒')">
+                <span class="name">长时间没锁车</span>
+                <span class="val">超 10 分钟提醒</span>
+                <span class="chev"><svg width="7" height="12" viewBox="0 0 8 14"><use href="#i-chev"/></svg></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 悬浮底部导航（仅首页显示） -->
+    <nav class="tabbar">
+      <button class="tab-item active" id="tab-home" onclick="switchPage('home')">
+        <svg width="22" height="22"><use href="#i-home"/></svg>首页
+      </button>
+      <button class="tab-center" onclick="switchPage('car')" title="车辆状态">
+        <svg width="26" height="26"><use href="#i-car-w"/></svg>车辆
+      </button>
+      <button class="tab-item" id="tab-me" onclick="switchPage('me')">
+        <svg width="22" height="22" viewBox="0 0 24 24">
+          <circle cx="12" cy="8.2" r="3.6" class="t-stroke" stroke="#8e7f9a" stroke-width="2" fill="none"/>
+          <path d="M5 19.5 c1 -3.6 3.8 -5.2 7 -5.2 s6 1.6 7 5.2" class="t-stroke" stroke="#8e7f9a" stroke-width="2" fill="none" stroke-linecap="round"/>
+        </svg>我的
+      </button>
+    </nav>
+    <span class="home-indicator"></span>
+
+    <!-- Toast -->
+    <div class="toast" id="toast"></div>
+  </div>
+</div>
+
+<script>
+/* ========== 页面切换（首页 / 车辆 / 我的） ========== */
+function switchPage(name) {
+  document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active'); });
+  document.getElementById('page-' + name).classList.add('active');
+  document.getElementById('screen').setAttribute('data-page', name);
+  /* 首页 tab 高亮 */
+  var homeTab = document.getElementById('tab-home');
+  var meTab = document.getElementById('tab-me');
+  homeTab.classList.toggle('active', name === 'home');
+  meTab.classList.toggle('active', name === 'me');
+}
+
+/* ========== 锁车 / 解锁 ========== */
+var locked = true;
+function toggleLock() {
+  locked = !locked;
+  document.getElementById('lock-text-line').textContent = locked ? '已锁车' : '已解锁';
+  // 状态文字颜色切换：已锁车深灰 / 已解锁绿色
+  document.getElementById('lock-text-line').classList.toggle('unlocked', !locked);
+  // 车辆视觉效果切换：解锁时车灯亮起+车身浮动，上锁时恢复平静
+  document.getElementById('hero-zone').classList.toggle('unlocked', !locked);
+  document.getElementById('unlock-btn').textContent = locked ? '解锁' : '上锁';
+  showToast(locked ? '已重新上锁' : '车辆已解锁');
+}
+
+/* ========== 空调温度 ========== */
+var acTemp = 24;
+function setTemp(t) {
+  acTemp = Math.min(32, Math.max(16, t));
+  var min = 16, max = 32;
+  var pct = (acTemp - min) / (max - min);
+  document.getElementById('ac-fill').style.width = (pct * 100) + '%';
+  document.getElementById('ac-handle').style.left = (pct * 100) + '%';
+  document.getElementById('ac-num').textContent = acTemp + '°C';
+  document.getElementById('ac-state').textContent = '已开启 · ' + acTemp + '°C';
+}
+
+window.addEventListener('load', function () { setTemp(24); });
+
+/* ========== 快捷按钮 ========== */
+function toggleQuick(btn) {
+  btn.classList.toggle('on');
+}
+
+/* ========== 主题色板 ========== */
+function pickTheme(el) {
+  document.querySelectorAll('.swatch').forEach(function (s) { s.classList.remove('sel'); });
+  el.classList.add('sel');
+  showToast('已切换主题：' + el.querySelector('.sname').textContent);
+}
+
+/* ========== Toast ========== */
+var toastTimer = null;
+function showToast(msg) {
+  var t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1800);
+}
+
+/* ========== URL 定位初始页（#home/#car/#me） ========== */
+(function () {
+  function applyHash() {
+    var hash = (location.hash || '').replace('#', '');
+    if (hash === 'car' || hash === 'me') {
+      switchPage(hash);
+    } else {
+      switchPage('home');
+    }
+  }
+  applyHash();
+  window.addEventListener('hashchange', applyHash);
+})();
+</script>
+<script>
+// 【临时调试】车轮对齐测量：输出叠加轮毂与理论胎心的像素偏差
+window.addEventListener('load', function() {
+  setTimeout(function() {
+    var img = document.querySelector('.hero-img').getBoundingClientRect();
+    var wf = document.querySelector('.wheel-front').getBoundingClientRect();
+    var wr = document.querySelector('.wheel-rear').getBoundingClientRect();
+    var tireF = { x: img.left + img.width * 0.395, y: img.top + img.height * 0.858 };
+    var tireR = { x: img.left + img.width * 0.90, y: img.top + img.height * 0.636 };
+    var offF = { dx: (wf.left + wf.width / 2) - tireF.x, dy: (wf.top + wf.height / 2) - tireF.y };
+    var offR = { dx: (wr.left + wr.width / 2) - tireR.x, dy: (wr.top + wr.height / 2) - tireR.y };
+    document.getElementById('measure-out').textContent = 'MEASURE:' + JSON.stringify({ imgW: Math.round(img.width), imgH: Math.round(img.height), offF: { dx: Math.round(offF.dx * 10) / 10, dy: Math.round(offF.dy * 10) / 10 }, offR: { dx: Math.round(offR.dx * 10) / 10, dy: Math.round(offR.dy * 10) / 10 } });
+  }, 1000);
+});
+</script>
+<div id="measure-out" style="display:none"></div>
+</body>
+</html>

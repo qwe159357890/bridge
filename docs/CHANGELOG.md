@@ -24,6 +24,43 @@
 
 ---
 
+## 2026-12-25 · 🚗 车控助手：工具页内置原生 Compose 三页复刻（v0.3.115）
+
+**节点意义**：按用户要求把定档的「车控助手」HTML 原型（首页 / 车辆状态 / 设置三页）以纯原生 Jetpack Compose 方式集成到工具页，供真机直接使用；先期 WebView 内嵌方案已按用户指示彻底删除重做，不在安装包内保留任何 HTML 页面。
+
+**现在做了什么**：
+
+- **工具页入口**：`ToolsPage.kt` 新增「🚗 车控助手」宫格；`MainScreen.kt` 挂载 `CarControlPage()` 状态驱动覆盖层，并在打开期间隐藏 Bridge 底部工具栏，避免与首页悬浮底栏形成双底栏。
+- **原生三页复刻**（`app/src/main/java/my/bridge/com/carcontrol/`）：
+  - `CarControlPage.kt`：三页 280ms 淡入淡出切换；跨页保持解锁、空调温度、快捷按钮、主题色板状态；自定义底部 Toast、首页悬浮底栏与中央凸起车辆圆钮；硬件返回键在子页先回首页、首页再关闭工具。
+  - `CarControlHome.kt`：顶部胶囊、标语与吉祥物、车图解锁浮动（0→-4dp）、Canvas 绘制 12 段辐条旋转轮毂（上锁瞬时隐藏）、车头两侧暖色灯光光斑呼吸、锁车文字/油量行/三圆按钮、空调卡（±调温、渐变滑块、三段刻度）、提示胶囊、五个快捷按钮、四列数据卡。
+  - `CarControlVehicle.kt`：双行导航胶囊（返回、标题、卡徽章、五色圆点白胶囊、数据时间）、健康分圆环卡、四轮胎压卡（四块胎压 + 居中白色俯视 SUV + 冷态说明）、车身状态六项与四门线性图标。
+  - `CarControlSettings.kt`：磨砂头部胶囊、外观/连接方式/账号信息/快捷切换/自动化/智能提醒分组、52dp 行高与细分隔线、手绘粉色线性图标、主题色板选中环与对勾、无图标「长时间没锁车」行。
+  - `CarControlCommon.kt`：三页渐变与柔光斑背景、按压缩放交互、Toast 公共组件。
+- **资源**：`res/drawable/cc_ic_*.xml` 共 23 个原生 VectorDrawable 图标；`res/drawable-nodpi/` 存放车图、吉祥物与俯视车辆透明 PNG（均由自绘原型素材生成）。
+- **删除 WebView 方案**：移除 `assets/carcontrol/` HTML 与图片、`WebView`/`JavascriptInterface` 页面代码及对应混淆规则。
+- **验证与版本**：`:app:compileDebugKotlin` 与 `:app:assembleDebug` 通过；aapt 验证 `versionCode=3115` / `versionName=0.3.115`；更新通道 `bridge-v0.3.115.apk` 已部署魔百盒并校验 sha256 一致。
+- **版本**：`versionCode=3115` / `versionName=0.3.115`，`server/data/updates/update.json` 已同步。
+
+**关键经验沉淀**：
+
+- **UI 定档原型集成为原生时不要用 WebView 偷懒**：用户要的是可随 APK 演进的 Android 原生代码，原型只作视觉与交互的调试蓝本；按 CSS 尺寸/色值/动画语义逐项翻译为 Compose，才能拿到原生手势、返回键与主题适配。
+- **跨页面状态必须提升到页面容器**：三页淡入淡出会销毁子树，解锁、温度、快捷按钮、色板选中态须由父级持有，才能在切页后保持原型表现。
+- **复杂装饰元素直接用 Canvas 复刻数学语义**：轮毂的 repeating-conic-gradient 用 sweepGradient 双色标硬边实现，光斑用等比缩放后的径向渐变绘制，比贴图更清晰且可跟随状态动画。
+
+### 仓库同步锚点（车控助手 v0.3.115）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 待回填 |
+| 更新通道产物（mbh） | `bridge-v0.3.115.apk`，sha256 `1A055D456292412DCA020CF7779FDEE2EFDEC5FFC0775D9B0AF8A4058BCD9859`，170,131,590 字节；传输后两端 sha256 一致 |
+| aapt 验证 | `versionCode=3115` / `versionName=0.3.115` |
+| 真机验收 | 待真机验收 |
+| 推送方式 | GitHub API 通道；只推送 main，不建标签、不触发仓库打包 |
+| 推送范围 | 见发布脚本 `tools/release/api_push_v030115.py` |
+
+---
+
 ## 2026-12-24 · 🎬 视频播放：屏幕方向设置与系统导航栏联动（v0.3.114）
 
 **节点意义**：v0.3.113 内置播放器上线后，按用户反馈补齐两项体验：屏幕方向可关闭自动旋转、播放页返回键/侧滑返回随时可用。

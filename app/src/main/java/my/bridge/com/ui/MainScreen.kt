@@ -398,6 +398,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
             if (my.bridge.com.player.PlayerUiState.showPage) {
                 my.bridge.com.player.PlayerPage()
             }
+            // 车控助手页（工具页「🚗 车控助手」宫格进入）：内嵌本地 HTML 原型，
+            // 首页 / 车辆状态 / 设置三页交互百分百复刻原型。
+            if (my.bridge.com.carcontrol.CarControlUiState.showPage) {
+                my.bridge.com.carcontrol.CarControlPage()
+            }
             // 退出提醒冒泡（内容区底部居中，自动 2 秒消失）。
             // v0.1.57 美化：品牌蓝图标圆徽 + 深色渐变胶囊 + 投影（用户要求美观，
             // 旧版是纯色块白字毫无设计感）
@@ -464,7 +469,9 @@ fun MainScreen(modifier: Modifier = Modifier) {
             my.bridge.com.aggmonitor.AggMonitorUiState.immersive
         // 黄历页（v0.3.088）自带底部 5 分区导航：打开时隐藏 APP 底部工具栏，避免双底栏。
         val huangliOpen = my.bridge.com.huangli.HuangliUiState.showPage
-        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen || BusUiState.showPage || playerOpen)) {
+        // 车控助手页自带底部导航（首页），打开时隐藏 APP 底部工具栏，避免双底栏。
+        val carControlOpen = my.bridge.com.carcontrol.CarControlUiState.showPage
+        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen || carControlOpen || BusUiState.showPage || playerOpen)) {
             BridgeBottomBar(
                 selected = selectedBottom,
                 unreadWechat = my.bridge.com.wechat.WechatState.state.unreadTotal,
