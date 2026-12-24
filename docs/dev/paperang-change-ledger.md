@@ -936,3 +936,8 @@ cp $S/PaperangPage.kt app/src/main/java/my/bridge/com/paperang/
 4. **保活真正生效：通过**。连接后停留 1 分钟以上再打印，绿灯保持常亮、不再报 Broken pipe（此条印证 §9.6 的保活标定结论）。
 
 至此喵喵机打印的连接稳定性（保活 / 断开回调 / 打印前重连 / 生命周期释放 / 进度弹窗复位）全部闭环，功能定档。
+
+### 10.7 仓库同步（v0.3.110 定档）
+
+- 本次定档把喵喵机从远程 v0.3.107 推到 v0.3.110，一次 API 提交 `e24d585f75e1447b76dca13ee23eac4f2c613373`（22 个文件）：喵喵机目录 4 个文件（含新增 `PaperangCommandExecutors.kt`）、PC 命令通道 5 个文件（`Command.kt` / `CommandModule.kt` / `command_catalog.py` / `docs/api/commands/README.md` / `paperang.md`）、版本号与更新清单 2 个、文档 3 个（本台账 / 使用文档 / CHANGELOG）、改前快照 6 个（v0.3.108 与 v0.3.110 各 3 个）、发布脚本 1 个。
+- 锚点回填提交（补 CHANGELOG 里 main 同步提交编号）：见 CHANGELOG「仓库同步锚点（喵喵机连接保持 v0.3.110）」。
