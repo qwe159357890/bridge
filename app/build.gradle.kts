@@ -281,8 +281,11 @@ android {
         //   整段丢失，导致自动连接/保活/电量刷新/退出释放资源全部失效（保活实际没跑、退出不断开蓝牙）；
         //   ② goHome() 漏了 sheet=null，打印完成自动回首页时进度弹窗不关闭、printed 被重置回 false、printStep 未复位，
         //   导致进度页卡在「走纸」不结束。恢复 DisposableEffect，并给 goHome 补 sheet=null 与 printStep/printDetail 复位。
-        versionCode = 3110
-        versionName = "0.3.110"
+        // v0.3.111：喵喵机对接 PC 端「常驻会话」升级（对接文档 v2）。原 paperang_connect/print 两条 connect-per-command
+        //   命令改为 paperang_open/status/print/close 四条：新建 PaperangSessionManager 跨命令持有常驻会话 + 每 10 秒保活
+        //   （queryBattery 打断打印机空闲超时）+ onDisconnect 断连复位；print 复用会话、断连自动重连、打印后不 close。
+        versionCode = 3111
+        versionName = "0.3.111"
 
         // 实时公交（v0.3.091）：高德 Key 默认内置，同时支持运行期在「实时公交 → 我的」覆盖。
         // Android 平台 Key 用于 3dmap 地图/搜索/定位 SDK（绑定包名 my.bridge.com + 调试签名 SHA-1）；

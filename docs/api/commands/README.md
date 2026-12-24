@@ -126,8 +126,10 @@
 
 | 命令 | 中文名 | 文档 |
 |---|---|---|
-| `paperang_connect` | 连接喵喵机 | [paperang.md#paperang_connect-连接喵喵机](paperang.md#paperang_connect-连接喵喵机) |
+| `paperang_open` | 打开并保活 | [paperang.md#paperang_open-打开并保活](paperang.md#paperang_open-打开并保活) |
+| `paperang_status` | 连接状态 | [paperang.md#paperang_status-连接状态](paperang.md#paperang_status-连接状态) |
 | `paperang_print` | 打印 | [paperang.md#paperang_print-打印](paperang.md#paperang_print-打印) |
+| `paperang_close` | 断开并停保活 | [paperang.md#paperang_close-断开并停保活](paperang.md#paperang_close-断开并停保活) |
 
 ---
 

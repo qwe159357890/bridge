@@ -24,6 +24,36 @@
 
 ---
 
+## 2026-12-24 · 🖨️ 喵喵机打印：对接 PC 端常驻会话（v0.3.111）
+
+**节点意义**：PC 端（wxhelper 项目）更新对接文档 v2，把喵喵机从「每次命令独立连接」升级为「常驻会话」。安卓端相应把 `paperang_connect`/`paperang_print` 两条命令重构为 `paperang_open`/`paperang_status`/`paperang_print`/`paperang_close` 四条，新增跨命令的常驻会话管理器。改动明细见 `docs/dev/paperang-change-ledger.md` §十一。
+
+**当时为什么坏**：connect-per-command 每次命令独立 `connect → probe → 用完即关`，带来两个问题——① 探测完就释放连接，打印机绿灯一直闪烁；② `probe()` 含 1.5 秒 A5 探测 + 多项查询，累计空闲可能踩中 P1S 的空闲超时（约 10~15 秒自动断开），导致「回执成功却不出纸」。
+
+**现在做了什么**：
+
+- **命令 2 条改 4 条**：`paperang_open`（连接+探测+保持+启动保活）、`paperang_status`（PC 每 10 秒轮询状态/电量）、`paperang_print`（复用会话、断连自动重连、不 close）、`paperang_close`（断开并停保活）；删除 `paperang_connect`。
+- **新增 `PaperangSessionManager` 单例**：跨命令持有常驻会话，`open` 幂等、每 10 秒 `queryBattery` 保活打断空闲超时（绿灯常亮）、`onDisconnect` 实时复位为 disconnected 并停保活；不后台无限重连，由打印/重新 open 触发。
+- **`PaperangSession` 零改动**：复用既有 connect/probe/queryBattery/printData/onDisconnect 能力。
+
+**关键经验沉淀**：
+
+- **连接的生命周期要和「使用节奏」对齐**：connect-per-command 适合一次性探测，但打印机有空闲超时，长驻场景必须由「谁需要保持」的一方周期保活，并让「状态显示」与「保活」分开（保活在手机端定时器、状态显示在 PC 端轮询），职责清晰才不会互相打架。
+- **跨命令共享的状态要落到单例管理器**：命令执行器是无状态的（每次命令新建），跨命令的连接/保活/断连状态必须抽到单例里，否则每个命令各建各的连接，永远「保持不住」。
+
+### 仓库同步锚点（喵喵机常驻会话 v0.3.111）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | （待回填） |
+| 更新通道产物（mbh） | `bridge-v0.3.111.apk`，sha256 `5D88BE3CCE02AE49129BC550EFF7695043BF0828E7FE48BFF0FC7B4CA7CB5B26`，167,421,662 字节；传输后两端 sha256 一致 |
+| aapt 验证 | `versionCode=3111` / `versionName=0.3.111` |
+| 真机/联调验收 | 待 PC 端配合联调（对接文档 §9.2 自测清单六项） |
+| 推送方式 | GitHub API 通道；只推送 main，不建标签、不触发仓库打包（沿用惯例） |
+| 推送范围 | 见发布脚本 `tools/release/api_push_v030111.py` |
+
+---
+
 ## 2026-12-24 · 🖨️ 喵喵机打印：连接保持与两个回归修复（v0.3.108→v0.3.110）
 
 **节点意义**：v0.3.107 编辑器定档后，接 PC 端命令通道（v0.3.108）时暴露连接保持不住的问题，v0.3.109 修连接、v0.3.110 修 v0.3.105 编辑器重写时埋下的两个回归。三条脉络在本里程碑收敛：命令通道、连接保持、生命周期与弹窗复位。改动明细见 `docs/dev/paperang-change-ledger.md` §八、§九、§十。

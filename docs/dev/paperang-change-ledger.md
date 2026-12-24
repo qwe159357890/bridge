@@ -941,3 +941,77 @@ cp $S/PaperangPage.kt app/src/main/java/my/bridge/com/paperang/
 
 - 本次定档把喵喵机从远程 v0.3.107 推到 v0.3.110，一次 API 提交 `e24d585f75e1447b76dca13ee23eac4f2c613373`（22 个文件）：喵喵机目录 4 个文件（含新增 `PaperangCommandExecutors.kt`）、PC 命令通道 5 个文件（`Command.kt` / `CommandModule.kt` / `command_catalog.py` / `docs/api/commands/README.md` / `paperang.md`）、版本号与更新清单 2 个、文档 3 个（本台账 / 使用文档 / CHANGELOG）、改前快照 6 个（v0.3.108 与 v0.3.110 各 3 个）、发布脚本 1 个。
 - 锚点回填提交（补 CHANGELOG 里 main 同步提交编号）：见 CHANGELOG「仓库同步锚点（喵喵机连接保持 v0.3.110）」。
+
+---
+
+## 十一、对接 PC 端「常驻会话」升级（v0.3.111，2026-12-24，改客户端+服务端）
+
+### 11.1 依据
+
+PC 端（wxhelper 项目）更新了对接文档 v2《喵喵打印机「常驻保活」对接文档》（`center-server/docs/喵喵打印机-给安卓作者的对接文档.md`），
+把喵喵机从「每次命令独立连接」（connect-per-command）升级为「常驻会话」（打开即连接并保活、关闭即断开）。
+
+### 11.2 现状问题与目标
+
+- **现状问题**：`paperang_connect` 探测完就释放，绿灯闪烁；`paperang_print` 的 `probe()` 含 1.5 秒 A5 探测 + 多项查询，
+  累计空闲可能踩中 P1S 的空闲超时（约 10~15 秒自动断开），导致「回执成功却不出纸」。
+- **目标**：PC 打开工具窗口 → 建立并**保持**连接 + 手机端每 10 秒保活（绿灯常亮）；期间 PC 每 10 秒轮询状态
+  实时显示绿灯/红灯/电量；打印复用已建立的连接（断连自动重连）；PC 关闭窗口 → 断开并停止保活。
+
+### 11.3 改动总览
+
+| 文件 | 改动 | 性质 |
+|---|---|---|
+| `server/app/core/command_catalog.py` | 删 `paperang_connect`、加 `paperang_open`/`paperang_status`/`paperang_close`、改 `paperang_print` 描述 | 追加+替换 |
+| `core/core-network/.../ws/Command.kt` | `PAPERANG_CONNECT` → `PAPERANG_OPEN`/`PAPERANG_STATUS`/`PAPERANG_CLOSE`（`PAPERANG_PRINT` 保留） | 替换 |
+| `app/.../paperang/PaperangSessionManager.kt` | **新建**：跨命令常驻会话单例 + 每 10 秒保活定时器 + `onDisconnect` 断连复位 | 新增 |
+| `app/.../paperang/PaperangCommandExecutors.kt` | `connect`/`print` → `open`/`status`/`print`/`close` 四方法；print 复用会话、断连自动重连、不 close | 重写 |
+| `app/.../di/CommandModule.kt` | 注册 4 条执行器 | 替换 |
+| `docs/api/commands/README.md` / `paperang.md` | 命令索引与实现文档同步为 4 条 | 替换 |
+
+`PaperangSession.kt` **无需改动**（`connect`/`probe`/`queryBattery`/`printData`/`close`/`isOpen`/`onDisconnect`/`setDensity`
+与设备信息字段已全部具备）。
+
+### 11.4 改前原文（逐字留档）
+
+复制到 `docs/dev/snapshots/paperang-v0.3.111/`：
+
+| 文件 | sha256 |
+|---|---|
+| `Command.kt` | `bbea97c1892df42e1e6333c17f40d96165d4c3c6b2c4e333511299385692c12f` |
+| `CommandModule.kt` | `1c444350e1612d913ec483669dd961708ba3acb0e79844311a446c43622ea2e3` |
+| `PaperangCommandExecutors.kt` | `e59263c78589822609b54f34241e1e8cf6e34a12e142f1c04659e8ec4c53283e` |
+| `command_catalog.py` | `e7fa3b2e166a6b6e4f378f3bed175b46cb17e9383a0e4a9642a3f4c7bcf93c0e` |
+| `paperang.md` | `cb2f4ca32325ef2acc248be388d5b30b1e26f374c0b6312c14318c3601622dc4` |
+| `README.md` | `05ed99053bff698717063928159469f879d75901d239de3539960d24fe391a74` |
+
+### 11.5 关键实现
+
+- **常驻会话**：`PaperangSessionManager` 单例跨命令持有 `PaperangSession`；`open` 幂等（已连接直接返回快照）、
+  先释放旧会话再重建；`status` 只读快照不主动查询；`print` 复用 `currentSession()`、断连自动 `open` 重建；`close` 释放。
+- **保活**：`open` 后启动每 10 秒 `queryBattery` 的协程定时器（`Dispatchers.IO`），打断打印机空闲超时并刷新电量缓存；
+  阻塞的 `queryBattery` 在锁外执行，避免长时间持锁。
+- **断连复位**：`PaperangSession.onDisconnect`（reader 线程）实时把状态置 `disconnected`、清电量、停保活；
+  不后台无限重连，由 `print` 或重新 `open` 触发重连。
+- **并发安全**：`synchronized(lock)` 串行化公开方法；命令执行器跑在 `BridgeWebSocketClient` 的 IO 协程，蓝牙阻塞调用直接写。
+
+### 11.6 回滚配方
+
+触发信号：PC 端 open 后绿灯仍闪烁、status 轮询报错、打印出现「先断后连」反复、close 后连接未释放。
+
+```bash
+S=docs/dev/snapshots/paperang-v0.3.111
+cp $S/Command.kt core/core-network/src/main/java/my/bridge/com/core/network/ws/Command.kt
+cp $S/CommandModule.kt app/src/main/java/my/bridge/com/di/CommandModule.kt
+cp $S/PaperangCommandExecutors.kt app/src/main/java/my/bridge/com/paperang/PaperangCommandExecutors.kt
+cp $S/command_catalog.py server/app/core/command_catalog.py
+cp $S/paperang.md docs/api/commands/paperang.md
+cp $S/README.md docs/api/commands/README.md
+rm app/src/main/java/my/bridge/com/paperang/PaperangSessionManager.kt
+# app/build.gradle.kts 改回 versionCode = 3110、versionName = "0.3.110"
+```
+
+### 11.7 待联调验证
+
+PC 端配合联调（对接文档 §9.2 自测清单）：① 打开工具 → 绿灯常亮、关闭 → 回闪烁；② 打印中途断电 → 10 秒内绿灯变红灯；
+③ 连上后连续打印多次不「先断后连」；④ 断开后直接打印能自动重连出纸；⑤ 浓度 55/75/95 有差异、份数 2 连出两张；⑥ 图片/二维码打印与预览一致。

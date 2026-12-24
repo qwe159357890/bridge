@@ -873,12 +873,15 @@ COMMANDS: list[dict[str, Any]] = [
          "读/写剪贴板（text 有值则写，否则读）",
          [_param("text", "写入内容", PARAM_TYPE_TEXT, placeholder="留空则读剪贴板")]),
 
-    # ---- 喵喵打印机（v0.3.107 基线新增：PC 排版 → 手机蓝牙打印 Paperang_P1S）----
-    _cmd("paperang_connect", "连接喵喵机", "paperang", "🖨️",
-         "连接附近喵喵打印机并探测设备信息（型号/协议/固件/序列号/电量），回执为 JSON",
+    # ---- 喵喵打印机（v0.3.107 基线；常驻会话升级：open/status/print/close）----
+    _cmd("paperang_open", "打开并保活", "paperang", "🖨️",
+         "连接附近喵喵打印机并保持常驻连接、启动每 10 秒保活；回执为设备信息 JSON（status=connected）",
+         []),
+    _cmd("paperang_status", "连接状态", "paperang", "📶",
+         "查询当前喵喵打印机连接状态与电量（PC 端每 10 秒轮询用）；回执 JSON 含 status/battery/device_name",
          []),
     _cmd("paperang_print", "打印", "paperang", "🖨️",
-         "打印一张已渲染的 384 点宽 1bpp 位图（base64），支持浓度与份数",
+         "复用常驻会话打印一张已渲染的 384 点宽 1bpp 位图（断连自动重连，打印后不关闭连接）",
          [_param("data", "位图数据", PARAM_TYPE_TEXTAREA, required=True,
                  placeholder="base64 编码的 1bpp 打印数据（每行 48 字节）",
                  description="PC 端已二值化：1=黑、最高位=最左像素，宽 384 点，每行 48 字节"),
@@ -888,6 +891,9 @@ COMMANDS: list[dict[str, Any]] = [
           _param("copies", "打印份数", PARAM_TYPE_NUMBER, default=1,
                  placeholder="1–20",
                  description="同一张位图连续打印的份数")]),
+    _cmd("paperang_close", "断开并停保活", "paperang", "⏹️",
+         "断开喵喵打印机连接并停止保活定时器（PC 端关闭工具窗口时调用）",
+         []),
 ]
 
 

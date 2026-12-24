@@ -165,9 +165,11 @@ data class Command(
         const val JIKONG_SET_CONFIG = "jikong_set_config"       // v0.2.104：同步仪表盘/单位/电费/折扣设置
         const val JIKONG_SET_PROXIMITY = "jikong_set_proximity" // v0.2.107：同步靠近自动连接开关
         const val JIKONG_DEMO_REFRESH = "jikong_demo_refresh"   // v0.2.105：远程刷新演示模拟数据
-        // ---- 喵喵打印机（v0.3.107 基线新增：PC 排版 → 手机蓝牙打印 Paperang_P1S）----
-        const val PAPERANG_CONNECT = "paperang_connect"
+        // ---- 喵喵打印机（v0.3.107 基线；常驻会话升级：open/status/print/close）----
+        const val PAPERANG_OPEN = "paperang_open"
+        const val PAPERANG_STATUS = "paperang_status"
         const val PAPERANG_PRINT = "paperang_print"
+        const val PAPERANG_CLOSE = "paperang_close"
 
         /** 从 command 消息的 data 解析；字段缺失返回 null。 */
         fun fromData(data: JsonObject?): Command? {

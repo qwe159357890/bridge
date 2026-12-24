@@ -1,9 +1,9 @@
 {
-    "version": "0.3.110",
-    "versionCode": 3110,
-    "sha256": "9EBB7EDCD380B9C6ED7246F74DBECBF39C4A634932B257C20E7A6B8E5A068D1B",
-    "size": 167421666,
-    "url": "/api/updates/bridge-v0.3.110.apk",
-    "notes": "修复两处回归：恢复页面进入/退出的生命周期（自动连接、保活、退出断开蓝牙释放资源）；修复打印完成自动回首页时进度弹窗卡在走纸不结束。",
-    "released_at": "2026-12-24T09:05:00+08:00"
+    "version": "0.3.111",
+    "versionCode": 3111,
+    "sha256": "5D88BE3CCE02AE49129BC550EFF7695043BF0828E7FE48BFF0FC7B4CA7CB5B26",
+    "size": 167421662,
+    "url": "/api/updates/bridge-v0.3.111.apk",
+    "notes": "喵喵机对接 PC 端常驻会话升级：paperang_connect/print 改为 paperang_open/status/print/close 四条命令；新建常驻会话管理器，打开即连接并每 10 秒保活、打印复用会话、关闭才断开。",
+    "released_at": "2026-12-24T10:20:00+08:00"
 }
