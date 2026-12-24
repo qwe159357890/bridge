@@ -22,11 +22,10 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 FILES = [
     "docs/CHANGELOG.md",
-    "docs/dev/paperang-change-ledger.md",
     "tools/release/api_push_v030110_anchor.py",
 ]
 
-MESSAGE = "回填喵喵机 v0.3.110 仓库同步锚点：补上 main 同步提交编号"
+MESSAGE = "补全喵喵机 v0.3.110 仓库同步锚点：写明锚点回填提交编号"
 
 
 # 调用 GitHub API（统一无代理，瞬时握手超时自动重试 3 次）
