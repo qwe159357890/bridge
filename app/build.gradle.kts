@@ -284,8 +284,10 @@ android {
         // v0.3.111：喵喵机对接 PC 端「常驻会话」升级（对接文档 v2）。原 paperang_connect/print 两条 connect-per-command
         //   命令改为 paperang_open/status/print/close 四条：新建 PaperangSessionManager 跨命令持有常驻会话 + 每 10 秒保活
         //   （queryBattery 打断打印机空闲超时）+ onDisconnect 断连复位；print 复用会话、断连自动重连、打印后不 close。
-        versionCode = 3111
-        versionName = "0.3.111"
+        // v0.3.112：修复 PC 端电量恒显示 3%。A5 电量应答参数域为 结果码(1)+长度(2B 小端)+值(2B 小端 1000)，
+        //   旧代码错把最后一个字节 0x03 当电量；按官方 Protocol_A5.parse 改为小端取值后除以 10，并跳过异步状态帧。
+        versionCode = 3112
+        versionName = "0.3.112"
 
         // 实时公交（v0.3.091）：高德 Key 默认内置，同时支持运行期在「实时公交 → 我的」覆盖。
         // Android 平台 Key 用于 3dmap 地图/搜索/定位 SDK（绑定包名 my.bridge.com + 调试签名 SHA-1）；

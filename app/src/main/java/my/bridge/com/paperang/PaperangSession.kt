@@ -491,8 +491,9 @@ class PaperangSession(private val log: (String) -> Unit) : Closeable {
 
     /**
      * 查询电量（Protocol_A5，命令 1,11）。返回整数电量（百分比），不应答返回 null。
-     * 依据：官方 App `Protocol_A5.getSystemDeviceBattery`，每次连上后查一次。
-     * 应答的整数是否为百分比尚未真机验证——见台账 §六。
+     * 依据：官方 App `Protocol_A5.getSystemDeviceBattery` + `Protocol_A5.parse`，
+     * 应答参数域 = 结果码(1) + 长度(2B 小端) + 值(长度字节、小端整数)，值除以 10 即百分比
+     * （真机原始值 1000 → 100%，见台账 §十一）。
      */
     fun queryBattery(): Int? {
         return if (protocol == "A5") {
@@ -502,27 +503,44 @@ class PaperangSession(private val log: (String) -> Unit) : Closeable {
         }
     }
 
+    // 查询电量（Protocol_A5 命令 1,11，跳过异步状态帧，按 2 字节小端值除以 10 得百分比）
     private fun queryBatteryA5(): Int? {
         send(PaperangProtocol.packA5Cmd(1, 11))
-        val f = recv(1500)
-        if (f == null) {
-            log("  电量查询：1500 毫秒内没有应答")
-            return null
+        val deadline = SystemClock.elapsedRealtime() + 1500L
+        while (true) {
+            val left = deadline - SystemClock.elapsedRealtime()
+            if (left <= 0) {
+                log("  电量查询：1500 毫秒内没有收到匹配应答")
+                return null
+            }
+            val f = recv(left) ?: return null
+            // 打印状态等异步帧（子命令 0x16~0x1B）会插在应答前，跳过继续等电量帧
+            if (f.head != 0xA5 || f.key != 11) {
+                log("  电量查询：跳过异步帧（帧头 ${hex(f.head)}、子命令 ${hex(f.key)}）")
+                continue
+            }
+            // 应答参数域 = 结果码(1) + 长度(2B 小端) + 值；结果码 1 为成功，其余视为失败
+            val p = f.payload
+            if (p.size < 4) {
+                log("  电量查询：应答过短（${PaperangProtocol.toHex(p)}）")
+                return null
+            }
+            val result = p[0].toInt() and 0xFF
+            if (result != 1) {
+                log("  电量查询：打印机返回失败码 $result（${PaperangProtocol.toHex(p)}）")
+                return null
+            }
+            val valueLen = (p[1].toInt() and 0xFF) or ((p[2].toInt() and 0xFF) shl 8)
+            if (valueLen <= 0 || p.size < 3 + valueLen) {
+                log("  电量查询：长度字段异常（$valueLen，原始 ${PaperangProtocol.toHex(p)}）")
+                return null
+            }
+            var raw = 0L
+            for (i in 0 until valueLen) raw = raw or ((p[3 + i].toLong() and 0xFF) shl (8 * i))
+            val percent = (raw / 10L).toInt().coerceIn(0, 100)
+            log("  电量查询：原始 ${PaperangProtocol.toHex(p)}，原始值 $raw，换算为 $percent%")
+            return percent
         }
-        if (f.head != 0xA5 || f.key != 11) {
-            log("  电量查询：应答不符（收到帧头 ${hex(f.head)}、子命令 ${hex(f.key)}）")
-            return null
-        }
-        // 应答数据域 = 结果码(1) + 长度(2B 小端) + 值；电量取结果码后的首个整数字节
-        val v = if (f.payload.size >= 4) {
-            f.payload[f.payload.size - 1].toInt() and 0xFF
-        } else if (f.payload.isNotEmpty()) {
-            f.payload[0].toInt() and 0xFF
-        } else {
-            null
-        }
-        log("  电量查询：原始 ${PaperangProtocol.toHex(f.payload)}，解读为 $v")
-        return v
     }
 
     /** 取下一帧完整应答（02 或 A5）；超时或连接断开返回 null。 */

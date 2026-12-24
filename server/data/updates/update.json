@@ -1,9 +1,9 @@
 {
-    "version": "0.3.111",
-    "versionCode": 3111,
-    "sha256": "5D88BE3CCE02AE49129BC550EFF7695043BF0828E7FE48BFF0FC7B4CA7CB5B26",
-    "size": 167421662,
-    "url": "/api/updates/bridge-v0.3.111.apk",
-    "notes": "喵喵机对接 PC 端常驻会话升级：paperang_connect/print 改为 paperang_open/status/print/close 四条命令；新建常驻会话管理器，打开即连接并每 10 秒保活、打印复用会话、关闭才断开。",
-    "released_at": "2026-12-24T10:20:00+08:00"
+    "version": "0.3.112",
+    "versionCode": 3112,
+    "sha256": "BBEF262AAAEE273AFA924A3F7967BEDA321EDF0419BB075038AE197A61457CE3",
+    "size": 167421666,
+    "url": "/api/updates/bridge-v0.3.112.apk",
+    "notes": "修复喵喵机 PC 端电量恒显示 3%：A5 电量应答改为按 2 字节小端取值后除以 10，并跳过打印状态等异步帧。",
+    "released_at": "2026-12-24T11:03:02+08:00"
 }
