@@ -45,7 +45,7 @@
 
 | 项 | 值 |
 |---|---|
-| main 同步提交 | 待回填 |
+| main 同步提交 | `92d7ad9c24e3ed860182250194dee543a2a9a768`（GitHub API 通道，6 个文件，一次提交） |
 | 更新通道产物（mbh） | `bridge-v0.3.112.apk`，sha256 `BBEF262AAAEE273AFA924A3F7967BEDA321EDF0419BB075038AE197A61457CE3`，167,421,666 字节；传输后两端 sha256 一致 |
 | aapt 验证 | `versionCode=3112` / `versionName=0.3.112` |
 | 真机/联调验收 | 待 PC 端实测电量显示 |
