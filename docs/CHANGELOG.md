@@ -51,7 +51,7 @@
 
 | 项 | 值 |
 |---|---|
-| main 同步提交 | （待推送后回填） |
+| main 同步提交 | `87c0bbda486ca02117b35d6cd42ca834d10ed48c`（GitHub API 通道，8 个文件，一次提交） |
 | 更新通道产物（mbh） | `bridge-v0.3.114.apk`，sha256 `AA6F2AB707A9B8241BF6DFDCEF61BEBA2C0AF763B12CA55E5D4B4BF059DD65F2`，167,766,302 字节；传输后两端 sha256 一致 |
 | aapt 验证 | `versionCode=3114` / `versionName=0.3.114` |
 | 真机验收 | 待真机验收（本机 adb 无连接设备） |
