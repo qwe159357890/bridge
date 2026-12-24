@@ -362,6 +362,13 @@ object CommandModule {
         Command.JIKONG_DEMO_REFRESH to CommandExecutor { command ->
             executeJikongDemoRefresh(command)
         },
+        // ---- 喵喵打印机（v0.3.107 基线新增）----
+        Command.PAPERANG_CONNECT to CommandExecutor { command ->
+            my.bridge.com.paperang.PaperangCommandExecutors.connect(context, command)
+        },
+        Command.PAPERANG_PRINT to CommandExecutor { command ->
+            my.bridge.com.paperang.PaperangCommandExecutors.print(context, command)
+        },
         // ---- 界面自动化增强（v0.2.40：委托 automation/commands 执行器）----
         Command.UI_LONG_CLICK to CommandExecutor { command ->
             my.bridge.com.automation.commands.UiCommandExecutors.longClick(command)

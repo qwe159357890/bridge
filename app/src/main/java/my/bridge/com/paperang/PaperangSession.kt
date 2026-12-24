@@ -127,6 +127,9 @@ class PaperangSession(private val log: (String) -> Unit) : Closeable {
     @Volatile
     private var eof = false
 
+    /** 连接被对端意外断开时回调（在 reader 线程上触发）。主动调用 [close] 不会触发。 */
+    var onDisconnect: (() -> Unit)? = null
+
     /** 当前是否保持连接。 */
     val isOpen: Boolean get() = out != null && !eof && !closed
 
@@ -136,6 +139,14 @@ class PaperangSession(private val log: (String) -> Unit) : Closeable {
 
     /** 当前使用的协议：`02` 或 `A5`。连接后、探测前按 `02` 处理。 */
     var protocol: String = "02"
+        private set
+
+    /** 探测到的序列号（Protocol_02 时由 GET_SN 填充）。 */
+    var serial: String = ""
+        private set
+
+    /** 探测到的固件版本（Protocol_02 时由 GET_VERSION 填充）。 */
+    var firmware: String = ""
         private set
 
     /** Protocol_02 的注册帧是否得到应答。 */
@@ -226,6 +237,8 @@ class PaperangSession(private val log: (String) -> Unit) : Closeable {
             } finally {
                 eof = true
                 inbox.offer(EOF)
+                // 不是我们主动 close 时，说明是对端断开（空闲超时、官方 App 抢占等），通知上层
+                if (!closed) onDisconnect?.invoke()
             }
         }, "paperang-reader").apply {
             isDaemon = true
@@ -310,7 +323,7 @@ class PaperangSession(private val log: (String) -> Unit) : Closeable {
         }
         if (registered) {
             log("③ 查序列号")
-            query02(P02.GET_SN)?.let { log("  序列号：${ascii(it)}") }
+            query02(P02.GET_SN)?.let { serial = ascii(it); log("  序列号：$serial") }
             log("④ 设浓度 ${PaperangProtocol.DENSITY}")
             query02(P02.SET_DENSITY, expect = P02.SET_DENSITY, params = byteArrayOf(PaperangProtocol.DENSITY.toByte()))
             log("⑤ 查机型")
@@ -318,7 +331,7 @@ class PaperangSession(private val log: (String) -> Unit) : Closeable {
             log("⑥ 查电量")
             query02(P02.GET_BATTERY)?.let { logRaw("电量", it) }
             log("⑦ 查固件版本")
-            query02(P02.GET_VERSION)?.let { log("  版本原始数据：${PaperangProtocol.toHex(it)}  文本：${ascii(it)}") }
+            query02(P02.GET_VERSION)?.let { firmware = ascii(it); log("  版本原始数据：${PaperangProtocol.toHex(it)}  文本：$firmware") }
             log("⑧ 查打印里程")
             query02(P02.GET_PRINTED_LINES)?.let { logRaw("里程", it) }
             log("⑨ 查是否空闲")
@@ -338,6 +351,19 @@ class PaperangSession(private val log: (String) -> Unit) : Closeable {
         query02(P02.GET_IDLE, waitMs = 2500)?.let { logRaw("空闲状态", it) }
         log(if (receivedAny) "打印机有回应，但不应答注册帧" else "打印机对查询命令也没有任何回应")
         return false
+    }
+
+    // 设置打印浓度
+    /**
+     * 设置打印浓度（仅 Protocol_02；A5 浓度机制不同，暂不处理）。
+     *
+     * 由 PC 端下发的浓度字节直接透传，PC 端浅/标准/深分别对应 55/75/95。
+     *
+     * @param density 浓度字节 0–255
+     */
+    fun setDensity(density: Int) {
+        if (protocol != "02") return
+        query02(P02.SET_DENSITY, expect = P02.SET_DENSITY, params = byteArrayOf(density.toByte()))
     }
 
     /**

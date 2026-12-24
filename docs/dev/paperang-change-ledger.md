@@ -727,3 +727,212 @@ cp $S/PaperangEditorTest.kt app/src/test/java/my/bridge/com/paperang/
 - 推送后核对时发现，前两次推送的提交说明误用了旧模板的文字（生成发布脚本时 `MESSAGE` 留下了新旧两行，取到了旧的一行）。两个提交都在 main 最末尾，没有标签、没有触发仓库打包，已用 `tools/release/api_push_v030107_fixmsg.py` 按原文件内容重做成说明正确的新提交（发布提交编号见上，锚点回填提交 `ded59f1af5ffd57f76780ea3144916d37e37c31c`）。
 - 核对结果：本地与远程逐文件比对（换行符归一化后），内容不同的文件为 0；远程没有的本地文件只剩 `app/src/main/jniLibs/arm64-v8a/librtcsdk.so`、`todolist.md` 和 `tools/release/` 下 48 个历史发布脚本，都不属于本次改动。
 - 以后用旧脚本模板生成新的发布脚本时，替换 `FILES` 和 `MESSAGE` 两个整段，生成后检查 `MESSAGE` 只有一行。
+
+---
+
+## 八、对接 PC 端喵喵打印机工具（2026-12-23，命令通道，未改版本号、未打包）
+
+**依据**：`center-server/docs/喵喵打印机-给安卓作者的对接文档.md`（版本基线 appClient 0.3.107）。
+PC 端排版后经安卓服务器下发 `paperang_connect` / `paperang_print` 两条命令，手机端用现有
+`PaperangSession` 蓝牙 SPP 打印。**服务端必须同步改**：`command_catalog.py` 是命令白名单
+（`ALLOWED_COMMANDS`）的单一事实来源，不加目录则 `POST /api/commands` 直接 400。
+
+### 8.1 改动总览
+
+| # | 文件 | 改动性质 | 风险 | 回滚方式 |
+|---|---|---|---|---|
+| 1 | `server/app/core/command_catalog.py` | 新增 `paperang` 类别 + 两条命令 | 低（纯追加） | 按 §8.2 改前锚点删除 |
+| 2 | `core/core-network/src/main/java/my/bridge/com/core/network/ws/Command.kt` | 新增两个常量 | 低（纯追加） | 删除两行常量与注释 |
+| 3 | `app/src/main/java/my/bridge/com/di/CommandModule.kt` | 注册两个执行器 | 低（纯追加） | 删除注册块 |
+| 4 | `app/src/main/java/my/bridge/com/paperang/PaperangSession.kt` | 新增 `serial`/`firmware` 字段、`setDensity`，`probe()` 两处日志改为赋值 | 低（追加 + 等价赋值） | 按 §8.2 改前原文还原 |
+| 5 | `app/src/main/java/my/bridge/com/paperang/PaperangCommandExecutors.kt` | 新增执行器文件 | 低 | 删除文件 |
+| 6 | `docs/api/commands/README.md` / `docs/api/commands/paperang.md` | 命令文档索引 + 实现文档 | 无 | 删除/还原 |
+
+### 8.2 改前原文（逐字固化）
+
+**`command_catalog.py` 类别末尾**：
+
+```python
+    _cat("jikong", "极空保护板", "🔋", "极空（JK BMS）保护板：BLE 连接、状态查询、远程控制"),
+]
+```
+
+**`command_catalog.py` 命令列表末尾**：
+
+```python
+    _cmd("ui_clipboard", "剪贴板", "ui", "📋",
+         "读/写剪贴板（text 有值则写，否则读）",
+         [_param("text", "写入内容", PARAM_TYPE_TEXT, placeholder="留空则读剪贴板")]),
+]
+```
+
+**`Command.kt` 极空常量末尾**：
+
+```kotlin
+        const val JIKONG_DEMO_REFRESH = "jikong_demo_refresh"   // v0.2.105：远程刷新演示模拟数据
+```
+
+**`CommandModule.kt` 极空注册末尾**：
+
+```kotlin
+        Command.JIKONG_DEMO_REFRESH to CommandExecutor { command ->
+            executeJikongDemoRefresh(command)
+        },
+```
+
+**`PaperangSession.kt` `probe()` 的 Protocol_02 分支（序列号/固件两处原为只记日志）**：
+
+```kotlin
+            log("③ 查序列号")
+            query02(P02.GET_SN)?.let { log("  序列号：${ascii(it)}") }
+            ...
+            log("⑦ 查固件版本")
+            query02(P02.GET_VERSION)?.let { log("  版本原始数据：${PaperangProtocol.toHex(it)}  文本：${ascii(it)}") }
+```
+
+### 8.3 改后回填
+
+| # | 文件 | 实际改动 |
+|---|---|---|
+| 1 | `command_catalog.py` | `CATEGORIES` 追加 `paperang`（🖨️）；`COMMANDS` 末尾追加 `paperang_connect`、`paperang_print`（参数 `data`/`density`/`copies`） |
+| 2 | `Command.kt` | 追加 `PAPERANG_CONNECT` / `PAPERANG_PRINT` |
+| 3 | `CommandModule.kt` | 极空注册之后追加两条，委托 `PaperangCommandExecutors.connect/print` |
+| 4 | `PaperangSession.kt` | 新增只读字段 `serial`/`firmware` 并在 `probe()` 的 Protocol_02 分支赋值；新增 `setDensity(density)`（仅 `02` 协议发 `SET_DENSITY`）；`probe()` 默认浓度 75 保留 |
+| 5 | `PaperangCommandExecutors.kt` | connect-per-command：连接 → `probe()` → 查电量/设浓度 → `printData` N 份 → 关闭；回执格式与对接文档 §五 一致 |
+| 6 | 命令文档 | `docs/api/commands/README.md` 增加 `paperang` 索引；新增 `docs/api/commands/paperang.md` |
+
+### 8.4 回滚配方
+
+触发信号：服务端 `/api/commands/meta` 异常、下发 `paperang_*` 报错、命令执行器编译失败。
+
+```bash
+rm app/src/main/java/my/bridge/com/paperang/PaperangCommandExecutors.kt
+rm docs/api/commands/paperang.md
+# 其余 4 个文件按 §8.2 改前原文删除追加块 / 还原赋值行
+```
+
+### 8.5 验证记录
+
+- 服务端：`python -c` 导入 `command_catalog` 校验 `paperang_connect`/`paperang_print` 在 `ALLOWED_COMMANDS` 中；已上传魔百盒并重启 `appclient:appclient-server`，`/api/commands/meta` 返回 `paperang` 类别与两条命令。
+- 客户端：`:app:compileDebugKotlin` 编译通过；`:app:testDebugUnitTest --tests my.bridge.com.paperang.*` 通过。
+- 打包发布（v0.3.108 / 3108）：
+  - aapt 验证：`versionCode=3108`、`versionName=0.3.108`。
+  - 更新通道产物（mbh）：`bridge-v0.3.108.apk`，sha256 `D0B033A12820755D937E2834D0976134675E6093D2B4A5A0DF881F44678BD360`，167,421,666 字节；传输后远端 sha256 一致。
+  - `update.json` 已同步（mbh + 仓库副本 `server/data/updates/update.json`），旧版 `bridge-v0.3.107.apk` 与 `update.json` 备份至 mbh `.bak/`。
+  - 服务重启后 `RUNNING`（pid 231131），命令目录校验正常。
+- 真机联调：**待进行**（手机检查更新到 0.3.108 后，由 PC 端下发验证）。
+
+---
+
+## 九、连接保持不住：打印 Broken pipe + 绿灯闪烁（v0.3.109，2026-12-24，改客户端代码）
+
+### 9.1 现象（用户反馈）
+
+1. 之前几个版本测试里，我们的工具已经能成功打印多次；现在进入页面显示「已连接」，**停留一段时间后再点打印，报「打印失败：Broken pipe」**。
+2. 对比官方 App：官方 App 连上后打印机**绿灯常亮**；我们的工具即使显示「已连接」，打印机**绿灯还是闪烁**。
+
+### 9.2 根因
+
+- 打印机的蓝牙 SPP 连接在**空闲一段时间后会被打印机端自动断开**（省电），断开后指示灯回到闪烁。
+- 手机端 `PaperangUi.link` 在 `connect()` 成功后置为 `"on"`，之后**不再随底层 socket 断开而更新**——「已连接」是过期的假状态。
+- `startPrint()` 只看 `ui.onConnected`（`link == "on"`），直接复用旧的 `session`，而底层 socket 已断开 → `o.write()` 抛 `IOException("Broken pipe")`。
+- **之前能打印、现在不行**的原因：之前是「连接后立即打印」（间隔短，未触发空闲超时）；现在连接后停留（编辑内容、浏览）才打印，超时断开。
+- 官方 App 绿灯常亮 = 它持续保活（或让连接不空闲超时），我们的工具 probe 完就没有数据交互（电量刷新默认 30s 一次，且用户可关）。
+
+### 9.3 改动
+
+| 文件 | 改动 |
+|---|---|
+| `PaperangSession.kt` | 新增 `onDisconnect` 回调字段；reader 线程 `finally` 里「非主动 close」时触发（区分对端断开与主动关闭） |
+| `PaperangUi.kt` | 新增保活定时器 `keepaliveSync()`（默认 10s 发一次 `queryBattery`，不更新界面）；接入断开回调 `handleDisconnect()` 把 `link` 复位；新增 `resetIfBroken()`（已连接但底层断开时复位）；`enter`/`shutdown`/`abortPrint` 管理保活定时器 |
+| `PaperangPage.kt` | `startPrint`/`printDiag` 打印前调用 `ui.resetIfBroken()`，已断则自动重连 |
+
+### 9.4 改前原文（逐字留档）
+
+复制到 `docs/dev/snapshots/paperang-v0.3.108/`：
+
+| 文件 | sha256 |
+|---|---|
+| `PaperangPage.kt` | `467d9e372896623a9f4dbb1b3c3618bb88f722bbab48cf2b50d6e2c48a6bf808` |
+| `PaperangSession.kt` | `0169f6b5337855c32a470490c81bbae6b88fad5dcf19947a8850af81c9361643` |
+| `PaperangUi.kt` | `7a16ae2e2a49cd7839579a8da625f5643d73e03e7184394c631d65600caf4e45` |
+
+版本注释的改前原文（`app/build.gradle.kts`）：v0.3.108，`versionCode = 3108`、`versionName = "0.3.108"`。
+
+### 9.5 回滚配方
+
+触发信号：保活导致打印机异常、连接频繁断开、电量查询报错刷屏。
+
+```bash
+S=docs/dev/snapshots/paperang-v0.3.108
+cp $S/PaperangSession.kt $S/PaperangUi.kt $S/PaperangPage.kt app/src/main/java/my/bridge/com/paperang/
+# app/build.gradle.kts 改回 versionCode = 3108、versionName = "0.3.108" 及原注释
+```
+
+### 9.6 真机验证结论（已通过，2026-12-24）
+
+用户真机验证（v0.3.109 连同 v0.3.110 一起验收，见 §10.6）：
+
+- **保活间隔标定：通过**。`keepaliveSec = 10` 无需调整——连接后停留 1 分钟以上再打印，绿灯保持常亮、不再报 Broken pipe。说明每 10 秒发一次查询足以打断打印机的空闲超时，且未观察到对打印机的明显打扰。
+- **打印前重连：通过**。`resetIfBroken()` 生效，已断开的连接在打印前被自动重连。
+- **断开回调：通过**。`onDisconnect` 生效，底层断开能被上层感知（界面状态复位，不再出现「显示已连接实则已断」的假连接）。
+
+> 注：v0.3.109 单独验收时，因 §十 发现的「生命周期接入丢失」回归，保活定时器其实并未真正运行；§10.6 里补回生命周期后，绿灯常亮才是保活真正生效的标志。两者结论合并记录于此。
+
+---
+
+## 十、v0.3.105 埋下的两个回归修复（v0.3.110，2026-12-24）
+
+### 10.1 现象（用户反馈）
+
+1. 打印完成（打印机已出纸）但进度弹窗**卡在「走纸」步骤**不结束。
+2. 用户追问保活生命周期：退出喵喵机工具页后是否还保活、是否释放资源、是否断开蓝牙。
+
+### 10.2 根因（都是 v0.3.105 编辑器重写时埋下的回归）
+
+1. **生命周期接入整段丢失**：v0.3.104 及以前 `PaperangPage.kt` 里有
+   `DisposableEffect(Unit) { ui.enter(); onDispose { ui.shutdown() } }`，v0.3.105 重写时被删掉。
+   后果：`enter()`/`shutdown()` 谁都没调用 → 自动连接（`autoConnect`）失效、保活定时器不启动（**v0.3.109 的保活修复因此被架空**）、电量定时刷新失效、**退出页面不释放资源、不断开蓝牙**（session 泄漏）。
+2. **`goHome()` 漏了 `sheet = null`**，且 `printed` 被重置回 `false`、`printStep` 未复位：
+   打印完成 2 秒后自动 `goHome()` 回首页，但进度弹窗 `sheet` 仍为 `"prog"`，`printed=false` + `printStep=2` →
+   弹窗继续显示「正在打印 · 走纸 ○ 进行中」，卡死在这一步。
+
+### 10.3 改动
+
+| 文件 | 改动 |
+|---|---|
+| `PaperangPage.kt` | ① 恢复 `DisposableEffect(Unit) { ui.enter(); onDispose { ui.shutdown() } }`；② `goHome()` 补 `sheet = null` 与 `printStep = 0`、`printDetail = ""` 复位 |
+
+### 10.4 改前原文（v0.3.109 状态）
+
+v0.3.109 的 `PaperangPage.kt` 相对 v0.3.108 快照只多两处 `ui.resetIfBroken()`（见 §9.3）；本次 v0.3.110 改前即该状态。
+v0.3.110 改后三文件快照在 `docs/dev/snapshots/paperang-v0.3.110/`：
+
+| 文件 | sha256 |
+|---|---|
+| `PaperangPage.kt` | `2f28b5f3fdccf30d6c1b47370cb7c616999fe70de0c81d353dbde78000f5c9d9` |
+| `PaperangSession.kt` | `6313f67135dc2141d09667e73b726728883021725f120a40e7278c5f76d17c64` |
+| `PaperangUi.kt` | `83dbe68bc1016d18df7959f9cb9c9f320cb5657a90bee8672b2632d8f04090c2` |
+
+### 10.5 回滚配方
+
+触发信号：进页面不自动连接、退出后仍占着蓝牙、打印完成弹窗异常。
+
+```bash
+# 回滚到 v0.3.109 状态（保留 §九 的保活/重连修复，去掉 §十 的两处恢复）
+S=docs/dev/snapshots/paperang-v0.3.108
+cp $S/PaperangPage.kt app/src/main/java/my/bridge/com/paperang/
+# 再手动加回 §9.3 的两处 ui.resetIfBroken()
+# app/build.gradle.kts 改回 versionCode = 3109、versionName = "0.3.109"
+```
+
+### 10.6 真机验证结论（已通过，2026-12-24）
+
+用户真机验证（v0.3.110），四条全部通过：
+
+1. **进页面自动连接：通过**。恢复 `DisposableEffect { ui.enter(); onDispose { ui.shutdown() } }` 后，`autoConnect` 生效，进入页面无需手点「连接」。
+2. **打印完成进度弹窗自动关闭：通过**。`goHome()` 补 `sheet = null` 后，打印完成约 2 秒自动回首页，不再卡「走纸」。
+3. **退出页面释放蓝牙：通过**。退出喵喵机工具页后打印机绿灯回到闪烁（说明蓝牙连接已释放、资源已回收）；重新进入能正常重连。
+4. **保活真正生效：通过**。连接后停留 1 分钟以上再打印，绿灯保持常亮、不再报 Broken pipe（此条印证 §9.6 的保活标定结论）。
+
+至此喵喵机打印的连接稳定性（保活 / 断开回调 / 打印前重连 / 生命周期释放 / 进度弹窗复位）全部闭环，功能定档。

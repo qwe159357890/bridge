@@ -271,8 +271,18 @@ android {
         //   现改为：① 内容块与文档全部只读，所有修改经 PaperangEditor 的事件生成新文档；② 纸张上每块内容
         //   是独立元素，点哪块选哪块；③ 底部面板随选中内容变化，文字与样式同屏、改完即显示，不再弹窗；
         //   ④ 清单每项有勾选框；⑤ 新增撤销/重做、复制；⑥ 本机存储格式不变，旧模板、草稿、记录照常读取。
-        versionCode = 3107
-        versionName = "0.3.107"
+        // v0.3.108：对接 PC 端喵喵打印机工具的命令通道，新增 paperang_connect / paperang_print 两条命令
+        //   （PC 排版渲染 1bpp 位图 → 安卓服务器下发 → 手机蓝牙 SPP 打印），服务端命令目录同步新增 paperang 类别。
+        // v0.3.109：喵喵机连接保持不住修复。现象：连接后停留再打印报 Broken pipe、绿灯闪烁（官方 App 绿灯常亮）。
+        //   根因：打印机 SPP 空闲超时自动断开，而 UI「已连接」状态不随底层断开更新，打印直接写已断 socket。
+        //   修复：① PaperangSession 增加 onDisconnect 回调；② PaperangUi 增加保活定时器（默认 10s 发查询）+
+        //   断开回调复位 + resetIfBroken()；③ PaperangPage 打印前 resetIfBroken()，已断则自动重连。
+        // v0.3.110：修复两处 v0.3.105 编辑器重写埋下的回归。① DisposableEffect { ui.enter(); onDispose { ui.shutdown() } }
+        //   整段丢失，导致自动连接/保活/电量刷新/退出释放资源全部失效（保活实际没跑、退出不断开蓝牙）；
+        //   ② goHome() 漏了 sheet=null，打印完成自动回首页时进度弹窗不关闭、printed 被重置回 false、printStep 未复位，
+        //   导致进度页卡在「走纸」不结束。恢复 DisposableEffect，并给 goHome 补 sheet=null 与 printStep/printDetail 复位。
+        versionCode = 3110
+        versionName = "0.3.110"
 
         // 实时公交（v0.3.091）：高德 Key 默认内置，同时支持运行期在「实时公交 → 我的」覆盖。
         // Android 平台 Key 用于 3dmap 地图/搜索/定位 SDK（绑定包名 my.bridge.com + 调试签名 SHA-1）；

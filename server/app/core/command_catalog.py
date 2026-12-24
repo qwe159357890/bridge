@@ -100,6 +100,7 @@ CATEGORIES: list[dict[str, Any]] = [
     _cat("system", "系统", "⚙️", "诊断日志、重启、锁屏等系统级命令"),
     _cat("ui", "界面自动化", "🖱️", "读取屏幕控件、模拟点击/输入/手势（基于无障碍服务，对标 autox）"),
     _cat("jikong", "极空保护板", "🔋", "极空（JK BMS）保护板：BLE 连接、状态查询、远程控制"),
+    _cat("paperang", "喵喵打印机", "🖨️", "喵喵机（Paperang_P1S）：PC 排版 → 手机蓝牙打印"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -871,6 +872,22 @@ COMMANDS: list[dict[str, Any]] = [
     _cmd("ui_clipboard", "剪贴板", "ui", "📋",
          "读/写剪贴板（text 有值则写，否则读）",
          [_param("text", "写入内容", PARAM_TYPE_TEXT, placeholder="留空则读剪贴板")]),
+
+    # ---- 喵喵打印机（v0.3.107 基线新增：PC 排版 → 手机蓝牙打印 Paperang_P1S）----
+    _cmd("paperang_connect", "连接喵喵机", "paperang", "🖨️",
+         "连接附近喵喵打印机并探测设备信息（型号/协议/固件/序列号/电量），回执为 JSON",
+         []),
+    _cmd("paperang_print", "打印", "paperang", "🖨️",
+         "打印一张已渲染的 384 点宽 1bpp 位图（base64），支持浓度与份数",
+         [_param("data", "位图数据", PARAM_TYPE_TEXTAREA, required=True,
+                 placeholder="base64 编码的 1bpp 打印数据（每行 48 字节）",
+                 description="PC 端已二值化：1=黑、最高位=最左像素，宽 384 点，每行 48 字节"),
+          _param("density", "打印浓度", PARAM_TYPE_NUMBER, default=75,
+                 placeholder="55 / 75 / 95",
+                 description="浓度字节 0–255；PC 端浅/标准/深分别下发 55/75/95"),
+          _param("copies", "打印份数", PARAM_TYPE_NUMBER, default=1,
+                 placeholder="1–20",
+                 description="同一张位图连续打印的份数")]),
 ]
 
 

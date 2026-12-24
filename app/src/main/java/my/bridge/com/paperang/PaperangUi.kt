@@ -24,6 +24,15 @@ import timber.log.Timber
  */
 class PaperangUi(val context: Context, val memory: PaperangMemory) {
 
+    /**
+     * 保活间隔（秒）：每隔这么久给打印机发一条轻量查询，防止它在空闲一段时间后自动断开
+     * （断开后指示灯回到闪烁、打印时报 Broken pipe）。官方 App 连上后绿灯常亮就是靠持续保活。
+     *
+     * 这个值是保守估计，还没有在真机上标定：如果真机上绿灯仍然会闪、打印仍偶发 Broken pipe，
+     * 把它调小（例如 5）；如果对打印机打扰明显，可以调大。
+     */
+    private val keepaliveSec = 10L
+
     /** 连接状态：idle 未连接 / connecting 连接中 / on 已连接 / fail 连接失败。 */
     var link by mutableStateOf("idle")
         private set
@@ -58,6 +67,8 @@ class PaperangUi(val context: Context, val memory: PaperangMemory) {
 
     private var timerJob: Job? = null
 
+    private var keepaliveJob: Job? = null
+
     private val scope = CoroutineScope(Dispatchers.Default)
 
     var session: PaperangSession? = null
@@ -73,10 +84,11 @@ class PaperangUi(val context: Context, val memory: PaperangMemory) {
         Build.VERSION.SDK_INT < 31 ||
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
-    /** 进入工具页面：按设置自动连接，并启动电量刷新。 */
+    /** 进入工具页面：按设置自动连接，并启动电量刷新与保活。 */
     fun enter() {
         warned = -1
         timerSync()
+        keepaliveSync()
         if (memory.state.value.settings.autoConnect) {
             connect()
         }
@@ -87,6 +99,8 @@ class PaperangUi(val context: Context, val memory: PaperangMemory) {
         linkSeq++
         timerJob?.cancel()
         timerJob = null
+        keepaliveJob?.cancel()
+        keepaliveJob = null
         printing = false
         busy = false
         link = "idle"
@@ -111,6 +125,7 @@ class PaperangUi(val context: Context, val memory: PaperangMemory) {
                         return@withContext false
                     }
                     if (!s.connect(adapter)) return@withContext false
+                    s.onDisconnect = { handleDisconnect(s) }
                     val probed = s.probe()
                     session = s
                     probed
@@ -187,6 +202,8 @@ class PaperangUi(val context: Context, val memory: PaperangMemory) {
         linkSeq++
         timerJob?.cancel()
         timerJob = null
+        keepaliveJob?.cancel()
+        keepaliveJob = null
         session?.let { try { it.close() } catch (_: Exception) {} }
         session = null
         link = "fail"
@@ -204,6 +221,50 @@ class PaperangUi(val context: Context, val memory: PaperangMemory) {
                 delay(interval * 1000L)
                 pollBattery()
             }
+        }
+    }
+
+    /**
+     * 保活定时器：每隔 [keepaliveSec] 秒给打印机发一条轻量查询，防止它空闲超时断开。
+     * 只在「已连接且未打印」时发；结果不更新界面（电量刷新走 [timerSync]），纯粹是让连接保持活跃。
+     */
+    private fun keepaliveSync() {
+        keepaliveJob?.cancel()
+        keepaliveJob = scope.launch {
+            while (isActive) {
+                delay(keepaliveSec * 1000L)
+                if (link != "on" || printing) continue
+                val s = session ?: continue
+                try {
+                    withContext(Dispatchers.IO) { s.queryBattery() }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // 保活失败通常说明连接已断，断开回调会负责把状态复位
+                }
+            }
+        }
+    }
+
+    /**
+     * 打印前调用：界面显示「已连接」，但底层 socket 其实已经断开（打印机空闲超时）时，
+     * 把状态复位成「未连接」，这样 [startPrint] 会重新连接，而不是拿一个已断的会话去写导致 Broken pipe。
+     */
+    fun resetIfBroken() {
+        if (link == "on" && session?.isOpen != true) {
+            session?.let { try { it.close() } catch (_: Exception) {} }
+            session = null
+            link = "idle"
+            battery = null
+        }
+    }
+
+    /** 对端意外断开（reader 线程回调）：把界面状态从「已连接」改回「未连接」。 */
+    private fun handleDisconnect(s: PaperangSession) {
+        if (session === s && link == "on") {
+            link = "idle"
+            battery = null
+            append("打印机连接已断开（空闲超时或被抢占）")
         }
     }
 

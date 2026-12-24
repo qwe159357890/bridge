@@ -122,6 +122,13 @@
 | `jikong_balance` | 极空均衡控制 | [jikong.md#jikong_balance-极空均衡控制](jikong.md#jikong_balance-极空均衡控制) |
 | `jikong_write_param` | 极空写参数 | [jikong.md#jikong_write_param-极空写参数](jikong.md#jikong_write_param-极空写参数) |
 
+## 🖨️ paperang（喵喵打印机）→ [paperang.md](paperang.md)
+
+| 命令 | 中文名 | 文档 |
+|---|---|---|
+| `paperang_connect` | 连接喵喵机 | [paperang.md#paperang_connect-连接喵喵机](paperang.md#paperang_connect-连接喵喵机) |
+| `paperang_print` | 打印 | [paperang.md#paperang_print-打印](paperang.md#paperang_print-打印) |
+
 ---
 
 ## 维护规则

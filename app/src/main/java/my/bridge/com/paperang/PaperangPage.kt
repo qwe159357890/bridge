@@ -150,6 +150,13 @@ fun PaperangPage() {
     val memory = remember { PaperangMemory(context.applicationContext) }
     val ui = remember { PaperangUi(context.applicationContext, memory) }
 
+    // 进入页面自动连接、开始电量刷新与保活；离开页面断开并停止刷新、释放资源。
+    // （v0.3.105 编辑器重写时整段丢失，v0.3.109 恢复：此前自动连接/保活/电量刷新/退出释放全部失效）
+    DisposableEffect(Unit) {
+        ui.enter()
+        onDispose { ui.shutdown() }
+    }
+
     // 页面视图：home / editor / settings
     var view by remember { mutableStateOf("home") }
     // 当前编辑的内容来自哪里：kind = new/tpl/hist；key 或 id
@@ -225,7 +232,8 @@ fun PaperangPage() {
         // 离开前把还没来得及保存的内容存下来
         ed?.current?.doc?.let { store(it) }
         editor = null; ctxKind = null; ctxKey = null
-        copies = 1; job = null; printing = false; printed = false
+        copies = 1; job = null; printing = false; printed = false; printStep = 0; printDetail = ""
+        sheet = null
         view = "home"
     }
 
@@ -243,6 +251,7 @@ fun PaperangPage() {
                 ui.onPrintStarted()
                 printing = true; printed = false; printStep = 0
                 sheet = "prog"
+                ui.resetIfBroken()
                 if (!ui.onConnected) {
                     ui.connect()
                     var waited = 0
@@ -289,7 +298,8 @@ fun PaperangPage() {
                 ui.abortPrint()
             }
             try {
-                // 1. 连接
+                // 1. 连接（界面显示已连接但底层已断时，先复位再重连）
+                ui.resetIfBroken()
                 if (!ui.onConnected) {
                     ui.connect()
                     // 等待连接（最多约 12 秒）
