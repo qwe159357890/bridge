@@ -181,6 +181,24 @@
             </intent-filter>
         </activity>
 
+        <!-- 内置视频播放器外部入口（工具页「视频播放」/ 默认播放器）：
+             承接系统 ACTION_VIEW + video/*。独立于主界面，不经过首次配置引导页与无界面锁；
+             用户从文件管理器/相册打开视频并选「始终」后，Bridge 即可作为默认播放器。 -->
+        <activity
+            android:name="my.bridge.com.player.PlayerActivity"
+            android:exported="true"
+            android:label="@string/player_default_label"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|density|locale|layoutDirection"
+            android:theme="@style/Theme.Bridge">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+
         <!-- 保活：常驻前台服务 -->
         <service
             android:name="my.bridge.com.keepalive.KeepAliveService"

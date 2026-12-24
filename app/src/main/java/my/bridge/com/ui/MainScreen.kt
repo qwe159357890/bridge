@@ -258,6 +258,9 @@ fun MainScreen(modifier: Modifier = Modifier) {
     // 竖屏正常状态优先使用启动时缓存的真实竖屏 inset，避免横屏隐藏系统栏后 Compose 残留
     // 横屏方向的导航栏 inset（表现为右侧白边 + 底部工具栏与系统导航栏重叠）。
     val fullscreenPlayer = my.bridge.com.aggmonitor.AggMonitorUiState.fullscreenLandscape
+    // 视频播放工具页采用参考项目的边缘到边缘全屏布局：页内自行处理状态栏/导航栏 inset，
+    // 这样播放页隐藏系统栏时可铺满整块屏幕，不会在顶部/底部残留主界面缓存的系统栏白边。
+    val playerOpen = my.bridge.com.player.PlayerUiState.showPage
     val isPortrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     val density = LocalDensity.current.density
     val cachedTopPx = my.bridge.com.aggmonitor.AggMonitorUiState.portraitTopInsetPx
@@ -266,7 +269,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
         .fillMaxSize()
         .then(
             when {
-                fullscreenPlayer -> Modifier
+                fullscreenPlayer || playerOpen -> Modifier
                 isPortrait && cachedTopPx > 0 && cachedBottomPx > 0 -> Modifier.padding(
                     top = (cachedTopPx / density).dp,
                     bottom = (cachedBottomPx / density).dp,
@@ -390,6 +393,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
             if (my.bridge.com.paperang.PaperangUiState.showPage) {
                 my.bridge.com.paperang.PaperangPage()
             }
+            // 视频播放工具页（工具页「🎬 视频播放」宫格进入）：内置于 Bridge 的媒体库 +
+            // 播放页，界面与交互借鉴 MyPurePlayer；全屏覆盖并自带底部四标签导航。
+            if (my.bridge.com.player.PlayerUiState.showPage) {
+                my.bridge.com.player.PlayerPage()
+            }
             // 退出提醒冒泡（内容区底部居中，自动 2 秒消失）。
             // v0.1.57 美化：品牌蓝图标圆徽 + 深色渐变胶囊 + 投影（用户要求美观，
             // 旧版是纯色块白字毫无设计感）
@@ -456,7 +464,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
             my.bridge.com.aggmonitor.AggMonitorUiState.immersive
         // 黄历页（v0.3.088）自带底部 5 分区导航：打开时隐藏 APP 底部工具栏，避免双底栏。
         val huangliOpen = my.bridge.com.huangli.HuangliUiState.showPage
-        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen || BusUiState.showPage)) {
+        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen || BusUiState.showPage || playerOpen)) {
             BridgeBottomBar(
                 selected = selectedBottom,
                 unreadWechat = my.bridge.com.wechat.WechatState.state.unreadTotal,

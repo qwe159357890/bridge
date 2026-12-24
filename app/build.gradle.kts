@@ -286,8 +286,11 @@ android {
         //   （queryBattery 打断打印机空闲超时）+ onDisconnect 断连复位；print 复用会话、断连自动重连、打印后不 close。
         // v0.3.112：修复 PC 端电量恒显示 3%。A5 电量应答参数域为 结果码(1)+长度(2B 小端)+值(2B 小端 1000)，
         //   旧代码错把最后一个字节 0x03 当电量；按官方 Protocol_A5.parse 改为小端取值后除以 10，并跳过异步状态帧。
-        versionCode = 3112
-        versionName = "0.3.112"
+        // v0.3.113：工具页新增「🎬 视频播放」内置播放器（单 APK，无需安装独立应用）：借鉴 MyPurePlayer
+        //   的浅色玻璃界面、播放状态机与交互，四标签页（本地/网络/播放/更多）+ 手势播放页 + 队列/历史/设置；
+        //   新增导出 PlayerActivity 承接系统 ACTION_VIEW 视频请求，用户选「始终」即可作为默认播放器。
+        versionCode = 3113
+        versionName = "0.3.113"
 
         // 实时公交（v0.3.091）：高德 Key 默认内置，同时支持运行期在「实时公交 → 我的」覆盖。
         // Android 平台 Key 用于 3dmap 地图/搜索/定位 SDK（绑定包名 my.bridge.com + 调试签名 SHA-1）；

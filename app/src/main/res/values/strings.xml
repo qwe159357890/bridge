@@ -12,4 +12,7 @@
     <!-- Bridge 通知监听：通知域自动化 -->
     <string name="bridge_notification_label">Bridge 通知读取</string>
 
+    <!-- 内置视频播放器：系统「打开方式」中显示的默认播放器名称 -->
+    <string name="player_default_label">Bridge 播放器</string>
+
 </resources>

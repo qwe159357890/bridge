@@ -132,6 +132,8 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                             "实时公交" -> BusUiState.open()
                             // 「喵喵机打印」宫格 → 喵喵机打印页（v0.3.096，Paperang_P1S，Protocol_02 + 蓝牙串口）
                             "喵喵机打印" -> PaperangUiState.showPage = true
+                            // 「视频播放」宫格 → 内置播放器页（本地视频 + 串流 + 字幕 + 默认播放器入口）
+                            "视频播放" -> my.bridge.com.player.PlayerUiState.showPage = true
                             else -> Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -156,6 +158,7 @@ private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("🌦️", "天气预报"),
     ToolPlaceholder("📜", "黄历"),
     ToolPlaceholder("🚌", "实时公交"),
+    ToolPlaceholder("🎬", "视频播放"),
     ToolPlaceholder("🖨️", "喵喵机打印"),
     ToolPlaceholder("🧮", "计算器"),
     ToolPlaceholder("📝", "记事本"),

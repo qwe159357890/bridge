@@ -1,9 +1,9 @@
 {
-    "version": "0.3.112",
-    "versionCode": 3112,
-    "sha256": "BBEF262AAAEE273AFA924A3F7967BEDA321EDF0419BB075038AE197A61457CE3",
-    "size": 167421666,
-    "url": "/api/updates/bridge-v0.3.112.apk",
-    "notes": "修复喵喵机 PC 端电量恒显示 3%：A5 电量应答改为按 2 字节小端取值后除以 10，并跳过打印状态等异步帧。",
-    "released_at": "2026-12-24T11:03:02+08:00"
+    "version": "0.3.113",
+    "versionCode": 3113,
+    "sha256": "0FC453DFD296899CB8D2D76257A1192D37D3C08C8DB2A814CD53676A14EA77D3",
+    "size": 167766302,
+    "url": "/api/updates/bridge-v0.3.113.apk",
+    "notes": "新增内置视频播放器工具（工具页「🎬 视频播放」）：单 APK 内置本地视频、串流、字幕、播放队列、观看历史、手势控制与默认播放器入口；界面、播放逻辑与交互借鉴 MyPurePlayer。",
+    "released_at": "2026-12-24T12:57:54+08:00"
 }
