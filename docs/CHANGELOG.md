@@ -52,11 +52,12 @@
 | 项 | 值 |
 |---|---|
 | main 同步提交 | `87c0bbda486ca02117b35d6cd42ca834d10ed48c`（GitHub API 通道，8 个文件，一次提交） |
+| 发布标签 | `v0.3.114` 指向锚点回填提交 `fe82d057784f7c669c4e99b115868f85359ee9a2`；仓库自动打包流水线运行 `51525563025` 结论为成功，Release 产物 `app-debug.apk`（147,466,430 字节，sha256 `E55DA696DA5EAF6787D0C6C674C1C9660F249FAE64ED20D348BE2943DC086561`），aapt 复核 `versionCode=3114` / `versionName=0.3.114` |
 | 更新通道产物（mbh） | `bridge-v0.3.114.apk`，sha256 `AA6F2AB707A9B8241BF6DFDCEF61BEBA2C0AF763B12CA55E5D4B4BF059DD65F2`，167,766,302 字节；传输后两端 sha256 一致 |
 | aapt 验证 | `versionCode=3114` / `versionName=0.3.114` |
 | 真机验收 | 待真机验收（本机 adb 无连接设备） |
-| 推送方式 | GitHub API 通道；只推送 main，不建标签、不触发仓库打包（沿用 v0.3.086 到 v0.3.113 惯例） |
-| 推送范围 | 见发布脚本 `tools/release/api_push_v030114.py` |
+| 推送方式 | GitHub API 通道；代码与锚点只推送 main，后续按用户指令创建 `v0.3.114` 标签并触发仓库打包（流水线运行 `51525563025` 成功，Release 已发布） |
+| 推送范围 | 见发布脚本 `tools/release/api_push_v030114.py`、`tools/release/api_push_v030114_tag.py` |
 
 ---
 
