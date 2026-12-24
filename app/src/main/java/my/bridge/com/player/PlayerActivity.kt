@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.core.view.WindowCompat
 import my.bridge.com.core.common.DiagLog
 import java.util.Locale
 
@@ -36,6 +37,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         PlayerPlayback.init(applicationContext)
         handleViewIntent(intent)
         setContent {

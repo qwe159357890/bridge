@@ -1716,6 +1716,16 @@ private fun PlayerSettingsPage(onBack: () -> Unit) {
                         PlayerStore.updateSettings { it.copy(playMode = next) }
                     },
                 )
+                SettingsDivider()
+                SettingCycleRow(
+                    title = "屏幕方向",
+                    subtitle = "自动随视频 / 跟随系统 / 竖屏 / 横屏，点击循环切换",
+                    value = PlayerOrientModes.label(settings.orientationMode),
+                    onClick = {
+                        val next = (settings.orientationMode + 1) % 4
+                        PlayerStore.updateSettings { it.copy(orientationMode = next) }
+                    },
+                )
             }
             SettingsLabel("外观与本地列表")
             PlayerGlassCard(Modifier.fillMaxWidth()) {

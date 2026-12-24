@@ -125,6 +125,7 @@ data class PlayerHistoryEntry(
  * @param rememberProgress 是否记忆上次播放进度
  * @param autoNext 播完当前视频后自动播放队列下一集
  * @param playMode 播放顺序：0 顺序 / 1 列表循环 / 2 单曲循环 / 3 随机
+ * @param orientationMode 屏幕方向：0 自动随视频 / 1 跟随系统 / 2 始终竖屏 / 3 始终横屏
  * @param gridMode 本地视频默认以宫格还是列表展示
  * @param browseFolders 本地首页默认先显示文件夹还是铺平全部视频
  * @param sortKey 本地排序字段：date / name / duration / size
@@ -135,6 +136,7 @@ data class PlayerSettings(
     val rememberProgress: Boolean = true,
     val autoNext: Boolean = true,
     val playMode: Int = PlayerPlayModes.SEQUENCE,
+    val orientationMode: Int = PlayerOrientModes.AUTO,
     val gridMode: Boolean = true,
     val browseFolders: Boolean = true,
     val sortKey: String = PlayerSortKeys.DATE,
@@ -161,6 +163,32 @@ object PlayerPlayModes {
         REPEAT_ONE -> "单曲循环"
         SHUFFLE -> "随机播放"
         else -> "顺序播放"
+    }
+}
+
+/**
+ * 屏幕方向设置常量。
+ *
+ * 播放入口默认仍为「自动（随视频）」；用户可改为跟随系统、始终竖屏或始终横屏。
+ * 播放页内的手动旋转按钮只在当前视频上临时覆盖设置，切集后回到设置值。
+ */
+object PlayerOrientModes {
+    const val AUTO = 0
+    const val SYSTEM = 1
+    const val PORTRAIT = 2
+    const val LANDSCAPE = 3
+
+    /**
+     * 取屏幕方向模式的中文名称。
+     *
+     * @param mode 方向模式编号
+     * @return 简洁中文名称
+     */
+    fun label(mode: Int): String = when (mode) {
+        SYSTEM -> "跟随系统"
+        PORTRAIT -> "竖屏"
+        LANDSCAPE -> "横屏"
+        else -> "自动"
     }
 }
 

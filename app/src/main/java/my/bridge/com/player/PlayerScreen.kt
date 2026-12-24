@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -143,24 +144,32 @@ fun PlayerScreen(onExit: () -> Unit) {
     val activity = remember(context) { context.findActivity() }
     val configuration = LocalConfiguration.current
     val state by PlayerPlayback.state.collectAsState()
+    val settings by PlayerStore.settings.collectAsState()
     val queue by PlayerPlayback.queueFlow.collectAsState()
     val subtitleTracks by PlayerPlayback.subtitleTracks.collectAsState()
     val audioTracks by PlayerPlayback.audioTracks.collectAsState()
     val notice by PlayerPlayback.notice.collectAsState()
     val item = state.item
 
-    // 沉浸式全屏：隐藏状态栏与导航栏，退出时恢复并暂停播放
+    // 沉浸式播放：状态栏常隐；系统导航栏与底部控制栏同步显隐（由下方 LaunchedEffect 控制）。
+    // 退出时恢复系统栏并暂停保存进度；隐藏导航栏时保留从屏幕边缘手势返回。
     DisposableEffect(Unit) {
         val window = activity?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
-        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        runCatching { window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-        onDispose {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-            runCatching { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-            runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
-            PlayerPlayback.onScreenLeave()
+        if (window == null) {
+            onDispose { PlayerPlayback.onScreenLeave() }
+        } else {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            runCatching { window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            onDispose {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+                runCatching { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+                runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+                PlayerPlayback.onScreenLeave()
+            }
         }
     }
 
@@ -176,18 +185,28 @@ fun PlayerScreen(onExit: () -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // 自动按视频宽高切换横竖屏；用户手动旋转时优先尊重手动锁定
+    // 屏幕方向：手动旋转按钮 > 设置页的屏幕方向（自动随视频/跟随系统/竖屏/横屏）> 视频宽高
     val knownWidth = state.videoWidth.takeIf { it > 0 } ?: item?.width ?: 0
     val knownHeight = state.videoHeight.takeIf { it > 0 } ?: item?.height ?: 0
+    val videoLandscape = if (knownWidth > 0 && knownHeight > 0 && knownWidth != knownHeight) {
+        knownWidth > knownHeight
+    } else {
+        configuration.screenWidthDp > configuration.screenHeightDp
+    }
     val targetDesired = when (state.orientationLock) {
         1 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         2 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        else -> when {
-            knownWidth > 0 && knownHeight > 0 && knownWidth != knownHeight ->
-                if (knownWidth > knownHeight) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        else -> when (settings.orientationMode) {
+            PlayerOrientModes.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            PlayerOrientModes.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            PlayerOrientModes.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            else -> when {
+                knownWidth > 0 && knownHeight > 0 && knownWidth != knownHeight ->
+                    if (knownWidth > knownHeight) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
 
-            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
     }
     LaunchedEffect(targetDesired) {
@@ -199,10 +218,11 @@ fun PlayerScreen(onExit: () -> Unit) {
     val landscape = when (state.orientationLock) {
         1 -> true
         2 -> false
-        else -> if (knownWidth > 0 && knownHeight > 0 && knownWidth != knownHeight) {
-            knownWidth > knownHeight
-        } else {
-            configuration.screenWidthDp > configuration.screenHeightDp
+        else -> when (settings.orientationMode) {
+            PlayerOrientModes.LANDSCAPE -> true
+            PlayerOrientModes.PORTRAIT -> false
+            PlayerOrientModes.SYSTEM -> configuration.screenWidthDp > configuration.screenHeightDp
+            else -> videoLandscape
         }
     }
     val barLandscape = configuration.screenWidthDp > configuration.screenHeightDp
@@ -244,6 +264,20 @@ fun PlayerScreen(onExit: () -> Unit) {
 
     val modalOpen = showTracks || showQueue || showSpeed || showMore || showInfo
     val anyOverlay = modalOpen
+
+    // 系统导航栏只在底部控制栏可见时显示，与底部控制栏一起自动隐藏/点击显隐；
+    // 隐藏时用 BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE 保留边缘手势返回，控制栏未显示时
+    // 侧滑返回仍由 BackHandler 正常退出播放页；三键导航则点一下屏幕唤出导航栏后再按返回。
+    val systemNavVisible = controlsVisible && !locked && !modalOpen
+    LaunchedEffect(activity, systemNavVisible) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (systemNavVisible) {
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        }
+    }
 
     val exitPlayer = {
         controlsTick++
@@ -410,9 +444,18 @@ fun PlayerScreen(onExit: () -> Unit) {
                             if (mode == 0) {
                                 val slop = viewConfiguration.touchSlop
                                 if (locked) {
+                                    val backEdge = 64.dp.toPx()
+                                    // 锁定态也不能吞掉系统边缘返回手势：控制栏隐藏时侧滑返回仍需可用
+                                    if (abs(dx) >= abs(dy) &&
+                                        (startX < backEdge || startX > width - backEdge) &&
+                                        (abs(dx) > slop || abs(dy) > slop)
+                                    ) {
+                                        handedToSystem = true
+                                        break
+                                    }
                                     if (abs(dx) > slop * 2 || abs(dy) > slop * 2) change.consume()
                                 } else if (abs(dx) > slop || abs(dy) > slop) {
-                                    val backEdge = 56.dp.toPx()
+                                    val backEdge = 64.dp.toPx()
                                     if (abs(dx) >= abs(dy) && (startX < backEdge || startX > width - backEdge)) {
                                         handedToSystem = true
                                         break
@@ -871,6 +914,16 @@ fun PlayerScreen(onExit: () -> Unit) {
                     PlayerPlayback.setPlayMode((state.playMode + 1) % 4)
                 }
                 PanelRow(
+                    title = "屏幕方向",
+                    subtitle = "当前：${PlayerOrientModes.label(settings.orientationMode)}（点击切换）",
+                ) {
+                    // 切换全局方向设置时同时清掉当前视频的手动旋转临时锁定，让新设置立刻生效
+                    PlayerPlayback.setOrientationLock(0)
+                    PlayerStore.updateSettings {
+                        it.copy(orientationMode = (it.orientationMode + 1) % 4)
+                    }
+                }
+                PanelRow(
                     title = "画面比例",
                     subtitle = "当前：${resizeModeLabel(state.resizeMode)}",
                 ) {
@@ -1001,6 +1054,9 @@ private fun PlayerBottomBar(
                     ),
                 ),
             )
+            // 控制栏与系统导航栏同步显隐：导航栏显示时控制栏整体抬到导航栏之上，
+            // 导航栏隐藏时 padding 归零、控制栏贴近屏幕底边，避免遮挡与跳动
+            .navigationBarsPadding()
             .padding(top = 8.dp),
     ) {
         // 时间 + 进度条：点击右侧时长在「总时长 / 剩余时间」之间切换

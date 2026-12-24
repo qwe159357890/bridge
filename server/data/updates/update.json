@@ -1,9 +1,9 @@
 {
-    "version": "0.3.113",
-    "versionCode": 3113,
-    "sha256": "0FC453DFD296899CB8D2D76257A1192D37D3C08C8DB2A814CD53676A14EA77D3",
+    "version": "0.3.114",
+    "versionCode": 3114,
+    "sha256": "AA6F2AB707A9B8241BF6DFDCEF61BEBA2C0AF763B12CA55E5D4B4BF059DD65F2",
     "size": 167766302,
-    "url": "/api/updates/bridge-v0.3.113.apk",
-    "notes": "新增内置视频播放器工具（工具页「🎬 视频播放」）：单 APK 内置本地视频、串流、字幕、播放队列、观看历史、手势控制与默认播放器入口；界面、播放逻辑与交互借鉴 MyPurePlayer。",
-    "released_at": "2026-12-24T12:57:54+08:00"
+    "url": "/api/updates/bridge-v0.3.114.apk",
+    "notes": "播放器新增屏幕方向设置（自动随视频/跟随系统/竖屏/横屏，设置页与播放页更多面板可切换）；系统导航栏改为跟随底部控制栏同步显隐，控制栏隐藏时仍保留侧滑返回手势。",
+    "released_at": "2026-12-24T14:08:42+08:00"
 }
