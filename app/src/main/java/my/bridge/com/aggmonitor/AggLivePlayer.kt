@@ -209,6 +209,10 @@ private fun ptzDirLabel(dir: String): String = when (dir) {
 fun AggLivePlayer(device: AggDevice, title: String = device.name, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 与收音机互斥：进入聚合监控直播播放页时暂停后台收音机，避免两路音频叠音
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        my.bridge.com.radio.RadioController.pauseIfPlaying()
+    }
     var status by remember { mutableStateOf("正在获取云端播放地址…") }
     var connected by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

@@ -127,6 +127,8 @@ media3-exoplayer-rtsp = { group = "androidx.media3", name = "media3-exoplayer-rt
 # 聚合监控（和家亲 HTTP MPEG-TS 直播）：OkHttp 数据源（支持信任全部证书与自定义 UA）
 media3-datasource-okhttp = { group = "androidx.media3", name = "media3-datasource-okhttp", version.ref = "media3" }
 media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
+# 收音机后台播放：MediaSessionService + 通知栏/锁屏/耳机/蓝牙系统媒体控制
+media3-session = { group = "androidx.media3", name = "media3-session", version.ref = "media3" }
 
 # SSH 服务器（sshd-core 含 sshd-common；sshd-mina = I/O 传输层替换；sshd-sftp/sshd-scp = 子系统）
 sshd-core = { group = "org.apache.sshd", name = "sshd-core", version.ref = "sshd" }

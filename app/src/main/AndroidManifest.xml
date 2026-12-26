@@ -278,6 +278,28 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- 收音机后台播放服务（v0.3.117）：Media3 MediaSessionService 托管 ExoPlayer，
+             通知栏/锁屏/耳机/蓝牙车机控制 + 后台播放 + 睡眠定时；mediaPlayback 前台类型。 -->
+        <service
+            android:name="my.bridge.com.radio.RadioPlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
+        <!-- 白噪音混音台后台播放服务（v0.3.123 起；v0.3.129 改为 Media3 MediaSessionService，与收音机一致）：
+             AudioTrack 实时合成播放 + 媒体通知（标准播放/暂停 + 自定义停止按钮）；mediaPlayback 前台类型。 -->
+        <service
+            android:name="my.bridge.com.whitenoise.WhiteNoiseService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
         <!-- VNT 组网前台服务（v0.2.30）：Android 14+ specialUse 四件套
              ① FOREGROUND_SERVICE_SPECIAL_USE 权限（见上）
              ② foregroundServiceType="specialUse"

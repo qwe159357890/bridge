@@ -277,6 +277,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 else -> Modifier.statusBarsPadding().navigationBarsPadding()
             },
         )
+    // 视频播放页打开时暂停收音机与白噪音，避免多路音频同时出声。
+    LaunchedEffect(playerOpen) {
+        if (playerOpen) {
+            my.bridge.com.radio.RadioController.pauseIfPlaying()
+            my.bridge.com.whitenoise.WhiteNoiseController.pauseIfPlaying()
+        }
+    }
     Column(modifier = rootModifier) {
         // 无界面模式（v0.2.51）：锁定态渲染全屏遮挡层，不组合任何页面（页面级资源随组合
         // 销毁自动释放），并吞掉返回键防误触退出。主 WS / 保活 / 组网均不受影响。
@@ -403,6 +410,25 @@ fun MainScreen(modifier: Modifier = Modifier) {
             if (my.bridge.com.carcontrol.CarControlUiState.showPage) {
                 my.bridge.com.carcontrol.CarControlPage()
             }
+            // 收音机页（工具页「📻 收音机」宫格进入）：按定档原型原生实现，
+            // 内置 1643 台在线电台，页内前台播放 + 多源自愈 + 睡眠定时 + 收藏/最近。
+            if (my.bridge.com.radio.RadioUiState.showPage) {
+                my.bridge.com.radio.RadioPage()
+            }
+            // 白噪音混音台页（工具页「🎧 白噪音」宫格进入）：深色沉浸声场 + 离线多轨混音，
+            // 打开时隐藏 APP 底部工具栏。
+            if (my.bridge.com.whitenoise.WhiteNoiseUiState.showPage) {
+                my.bridge.com.whitenoise.WhiteNoisePage()
+            }
+            // 游戏中心九宫格页（工具页「🎮 游戏」宫格进入）：3×3 卡片，首个内置五子棋。
+            if (my.bridge.com.game.GameUiState.showHub) {
+                my.bridge.com.game.GameHubPage()
+            }
+            // 五子棋对局页（游戏中心「五子棋」进入）：原生 Canvas 棋盘 + 完整优化 AI；
+            // 组合顺序在游戏中心之后，保证对局页 BackHandler 优先接管返回键。
+            if (my.bridge.com.game.GameUiState.showGomoku) {
+                my.bridge.com.game.gomoku.GomokuPage()
+            }
             // 退出提醒冒泡（内容区底部居中，自动 2 秒消失）。
             // v0.1.57 美化：品牌蓝图标圆徽 + 深色渐变胶囊 + 投影（用户要求美观，
             // 旧版是纯色块白字毫无设计感）
@@ -471,7 +497,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
         val huangliOpen = my.bridge.com.huangli.HuangliUiState.showPage
         // 车控助手页自带底部导航（首页），打开时隐藏 APP 底部工具栏，避免双底栏。
         val carControlOpen = my.bridge.com.carcontrol.CarControlUiState.showPage
-        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen || carControlOpen || BusUiState.showPage || playerOpen)) {
+        // 收音机页为全屏覆盖页，打开时隐藏 APP 底部工具栏。
+        val radioOpen = my.bridge.com.radio.RadioUiState.showPage
+        // 白噪音混音台页为全屏覆盖页，打开时隐藏 APP 底部工具栏。
+        val whiteNoiseOpen = my.bridge.com.whitenoise.WhiteNoiseUiState.showPage
+        // 游戏中心/五子棋页为全屏覆盖页，打开时隐藏 APP 底部工具栏。
+        val gameOpen = my.bridge.com.game.GameUiState.showHub || my.bridge.com.game.GameUiState.showGomoku
+        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen || carControlOpen || radioOpen || whiteNoiseOpen || gameOpen || BusUiState.showPage || playerOpen)) {
             BridgeBottomBar(
                 selected = selectedBottom,
                 unreadWechat = my.bridge.com.wechat.WechatState.state.unreadTotal,

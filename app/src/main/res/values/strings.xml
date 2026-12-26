@@ -15,4 +15,10 @@
     <!-- 内置视频播放器：系统「打开方式」中显示的默认播放器名称 -->
     <string name="player_default_label">Bridge 播放器</string>
 
+    <!-- 收音机后台播放通知通道 -->
+    <string name="radio_notification_channel_name">收音机播放</string>
+
+    <!-- 白噪音后台播放通知通道 -->
+    <string name="white_noise_notification_channel_name">白噪音播放</string>
+
 </resources>

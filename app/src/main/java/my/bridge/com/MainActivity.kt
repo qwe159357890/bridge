@@ -100,6 +100,8 @@ class MainActivity : ComponentActivity() {
         handleWechatDeepLink(intent, "onNewIntent")
         handleBleKeyIntent(intent)
         handleBusIntent(intent)
+        handleRadioIntent(intent)
+        handleWhiteNoiseIntent(intent)
     }
 
     // 处理公交通知点击跳转（打开实时公交覆盖层）
@@ -110,11 +112,47 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // 处理收音机通知点击跳转（打开收音机覆盖层）
+    /**
+     * 处理收音机媒体通知点击：打开收音机页（覆盖其它页面由页面组合顺序保证）
+     *
+     * @param intent 启动或新到达的 Intent
+     */
+    private fun handleRadioIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(
+                my.bridge.com.radio.RadioPlaybackService.EXTRA_OPEN_RADIO,
+                false,
+            ) != true
+        ) return
+        intent.removeExtra(my.bridge.com.radio.RadioPlaybackService.EXTRA_OPEN_RADIO)
+        my.bridge.com.radio.RadioUiState.showPage = true
+        Timber.i("通知跳转 → 收音机页")
+    }
+
+    // 处理白噪音通知点击跳转（打开白噪音覆盖层）
+    /**
+     * 处理白噪音前台服务通知点击：打开白噪音混音台页
+     *
+     * @param intent 启动或新到达的 Intent
+     */
+    private fun handleWhiteNoiseIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(
+                my.bridge.com.whitenoise.WhiteNoiseService.EXTRA_OPEN_WHITE_NOISE,
+                false,
+            ) != true
+        ) return
+        intent.removeExtra(my.bridge.com.whitenoise.WhiteNoiseService.EXTRA_OPEN_WHITE_NOISE)
+        my.bridge.com.whitenoise.WhiteNoiseUiState.showPage = true
+        Timber.i("通知跳转 → 白噪音页")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleWechatDeepLink(intent, "onCreate")
         handleBleKeyIntent(intent)
         handleBusIntent(intent)
+        handleRadioIntent(intent)
+        handleWhiteNoiseIntent(intent)
         // 初始化实时公交仓库（恢复上次追踪会话与轮询）
         BusRepository.init(applicationContext)
         enableEdgeToEdge()

@@ -12,6 +12,7 @@ import android.os.Looper
 import android.widget.Toast
 import com.google.gson.JsonObject
 import my.bridge.com.core.network.ws.BridgeWebSocketClient
+import my.bridge.com.radio.RadioPlayback
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -184,6 +185,10 @@ class BluetoothMediaButtonListener @Inject constructor(
      */
     private fun syncFocus(reason: String) {
         val am = audioManager ?: return
+        if (isRadioActive()) {
+            yieldFocus("收音机活跃")
+            return
+        }
         val musicActive = try {
             am.isMusicActive
         } catch (e: Exception) {
@@ -204,7 +209,17 @@ class BluetoothMediaButtonListener @Inject constructor(
             abandonFocus()
             Timber.i("音频焦点：$reason，让位不重抢")
         }
+        // 收音机/其它媒体活跃时同步失活本监听器的占位 MediaSession，避免按键被截获
+        mediaSession?.isActive = false
     }
+
+    // 判断收音机是否活跃
+    /**
+     * 判断收音机是否处于活动流程（播放/连接/暂停保留会话）
+     *
+     * @return 收音机活跃返回 true
+     */
+    private fun isRadioActive(): Boolean = runCatching { RadioPlayback.isActive() }.getOrDefault(false)
 
     /** 申请一次持久 GAIN 焦点（仅在空闲补获时调用；丢失后绝不在这里重抢）。 */
     private fun requestFocusOnce(am: AudioManager, reason: String) {
@@ -222,6 +237,7 @@ class BluetoothMediaButtonListener @Inject constructor(
                         .also { focusRequest = it }
                 val result = am.requestAudioFocus(request)
                 holdsFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                if (holdsFocus) mediaSession?.isActive = true
                 Timber.i("音频焦点补获（$reason）：result=$result holdsFocus=$holdsFocus")
             } else {
                 @Suppress("DEPRECATION")
@@ -231,6 +247,7 @@ class BluetoothMediaButtonListener @Inject constructor(
                     AudioManager.AUDIOFOCUS_GAIN,
                 )
                 holdsFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                if (holdsFocus) mediaSession?.isActive = true
                 Timber.i("音频焦点补获（$reason）：result=$result holdsFocus=$holdsFocus")
             }
         } catch (e: Exception) {
@@ -254,7 +271,10 @@ class BluetoothMediaButtonListener @Inject constructor(
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
             -> {
                 holdsFocus = false
-                mainHandler.post { abandonFocus() }
+                mainHandler.post {
+                    abandonFocus()
+                    mediaSession?.isActive = false
+                }
                 Timber.d("音频焦点：丢失($change)，让位不重抢")
             }
             else -> Timber.d("音频焦点：其他状态($change)")
@@ -278,6 +298,10 @@ class BluetoothMediaButtonListener @Inject constructor(
     }
 
     private fun onKey(action: String) {
+        if (isRadioActive()) {
+            Timber.d("蓝牙按键：收音机活跃，由收音机会话接管：%s", action)
+            return
+        }
         // Toast 展示（主线程）
         try {
             toastAction(action)

@@ -42,6 +42,7 @@ import my.bridge.com.R
 import my.bridge.com.bus.BusUiState
 import my.bridge.com.carcontrol.CarControlUiState
 import my.bridge.com.familytree.FamilyTreeUiState
+import my.bridge.com.game.GameUiState
 import my.bridge.com.huangli.HuangliUiState
 import my.bridge.com.news.NewsUiState
 import my.bridge.com.paperang.PaperangUiState
@@ -50,6 +51,8 @@ import my.bridge.com.query.GoldUiState
 import my.bridge.com.query.HistoryUiState
 import my.bridge.com.query.OilUiState
 import my.bridge.com.query.WeatherUiState
+import my.bridge.com.radio.RadioUiState
+import my.bridge.com.whitenoise.WhiteNoiseUiState
 
 /**
  * 「工具」页（v0.2.15x，替换原底部「管理」位置）。
@@ -137,6 +140,12 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                             "视频播放" -> my.bridge.com.player.PlayerUiState.showPage = true
                             // 「车控助手」宫格 → 车控助手页（内嵌本地 HTML 原型，三页交互百分百复刻）
                             "车控助手" -> CarControlUiState.showPage = true
+                            // 「收音机」宫格 → 收音机页（按定档原型原生实现，内置 1643 台在线电台）
+                            "收音机" -> RadioUiState.showPage = true
+                            // 「白噪音」宫格 → 白噪音混音台页（v0.3.123，离线多轨混音 + 声场光球 + 后台播放）
+                            "白噪音" -> WhiteNoiseUiState.showPage = true
+                            // 「游戏」宫格 → 游戏中心九宫格页（首个内置五子棋，原生实现 + 完整 AI 优化）
+                            "游戏" -> GameUiState.openHub()
                             else -> Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -163,7 +172,10 @@ private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("🚌", "实时公交"),
     ToolPlaceholder("🎬", "视频播放"),
     ToolPlaceholder("🚗", "车控助手"),
+    ToolPlaceholder("📻", "收音机"),
+    ToolPlaceholder("🎧", "白噪音"),
     ToolPlaceholder("🖨️", "喵喵机打印"),
+    ToolPlaceholder("🎮", "游戏"),
     ToolPlaceholder("🧮", "计算器"),
     ToolPlaceholder("📝", "记事本"),
     ToolPlaceholder("⏱️", "秒表"),
