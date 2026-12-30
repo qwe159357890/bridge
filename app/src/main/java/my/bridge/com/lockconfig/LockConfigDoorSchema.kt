@@ -69,6 +69,8 @@ object DoorConfigSchema : LockConfigSpec {
 
     override val minKeys: Int = 0
 
+    override val criticalFieldWarnings: Map<String, String> = emptyMap()
+
     /** 全部可配置字段名（大小写敏感，与 PC 端 EDITABLE_FIELDS 完全一致）。 */
     val EDITABLE_FIELDS = listOf(
         "PASSWORD",

@@ -58,6 +58,9 @@ interface LockConfigSpec {
     /** 钥匙列表最少需要保留的数量（0=允许清空；蓝牙门锁要求至少 1 把）。 */
     val minKeys: Int
 
+    /** 需要点击修改前弹出重要警告的字段（字段名 → 警告正文）；非关键字段方案为空。 */
+    val criticalFieldWarnings: Map<String, String>
+
     // 校验并规范化管理窗口提交的单把钥匙（成功返回规范化钥匙，失败返回中文错误）
     /**
      * 校验并规范化蓝牙钥匙管理窗口的表单输入。

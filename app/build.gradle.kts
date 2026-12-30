@@ -534,8 +534,15 @@ android {
         //   ③ 钥匙管理窗口泛化支持 minKeys（蓝牙门锁删除至最后 1 把时拒绝并提示）、
         //      validateKeyInput 增加当前全局 rssi 阈值参数用于生效阈值交叉校验；自动下一 UUID 前缀启用；
         //   ④ Store pending 逻辑推广为 defaultDeviceId != null；平台不匹配文案新增 esp32BleUnlockAdapter（蓝牙门锁）。
-        versionCode = 11000001
-        versionName = "0.11.001"
+        // v0.11.002：蓝牙门锁方案对齐 esp32BleUnlockAdapter 2026-12-30 需求更新——
+        //   ① 字段由 11 项增至 13 项，新增 open_ms（电机开锁正转通电时长，默认 1000，200~3000）与
+        //      close_ms（电机上锁反转通电时长，默认 1000，200~3000），顺序与 project config_store.EDITABLE_FIELDS 一致；
+        //   ② 新增重要参数警告交互：LockConfigSpec.criticalFieldWarnings 声明关键字段警告文案（门锁/三轮车为空）；
+        //      蓝牙门锁页面 open_ms/close_ms 默认锁定展示，点击弹「重要参数警告」AlertDialog，确认后才切换为可编辑输入框，
+        //      取消则不改动草稿保持原值；警告说明过短不到位/过长堵转发热风险、默认 1000ms/范围 200~3000ms、保存后重新上电生效；
+        //   ③ validateSettings/INT_RANGES/FIELD_LABELS/factoryDefaults/diffFromDefaults 同步新增两字段（中文错误文案对齐）。
+        versionCode = 11000002
+        versionName = "0.11.002"
 
         // 实时公交（v0.3.091）：高德 Key 默认内置，同时支持运行期在「实时公交 → 我的」覆盖。
         // Android 平台 Key 用于 3dmap 地图/搜索/定位 SDK（绑定包名 my.bridge.com + 调试签名 SHA-1）；

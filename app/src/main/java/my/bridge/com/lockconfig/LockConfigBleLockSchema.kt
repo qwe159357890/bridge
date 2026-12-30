@@ -8,7 +8,7 @@ import com.google.gson.JsonObject
 /** 蓝牙门锁方案三个配置分组名称（与 PC Web 后台分组顺序一致）。 */
 val BLE_LOCK_FIELD_GROUPS = listOf("蓝牙钥匙与识别阈值", "扫描参数", "门锁行为时序")
 
-/** 蓝牙门锁方案 11 项可配置字段的界面描述表（顺序与 PC 端 EDITABLE_FIELDS 完全一致）。 */
+/** 蓝牙门锁方案 13 项可配置字段的界面描述表（顺序与 PC 端 EDITABLE_FIELDS 完全一致）。 */
 val BLE_LOCK_FIELDS = listOf(
     LockFieldSpec("keys", "蓝牙钥匙", LockFieldKind.KEYS, "最多 10 把且至少保留 1 把；名称必填且不含空白；MAC 与 UUID 不能同时为空", 0),
     LockFieldSpec("rssi_on", "全局判近阈值", LockFieldKind.INT, "-120~0 整数，且 > rssi_off", 0, allowNegative = true),
@@ -19,12 +19,14 @@ val BLE_LOCK_FIELDS = listOf(
     LockFieldSpec("loss_timeout_s", "失联判离秒数", LockFieldKind.INT, "1~3600 整数", 0),
     LockFieldSpec("scan_mode", "扫描灵敏度", LockFieldKind.ENUM, "只能是 快 / 中 / 慢", 1, options = listOf("快", "中", "慢")),
     LockFieldSpec("scan_cycle_ms", "单轮扫描时长（毫秒）", LockFieldKind.INT, "200~60000 整数", 1),
+    LockFieldSpec("open_ms", "电机开锁通电时长（毫秒）", LockFieldKind.INT, "200~3000 整数；重要参数，点击修改需确认（默认 1000）", 2),
+    LockFieldSpec("close_ms", "电机上锁通电时长（毫秒）", LockFieldKind.INT, "200~3000 整数；重要参数，点击修改需确认（默认 1000）", 2),
     LockFieldSpec("lock_delay_s", "判远后上锁延时（秒）", LockFieldKind.INT, "1~600 整数（判远后上锁防抖）", 2),
     LockFieldSpec("remote_auto_lock_s", "远程开锁自动上锁（秒）", LockFieldKind.INT, "5~3600 整数", 2),
 )
 
 /**
- * 蓝牙门锁方案字段模式（esp32BleUnlockAdapter，11 项全小写字段、3 组）。
+ * 蓝牙门锁方案字段模式（esp32BleUnlockAdapter，13 项全小写字段、3 组）。
  *
  * 与 PC 端 config_store.py 1:1：字段名小写敏感、出厂默认值（含 5 把真实默认钥匙）、
  * 整数范围、跨字段约束、钥匙校验（最多 10 把且至少保留 1 把、名称必填且禁空白、
@@ -57,6 +59,19 @@ object BleLockConfigSchema : LockConfigSpec {
 
     override val minKeys: Int = 1
 
+    override val criticalFieldWarnings: Map<String, String> = mapOf(
+        "open_ms" to "open_ms（电机开锁通电时长）控制电机正转开锁的通电时间，对电机和锁体非常重要：\n" +
+            "· 过短可能导致开锁不到位（锁舌未缩回到位）；\n" +
+            "· 过长可能导致电机堵转发热甚至损坏电机。\n" +
+            "默认 1000ms，允许范围 200~3000ms，请谨慎小幅调整；保存后需板子重新上电/复位拉取生效。\n\n" +
+            "确定要继续调整 open_ms 吗？取消将保持原值。",
+        "close_ms" to "close_ms（电机上锁通电时长）控制电机反转上锁的通电时间，对电机和锁体非常重要：\n" +
+            "· 过短可能导致上锁不到位（锁舌未伸到位）；\n" +
+            "· 过长可能导致电机堵转发热甚至损坏电机。\n" +
+            "默认 1000ms，允许范围 200~3000ms，请谨慎小幅调整；保存后需板子重新上电/复位拉取生效。\n\n" +
+            "确定要继续调整 close_ms 吗？取消将保持原值。",
+    )
+
     /** 全部可配置字段名（与 PC 端 EDITABLE_FIELDS 完全一致）。 */
     val EDITABLE_FIELDS = listOf(
         "keys",
@@ -68,6 +83,8 @@ object BleLockConfigSchema : LockConfigSpec {
         "loss_timeout_s",
         "scan_mode",
         "scan_cycle_ms",
+        "open_ms",
+        "close_ms",
         "lock_delay_s",
         "remote_auto_lock_s",
     )
@@ -81,6 +98,8 @@ object BleLockConfigSchema : LockConfigSpec {
         "far_hold_s" to 1..3600,
         "loss_timeout_s" to 1..3600,
         "scan_cycle_ms" to 200..60000,
+        "open_ms" to 200..3000,
+        "close_ms" to 200..3000,
         "lock_delay_s" to 1..600,
         "remote_auto_lock_s" to 5..3600,
     )
@@ -99,6 +118,8 @@ object BleLockConfigSchema : LockConfigSpec {
         "loss_timeout_s" to "失联判离秒数 loss_timeout_s",
         "scan_mode" to "扫描灵敏度 scan_mode",
         "scan_cycle_ms" to "单轮扫描时长 scan_cycle_ms",
+        "open_ms" to "电机开锁通电时长 open_ms",
+        "close_ms" to "电机上锁通电时长 close_ms",
         "lock_delay_s" to "判远后上锁延时 lock_delay_s",
         "remote_auto_lock_s" to "远程开锁自动上锁秒数 remote_auto_lock_s",
     )
@@ -191,6 +212,8 @@ object BleLockConfigSchema : LockConfigSpec {
         obj.addProperty("loss_timeout_s", 15)
         obj.addProperty("scan_mode", "快")
         obj.addProperty("scan_cycle_ms", 2000)
+        obj.addProperty("open_ms", 1000)
+        obj.addProperty("close_ms", 1000)
         obj.addProperty("lock_delay_s", 5)
         obj.addProperty("remote_auto_lock_s", 30)
         return obj

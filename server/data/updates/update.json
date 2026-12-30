@@ -1,9 +1,9 @@
 ﻿{
-    "version":  "0.11.001",
-    "versionCode":  11000001,
-    "sha256":  "5797DD8452BA290665DA6901FCDB552A4A8F294D9A4D7515EC43E87EC115A368",
-    "size":  189015880,
-    "url":  "/api/updates/bridge-v0.11.001.apk",
-    "notes":  "新增第三方案「蓝牙门锁配置」（v0.11.001，对接 esp32BleUnlockAdapter）：1) 配置从服务器页顶部支持门锁/三轮车/蓝牙门锁三方案切换；蓝牙门锁预置默认设备 ruhumen302（未保存状态，板子拉取先返回 404，保存或刷新后转正），服务名 esp32BleUnlockAdapter-remote-config，平台标识 esp32BleUnlockAdapter，通知标题与存储独立隔离；2) 11 项字段与默认值对齐板端/Web：keys 默认 5 把、rssi_on=-80、rssi_off=-90、hit_frames=1、far_frames=3、far_hold_s=8、loss_timeout_s=15、scan_mode=快、scan_cycle_ms=2000、lock_delay_s=5、remote_auto_lock_s=30；3) 蓝牙钥匙独立管理窗口：最多 10 把且至少保留 1 把（删除最后 1 把会被拒绝），名称必填不含空白≤32 字符，MAC 支持冒号/短横线/空格自动去冒号转大写分组，UUID 8~32 位十六进制可末尾带 *，名称/MAC/UUID 去重，生效阈值与全局阈值交叉校验 on\u003eoff，支持自动下一UUID；4) 平台校验、刷新全部、拉取记录与手机中转上报按方案自动隔离。",
-    "released_at":  "2026-12-30T14:29:39+08:00"
+    "version":  "0.11.002",
+    "versionCode":  11000002,
+    "sha256":  "FC629C53D7EC7B2A6BA74DA72EA40C25003FDFA2927717017BF9CCC18BDABBE9",
+    "size":  189032260,
+    "url":  "/api/updates/bridge-v0.11.002.apk",
+    "notes":  "蓝牙门锁新增电机时序参数与重要警告（v0.11.002，对齐 esp32BleUnlockAdapter 最新需求）：1) 蓝牙门锁方案字段由 11 项增至 13 项，新增 open_ms（电机开锁正转通电时长，默认 1000ms，范围 200~3000）与 close_ms（电机上锁反转通电时长，默认 1000ms，范围 200~3000），顺序/默认值/范围与板端与 Web 端一致；2) 重要参数警告：open_ms/close_ms 默认锁定展示，点击时弹出「重要参数警告」弹窗（说明过短可能开锁/上锁不到位、过长可能电机堵转发热损坏、默认 1000ms 请谨慎小幅调整、保存后需板子重新上电生效），点击「确认并允许调整」后才可编辑，点击「取消（保持原值）」不改动原值；3) 越界或非法值按中文文案校验拒绝保存，未修改这两项时不写入覆盖项差量；门锁/三轮车方案不受影响。",
+    "released_at":  "2026-12-30T15:59:08+08:00"
 }

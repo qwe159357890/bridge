@@ -876,6 +876,9 @@ private fun GroupCard(
     spec: LockConfigSpec,
     onDraftChange: (LockConfigDraft) -> Unit,
 ) {
+    // 重要参数（如蓝牙门锁电机通电时长）先锁定展示，点击弹警告并确认后才允许编辑；取消保持原值
+    var unlockedCritical by remember(spec.profile) { mutableStateOf(setOf<String>()) }
+    var pendingCritical by remember { mutableStateOf<String?>(null) }
     SectionCard {
         Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = LcInk)
         Spacer(Modifier.height(10.dp))
@@ -889,12 +892,23 @@ private fun GroupCard(
                     digitKeyboard = true,
                     onChange = { onDraftChange(draft.withText(field.key, it)) },
                 )
-                LockFieldKind.INT -> ConfigTextField(
-                    spec = field,
-                    value = draft.text(field.key),
-                    digitKeyboard = !field.allowNegative,
-                    onChange = { onDraftChange(draft.withText(field.key, it)) },
-                )
+                LockFieldKind.INT -> {
+                    val warning = spec.criticalFieldWarnings[field.key]
+                    if (warning != null && field.key !in unlockedCritical) {
+                        CriticalFieldLockedField(
+                            spec = field,
+                            value = draft.text(field.key),
+                            onClick = { pendingCritical = field.key },
+                        )
+                    } else {
+                        ConfigTextField(
+                            spec = field,
+                            value = draft.text(field.key),
+                            digitKeyboard = !field.allowNegative,
+                            onChange = { onDraftChange(draft.withText(field.key, it)) },
+                        )
+                    }
+                }
                 LockFieldKind.TIME -> ConfigTextField(
                     spec = field,
                     value = draft.text(field.key),
@@ -920,6 +934,64 @@ private fun GroupCard(
                 )
             }
         }
+    }
+    val criticalKey = pendingCritical
+    if (criticalKey != null) {
+        AlertDialog(
+            onDismissRequest = { pendingCritical = null },
+            title = {
+                Text(
+                    "重要参数警告",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LcDanger,
+                )
+            },
+            text = {
+                Text(spec.criticalFieldWarnings[criticalKey] ?: "", fontSize = 13.sp, color = LcInk)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    unlockedCritical = unlockedCritical + criticalKey
+                    pendingCritical = null
+                }) {
+                    Text("确认并允许调整", color = LcAccent, fontSize = 14.sp)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCritical = null }) {
+                    Text("取消（保持原值）", color = LcSecondary, fontSize = 14.sp)
+                }
+            },
+        )
+    }
+}
+
+// 重要参数锁定展示行（点击弹出警告，确认后才切换为可编辑输入框；取消不改动草稿保持原值）
+@Composable
+private fun CriticalFieldLockedField(
+    spec: LockFieldSpec,
+    value: String,
+    onClick: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Text("${spec.label}（${spec.key}）", fontSize = 13.sp, color = LcInk)
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White)
+                .border(1.dp, LcBorder, RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(value, fontSize = 14.sp, color = LcInk, modifier = Modifier.weight(1f))
+            Text("点击修改（需确认）", fontSize = 11.sp, color = LcAccent)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(spec.hint, fontSize = 11.sp, color = LcSecondary)
     }
 }
 
