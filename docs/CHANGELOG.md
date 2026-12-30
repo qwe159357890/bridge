@@ -57,10 +57,10 @@
 | 项 | 值 |
 |---|---|
 | 同步前远程 main | `8add6e6c9d149f3afa099d8411ac757f97bf6a8f`（v0.3.131 锚点提交，代码提交 `1f70052bd5354ae34e57c288db9eb9069c347871`） |
-| 本次同步提交 | 待推送后回填（推送完成后更新本行与落盘文档锚点表） |
+| 本次同步提交 | `be77fe06a8707ce03cfcee9bdbd73c0efbcea18b`（GitHub API 通道，198 个文件：184 新增 + 14 修改，一次提交；本条锚点回填为后续文档小提交） |
 | 推送方式 | GitHub Git Data API（blob→tree→commit→PATCH main），只推 main，不建标签、不触发 Actions（workflow 仅 `v*` 标签触发） |
 | 推送脚本 | `tools/release/api_push_v0_11_001_sync.py` |
-| 推送范围 | 新增 182 个 + 实质修改 14 个 + 本落盘文档 + 本锚点条目 + 同步脚本；最终文件数与提交号推送后回填 |
+| 推送范围 | 198 个文件：新增 184 个（基础差值 182 个 + 落盘文档 + 同步脚本）+ 实质修改 14 个（含 CHANGELOG/INDEX 锚点与索引登记） |
 | 落盘文档 | `docs/dev/仓库同步差异总结_v0.3.131至v0.11.001.md`（已在 `docs/INDEX.md` 登记） |
 | 排除清单 | `librtcsdk.so`、`gradlew/gradlew.bat`、`assets/design/sounds`、`data/radio/stations.json`、`docs/dev/snapshots`、敏感/本地产物、历史发布脚本等（详见落盘文档第七节） |
 | 验证 | 推送后再次对远程 main 递归 tree 与本地做原始 SHA 比对，除排除项外应无待同步文件 |
