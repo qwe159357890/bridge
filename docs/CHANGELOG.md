@@ -41,7 +41,7 @@
 
 | 项 | 值 |
 |---|---|
-| main 同步提交 | 待推送后回填 |
+| main 同步提交 | `1d28e5fbeeca10ac196440e40e9056cb98e1c3bb`（GitHub API 通道，10 个文件，一次提交；锚点回填为后续文档小提交） |
 | 更新通道产物（mbh） | `bridge-v0.11.002.apk`，sha256 `FC629C53D7EC7B2A6BA74DA72EA40C25003FDFA2927717017BF9CCC18BDABBE9`，189,032,260 字节；两端 sha256 一致 |
 | aapt 验证 | `versionCode=11000002` / `versionName=0.11.002` |
 | 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；更新目录仅 `bridge-v0.11.002.apk` 与 `update.json`（version 0.11.002 / versionCode 11000002） |
