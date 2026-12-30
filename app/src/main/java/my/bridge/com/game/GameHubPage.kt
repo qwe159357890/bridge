@@ -1,9 +1,13 @@
 package my.bridge.com.game
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.widget.Toast
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,15 +33,20 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+import my.bridge.com.game.doudizhu.DdzOrientation
 
 /** 游戏中心页面背景色（明亮浅灰）。 */
 private val HubBackground = Color(0xFFF5F6F8)
@@ -67,8 +76,9 @@ private val HubTextSecondary = Color(0xFF8A919F)
 @Composable
 fun GameHubPage() {
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     // 对局页未打开时，返回键关闭游戏中心回到工具页
-    BackHandler(enabled = !GameUiState.showGomoku) {
+    BackHandler(enabled = !GameUiState.showGomoku && !GameUiState.showDoudizhu) {
         GameUiState.closeHub()
     }
 
@@ -130,10 +140,15 @@ fun GameHubPage() {
                 GameHubCard(
                     item = item,
                     onClick = {
-                        if (item.enabled && item.id == "gomoku") {
-                            GameUiState.openGomoku()
-                        } else {
-                            Toast.makeText(context, "「${item.name}」敬请期待", Toast.LENGTH_SHORT).show()
+                        when {
+                            item.enabled && item.id == "gomoku" -> GameUiState.openGomoku()
+                            item.enabled && item.id == "doudizhu" -> {
+                                // 点击即锁定横屏，页面首帧渲染前就完成方向切换
+                                DdzOrientation.lockLandscape(activity)
+                                GameUiState.openDoudizhu()
+                            }
+
+                            else -> Toast.makeText(context, "「${item.name}」敬请期待", Toast.LENGTH_SHORT).show()
                         }
                     },
                 )
@@ -175,10 +190,19 @@ private fun GameHubCard(item: GameHubItem, onClick: () -> Unit) {
                     .background(if (item.enabled) HubActiveTint else HubDisabledTint),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = item.emoji,
-                    fontSize = 25.sp,
-                )
+                if (item.iconRes != null) {
+                    Image(
+                        painter = painterResource(item.iconRes),
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(42.dp),
+                    )
+                } else {
+                    Text(
+                        text = item.emoji,
+                        fontSize = 25.sp,
+                    )
+                }
             }
             Spacer(Modifier.height(9.dp))
             Text(
@@ -199,4 +223,16 @@ private fun GameHubCard(item: GameHubItem, onClick: () -> Unit) {
             )
         }
     }
+}
+
+// 查找宿主 Activity
+/**
+ * 从 Context 链中查找宿主 Activity
+ *
+ * @return 宿主 Activity；上下文链中没有 Activity 时返回 null
+ */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

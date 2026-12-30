@@ -1,9 +1,9 @@
-{
-    "version": "0.3.131",
-    "versionCode": 3131,
-    "sha256": "4DB658A773E33C77B12F4BD114E866D85AFEDA0E19FF14C4372D8CEBDB1A92F9",
-    "size": 184479517,
-    "url": "/api/updates/bridge-v0.3.131.apk",
-    "notes": "白噪音媒体通知对齐收音机 5 按钮结构（修复 ColorOS 卡片不显示停止）：1) 自定义布局改为「定时」+「■ 停止」两个按钮，并在 MediaSession 连接中注册两条自定义命令，使 ColorOS 媒体播放卡片按与收音机一致的「系统标准三键 + 两个自定义动作」渲染，停止按钮显示在最右侧；2) 通知紧凑视图包含播放/暂停、定时、停止；3) 新增定时按钮可一键开启/取消 45 分钟睡眠定时，状态同步刷新通知图标；4) 暂停/播放切换、停止释放资源、焦点退避/自动恢复等保持之前行为。",
-    "released_at": "2026-12-26T17:25:57+08:00"
+﻿{
+    "version":  "0.11.001",
+    "versionCode":  11000001,
+    "sha256":  "5797DD8452BA290665DA6901FCDB552A4A8F294D9A4D7515EC43E87EC115A368",
+    "size":  189015880,
+    "url":  "/api/updates/bridge-v0.11.001.apk",
+    "notes":  "新增第三方案「蓝牙门锁配置」（v0.11.001，对接 esp32BleUnlockAdapter）：1) 配置从服务器页顶部支持门锁/三轮车/蓝牙门锁三方案切换；蓝牙门锁预置默认设备 ruhumen302（未保存状态，板子拉取先返回 404，保存或刷新后转正），服务名 esp32BleUnlockAdapter-remote-config，平台标识 esp32BleUnlockAdapter，通知标题与存储独立隔离；2) 11 项字段与默认值对齐板端/Web：keys 默认 5 把、rssi_on=-80、rssi_off=-90、hit_frames=1、far_frames=3、far_hold_s=8、loss_timeout_s=15、scan_mode=快、scan_cycle_ms=2000、lock_delay_s=5、remote_auto_lock_s=30；3) 蓝牙钥匙独立管理窗口：最多 10 把且至少保留 1 把（删除最后 1 把会被拒绝），名称必填不含空白≤32 字符，MAC 支持冒号/短横线/空格自动去冒号转大写分组，UUID 8~32 位十六进制可末尾带 *，名称/MAC/UUID 去重，生效阈值与全局阈值交叉校验 on\u003eoff，支持自动下一UUID；4) 平台校验、刷新全部、拉取记录与手机中转上报按方案自动隔离。",
+    "released_at":  "2026-12-30T14:29:39+08:00"
 }

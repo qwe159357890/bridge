@@ -360,8 +360,182 @@ android {
         //   通知按钮过滤/紧凑视图保留 播放暂停 + 定时 + 停止；ColorOS 媒体卡片按
         //   「系统标准三键 + PlaybackState 自定义动作」渲染，两个自定义动作齐全后停止按钮将与收音机同样显示；
         //   定时按钮可快速开启/取消 45 分钟睡眠定时（状态变化同步刷新通知图标与文案）。
-        versionCode = 3131
-        versionName = "0.3.131"
+        // v0.3.132：工具页新增「🧮 计算器」简易计算器——
+        //   ① 新增 my.bridge.com.calculator 包：CalculatorEngine(BigDecimal 精确十进制 + 递归下降解析，
+        //     支持四则/括号/一元负号/隐式乘法，除零、括号不匹配等中文错误提示)、CalculatorInput(纯函数按键输入：
+        //     实时预览、连按运算符替换、前导零与小数点约束、等号后数字开新算式/运算符沿用结果继续算)、
+        //     CalculatorPrefs(SharedPreferences JSON 历史最多 200 条 + 算式草稿)、CalculatorPage；
+        //   ② 浅色纸感界面：顶部返回/标题/历史入口；算式与结果上下分开显示（长按结果复制）；
+        //     键盘上方常驻「纸带历史」最近记录可滚动点击复用结果；底部 4×5 键盘（AC ( ) ÷ / 数字 / ⌫ =）；
+        //   ③ 右上角「历史」进入全屏按日期分组历史页（今天/昨天/月日/年月日，单条删除、清空确认、点击复用结果）；
+        //   ④ ToolsPage「计算器」宫格接入，MainScreen 挂载全屏覆盖层并隐藏底部工具栏；退出自动保存草稿与历史。
+        // 版本号规则切换（自本版起）：versionName 采用「大版本.功能号两位.功能内流水三位」=
+        //   0.04.001（功能号 04=计算器，流水 001；后续同功能 0.04.002…，新功能切到 0.05.001）；
+        //   versionCode 按公式 大版本*100_000_000 + 功能号*1_000_000 + 流水号 = 4_000_001，
+        //   严格大于旧 3132 且各功能块互不重叠（详见 docs/dev/release-pipeline.md 版本号规则）。
+        // v0.04.002：计算器体验优化——① 工具页计算器图标由算盘 emoji 改为蓝色圆角底 + 白色
+        //   「+ − × ÷」四则符号矢量图标（res/drawable/ic_calculator.xml）；② 修复按等号后纸带历史
+        //   不立即刷新（原 LazyColumn 增删首项时按 key 保持滚动锚点导致新记录被顶到视口外，改为
+        //   非惰性 Column 自适应渲染并每次从当前状态构造输入快照）；③ 纸带行数可由用户设置
+        //   （1~10 行，默认 2 行，持久化到 CalculatorPrefs），纸带卡片填满结果区与键盘间全部空间、
+        //   键盘紧挨其下；按设置行数显示完最新纸带历史后，剩余高度自动显示更早的「计算过程」行
+        //   （能放几轮显示几轮，无序号）；④ 同步更新 docs/guides/计算器.md 与 docs/INDEX.md。
+        // v0.04.003：计算器图标与界面按 HTML 原型定稿——
+        //   ① 工具页计算器图标替换为用户提供的 200×200 PNG（res/drawable-nodpi/ic_calculator.png，
+        //     蓝紫描边 + 白底黄角 + 加减乘除符号，移除原蓝色矢量 ic_calculator.xml）；
+        //   ② 计算过程从纸带卡片迁到上方计算区最顶部：去掉「计算过程」小标题，字体样式与下方实时计算
+        //     一致（22sp 墨色算式 + 34sp 蓝色半粗体结果，右对齐），按可用高度每轮最少 66dp 尽可能多显示
+        //     并等分填满，最新一轮紧邻当前算式，之间绘制浅色虚线分割（仅存在过程时显示）；
+        //   ③ 纸带卡片只显示用户设置行数（1~10，默认 2）的最新历史、高度随行数自适应并紧贴键盘上方；
+        //     「行数 N」改为蓝色胶囊按钮；键盘边距与间距对齐原型；
+        //   ④ 当前算式 22sp 墨色（空算式显示浅色占位 0）、结果 34sp 蓝色半粗体，错误提示 18sp 红色；
+        //   ⑤ 同步更新 docs/guides/计算器.md 与 docs/INDEX.md。
+        // v0.04.004：计算器去除重复的纸带历史卡片——原「纸带历史」与上方计算过程内容完全重复，
+        //   ① 删除 PaperTapeCard/PaperTapeRow 与「行数 N」设置弹窗，释放的高度全部并入计算区，
+        //     计算过程按可用高度自动显示更多轮（仍保持每轮最少 66dp、能显示几轮显示几轮、等分填满）；
+        //   ② 移除 CalculatorPrefs 的 paper_tape_rows 配置项（旧值遗留在本机不影响使用）；
+        //   ③ 完整历史仍由顶栏右上角「历史」进入（日期分组、单条删除、清空、点击复用）；
+        //   ④ 同步更新 docs/guides/计算器.md 与 docs/INDEX.md。
+        // v0.05.001：新功能「秒表」（功能号 05=秒表）——
+        //   ① 新增 my.bridge.com.stopwatch：StopwatchModels（计时状态 + 时分秒/百分秒格式化）、
+        //     StopwatchPrefs（SharedPreferences + JSON 持久化运行状态/累计时长/开始时间戳/计次记录）、
+        //     StopwatchUiState、StopwatchPage；基于墙钟时间戳计算，退出页面或进程重建后按真实时间续计，
+        //     不启动后台服务、不常驻通知；
+        //   ② 界面按定稿 HTML 原型实现：圆形模拟表盘（60 个秒刻度与 5~60 数字、30 分钟子表盘、
+        //     蓝色平滑秒针）、表盘内数字读数（不足 1 小时 MM:SS.cc，满 1 小时 HH:MM:SS.cc）、
+        //     状态圆点与「本圈」实时用时、76dp 高双大按钮（计次/归零、开始/暂停/继续）、
+        //     计次记录卡片（最新在前、最快/最慢标签、次数与平均用时）；
+        //   ③ 工具页「秒表」宫格改用 res/drawable-nodpi/ic_stopwatch.png 图标并接入秒表页，
+        //     MainScreen 挂载全屏覆盖层并隐藏底部工具栏；
+        //   ④ 新增 docs/guides/秒表.md 并登记 docs/INDEX.md。
+        // v0.06.001 + v0.07.001：新功能「指南针」与「尺子」（功能号 06=指南针、07=尺子，两功能本次一并实现，
+        //   发布版本取最新功能号 0.07.001，向上覆盖 0.06 指南针能力）——
+        //   ① 新增 my.bridge.com.compass：指南针页（方向传感器优先 TYPE_ROTATION_VECTOR 否则加速度计+磁力计，
+        //     复用 LocationHelper 定位计算磁偏角校正真北，8 字校准弹窗与低精度自动提示，重力水平气泡十字准星，
+        //     页面销毁注销传感器监听）；
+        //   ② 新增 my.bridge.com.ruler：双模式尺子页——屏幕尺（L 形横竖刻度、cm/inch、1 元硬币 25mm 校准弹窗
+        //     与比例持久化）；摄像头测距（CameraX 实时预览 + 参照物预设横排可滑动与自定义名称/尺寸持久化、
+        //     两步标定/测量、可调端点大小与十字标刻线、水平参考线、可调水平吸附范围、相机权限按需申请）；
+        //   ③ ToolsPage 将已实现工具统一排前（修复记事本夹在已实现项中间的问题），指南针/尺子移到已实现区末尾
+        //     并使用新增 ic_compass/ic_ruler 矢量图标；MainScreen 挂载两个全屏覆盖层并隐藏底部工具栏；
+        //   ④ 新增 docs/guides/指南针.md、docs/guides/尺子.md 并登记 docs/INDEX.md。
+        // v0.08.001：新功能「斗地主」（功能号 08=斗地主，严格按定稿 HTML 原型原生实现）——
+        //   ① 游戏中心第 2 格开放斗地主入口（经典叫地主/抢地主 ×2/加倍/出牌完整流程）；
+        //   ② 新增 my.bridge.com.game.doudizhu 包：纯 Kotlin 牌型规则引擎（单张/对子/三张/三带一/
+        //     三带二/顺子/连对/飞机/飞机带单/飞机带对/四带二/四带两对/炸弹/王炸、findType/canBeat/
+        //     generateMoves 与原型逐条对齐）、AI 三档难度（简单/普通/困难：叫牌强度评估、代价排序、
+        //     拆炸弹惩罚、农民配合、残局顶牌/炸弹阈值）、控制器状态机、战绩/难度/音乐/未完成对局
+        //     存档（SharedPreferences + Gson，键名与原型 localStorage 一致）；
+        //   ③ 强制横屏（进入 SENSOR_LANDSCAPE，退出恢复原方向；竖屏兜底旋转提示），原生 Compose
+        //     牌桌：木纹顶栏统计、15 档常驻记牌条、中央大字报牌动画、底牌、双 AI 木牌座位与剩余牌数、
+        //     与手牌同款清晰出牌区、动态间距手牌（点击选牌/横向拖动连选/选中上浮不遮邻牌）、
+        //     AI 回合可预选、规则/战绩/记牌器/设置/结算弹窗；
+        //   ④ 内置 129 条音频资源（res/raw）：基础动作/牌型语音 23 条 + 按牌点精确报牌 67 条
+        //     （对三/对四/三个五带一等）+ 不要三变体/AI 剩余牌提醒 6 条 + B 站语音包切分角色台词
+        //     28 条 + CC0 纸牌音效 2 条 + 原创“嘣”爆炸/飞机引擎 2 条 + B 站 BGM 1 条，
+        //     SoundPool 播放短音效 + MediaPlayer 循环 BGM（音量 0.3，设置可开关持久化）。
+        // v0.08.002：斗地主体验修正——
+        //   ① 游戏中心斗地主图标由 emoji 改为专用图标 res/drawable-nodpi/ic_doudizhu.png
+        //     （深绿金边牌背 + 奶油牌面 + 金色皇冠 + 红色“斗”字），GameHubItem 支持 iconRes；
+        //   ② 强制横屏升级：点击游戏中心斗地主卡片即提前锁定固定横屏（SCREEN_ORIENTATION_LANDSCAPE，
+        //     不依赖系统自动旋转开关），页面再兜底锁定、退出恢复原方向；移除“请将手机横屏使用”
+        //     提示遮罩，横屏切换瞬间仅显示“正在进入牌桌…”过渡加载。
+        // v0.09.001：新功能「门锁配置」（功能号 09=门锁配置，对接 espS3_220unlock 手机 APP 配置从服务器需求）——
+        //   ① 新增 my.bridge.com.lockconfig 包：LockConfigSchema（与 PC 端 config_store.py 1:1 的 24 项
+        //     字段默认值/范围/跨字段约束/蓝牙钥匙校验与中文错误文案、差量 settings 保存）、LockConfigStore
+        //     （SharedPreferences JSON：设备→覆盖配置、Web 地址选择、最近刷新状态、服务意愿）、
+        //     LockConfigServer（0.0.0.0:15167 本地 HTTP 从服务器：/api/config?device_id=、/health、/favicon.ico，
+        //     状态码与 JSON 与 PC 主服务器一致）、LockConfigServerService（specialUse 前台服务，通知 ID 2104，
+        //     START_STICKY 自愈 + 通知栏停止 + partial WakeLock）、LockConfigServerController（状态机）、
+        //     LockConfigWebClient（OkHttp 手动刷新，10 秒超时，200 整份覆盖 / 404 与失败保留本地）；
+        //   ② LockConfigPage 原生 Compose 后台：本地服务器状态卡（启停/端口/本机地址）、设备管理
+        //     （添加/切换/重命名/删除本地设备）、Web 地址下拉（3 项固定，默认 039039.xyz:15167）、
+        //     刷新按钮与最近刷新状态、四组 24 项配置表单（含蓝牙钥匙编辑器）、校验错误中文列表与保存到本地；
+        //   ③ 工具页「🔐 门锁配置」宫格接入（已实现区末尾），MainScreen 挂载全屏覆盖层并隐藏底部工具栏；
+        //   ④ 新增 docs/guides/门锁配置.md 并登记 docs/INDEX.md，崩溃台账 §3.1 登记新调用点。
+        // v0.09.002：门锁配置刷新改为「刷新全部设备 + 自动发现新设备」——
+        //   ① LockConfigWebClient 新增 fetchDeviceList（GET /api/admin/devices 解析 Web 已配置设备列表）；
+        //   ② 页面刷新先拉 Web 设备列表（新增设备自动加入本地），再逐个请求 /api/config 整份覆盖本地；
+        //      本地已有但 Web 未配置的设备保留原配置并计入「Web 未配置」；列表接口失败时回退为仅刷新本地设备；
+        //   ③ 刷新按钮无设备时也可点击（用于首次发现 Web 设备），按钮与说明文案同步更新，刷新结果为汇总统计。
+        // v0.09.003：对接新需求——手机中转拉取回报 + 本地板子拉取记录（对应需求文档第 5.1 节接口 3 与第 6.6 节）——
+        //   ① 新增 LockConfigPullLog（SharedPreferences JSON 保存板子拉取记录：时间/设备 ID/板子来源 IP/
+        //      状态码 200·404·400/是否找到/覆盖项数，每设备最多 100 条、总上限 500 条滚动截断，最新在前）；
+        //   ② LockConfigServer 每次处理 GET /api/config 在返回响应后写入本地拉取记录（含 400 非法设备 ID），
+        //      并异步 POST /api/report/pull 到当前选中 Web 主服务器（5 秒超时，失败只记日志，不阻塞板子响应）；
+        //   ③ LockConfigWebClient 新增 reportPullAsync（独立 5 秒超时 OkHttp 异步 enqueue）；
+        //   ④ 页面新增「板子拉取记录」卡：展示当前设备最近记录（时间/板子 IP/结果/覆盖项数）、刷新记录与
+        //      清空本地记录（带确认），每秒自动刷新；服务状态卡新增「最近拉取：时间 / 板子 IP / 200 或 404」。
+        // v0.10.001：新功能「配置从服务器」多方案适配（新增三轮车方案 espAutoUnlock，收编原门锁配置）——
+        //   ① lockconfig 模块抽象 LockConfigProfile（DOOR 门锁 / TRICYCLE 三轮车）与 LockConfigSpec 字段模式：
+        //      DoorConfigSchema 原样迁移 24 项门锁逻辑（升级零迁移），TricycleConfigSchema 按 espAutoUnlock
+        //      config_store.py 1:1 移植 14 项小写字段（3 组、keys 最多 10 把、名称必填禁空格、UUID 精确 32 位、
+        //      名称/MAC/UUID 去重、scan_mode 快中慢、night_start/end HH:MM、三条跨字段约束与逐字中文错误文案）；
+        //   ② 存储/拉取记录按方案隔离（门锁沿用旧 prefs，三轮车独立 prefs）；三轮车首次进入预置
+        //      jinpengsanlunche 为未保存状态（本地服务器返回 404），保存或刷新成功后才对外返回 200，
+        //      并显示空 keys 清空风险黄色警告，避免误清空板端钥匙；
+        //   ③ 本地服务/前台服务/控制器支持方案热切换（单端口单实例，ACTION_SWITCH 重启并按方案更新通知标题、
+        //      /health 返回 espS3-remote-config 或 espAutoUnlock-remote-config、拉取记录与上报按方案隔离）；
+        //   ④ 页面改为单入口（工具页「配置从服务器」）+ 顶部方案切换，表单按方案的字段描述通用渲染
+        //      （新增枚举快/中/慢选项行、HH:MM 时间输入、两套钥匙占位提示与数量上限）。
+        // v0.10.002：修复配置从服务器通知残留与方案状态区分问题——
+        //   ① 前台服务移除通知：onCreate 不再无条件挂前台，改为 onStartCommand 按动作处理；
+        //      ACTION_STOP 不补挂通知并直接 shutdown；shutdown/onDestroy/启动失败与 promote 失败路径统一执行
+        //      stopForeground(STOP_FOREGROUND_REMOVE) + NotificationManager.cancel(2104) 彻底移除通知；
+        //      runServer 刷新通知前校验代次与运行态，避免停止后通知被异步 resurrect；
+        //   ② 方案状态区分：页面切换方案不再静默重启本地服务（本地服务保持原方案运行，activeProfile 仅记录页面方案）；
+        //      服务状态卡明确显示当前对外服务方案、/health 服务名、端口被其他方案占用提示；
+        //      运行本方案时按钮为「停止X本地服务」，占用时提供「切换为X并启动（先停止Y）」与「仅停止Y服务」，
+        //      未运行时为「启动X本地服务」；「最近拉取」「板子拉取记录」「清空确认」均标明所属方案；
+        //      Controller.start 检测运行方案与当前激活方案不一致时下发热切换 ACTION_SWITCH。
+        // v0.10.003：继续修复配置从服务器停止后通知栏残留——
+        //   ① 通知 ID 从 2104 改为 2106，修正与 JikongProximityService（2104）的通知 ID 冲突；
+        //   ② 通知刷新改走 startForeground(2106, ...) 保持通知归属前台服务（失败退回 notify），
+        //      避免部分 ROM 下 notify() 更新后 stopForeground 无法移除；
+        //   ③ removeForegroundNotification 增加 NotificationManagerCompat.cancel、notifLock 互斥与
+        //      notificationAllowed 标志，并在 400ms 后延迟兜底再 cancel 一次，防止在途刷新或 ROM 延迟把通知贴回。
+        // v0.10.004：门锁方案对齐 espS3_220unlock 新版 Web 后台的蓝牙钥匙优化——
+        //   ① 新增门锁蓝牙钥匙独立管理窗口（增删改查）：列表（名称/MAC/UUID/rssi_on/rssi_off/编辑/删除）
+        //      + 表单（添加/编辑/清空表单/自动下一UUID）+ 应用到表单，最多 12 把，文案与 Web 后台对齐；
+        //   ② 蓝牙输入格式化：MAC 支持任意穿插冒号/空白的 12 位十六进制，自动去冒号、转大写并每两位分组为
+        //      AA:BB:CC:DD:EE:FF；UUID 自动去空白/去连字符/转小写并保留末尾单个 *；名称去首尾空白；
+        //      提交候选前（draftToCandidateJson）与 Web collectSettings 的 normalizeKeysArray 一致自动规范化；
+        //   ③ 自动下一UUID：扫描当前列表中以 627269646765000000000000000000 开头的 32 位 UUID，取最大后缀 +1，
+        //      后缀 01~99 两位补零，超过 99 提示无法生成；三轮车方案保持原有内联钥匙编辑器不变。
+        // v0.10.005：三轮车方案同步对齐蓝牙钥匙优化（三项目保持最新，espAutoUnlock 后续更新对接）——
+        //   ① LockConfigSpec 新增 keyManagerRuleSummary 与 validateKeyInput（按方案校验并规范化单把钥匙），
+        //      管理窗口改为通用 KeyManagerDialog（门锁/三轮车共用，占位提示/规则提示由方案提供）；
+        //   ② 三轮车启用独立管理窗口（useKeyManagerDialog=true，最多 10 把，不显示自动下一 UUID）：
+        //      名称必填且不能含空格、MAC 与 UUID 不能同时为空、UUID 32 位十六进制自动去连字符转小写、无 * 通配、
+        //      名称/MAC/UUID 列表内不允许重复、可选 rssi 阈值校验；MAC 支持无冒号输入自动转大写分组；
+        //   ③ 三轮车 draftToCandidateJson 提交前同样自动规范化 MAC/UUID/名称，与门锁及 Web normalizeKeysArray 对齐。
+        // v0.10.006：对齐 espAutoUnlock 2026-12-30 出厂默认值调整（协议、字段名、校验规则均不变）——
+        //   三轮车方案 factoryDefaults()：rssi_on -60→-80、rssi_off -75→-90、log_level 2→0；
+        //   跨字段约束 rssi_on > rssi_off 仍成立（-80 > -90）；validateSettings/diffFromDefaults/displayDraft
+        //   自动使用 factoryDefaults()，不改这三项时保存的覆盖项 JSON 不含这三项；门锁方案不受影响。
+        // v0.10.007：多项目平台标识 platform 对接（espS3_220unlock/docs/12_多项目平台标识对接说明.md）——
+        //   ① LockConfigProfile 新增 platform（DOOR=espS3_220unlock / TRICYCLE=espAutoUnlock）；
+        //   ② LockConfigWebClient 新增 extractPlatform（优先 JSON platform，缺失用 X-Platform 头兜底）：
+        //      fetchDeviceList 与 fetch 在解析业务数据前严格校验，404/400 等错误响应也先校验；
+        //      不匹配或缺失返回 PlatformMismatch（DeviceListOutcome/RefreshOutcome 新增分支）；
+        //   ③ LockConfigPageState.refresh 改为两阶段：先拉取并校验全部设备平台标识，任一不匹配立即中止整次刷新
+        //      且不写入任何本地数据（含设备列表/配置），设置 platformMismatchMessage 弹窗；
+        //      最近刷新结果记录「平台不匹配，本次刷新已取消（本地配置未修改）」；
+        //   ④ LockConfigServer 所有 JSON 响应统一注入 platform 字段并写 X-Platform 响应头；
+        //   ⑤ LockConfigPage 新增平台不匹配 AlertDialog（区分缺失标识与其它项目服务器文案）。
+        // v0.11.001：新增第三方案 BLE_LOCK（esp32BleUnlockAdapter 蓝牙门锁，11 项小写字段、3 组）——
+        //   ① LockConfigProfile 新增 BLE_LOCK（_blelock / 蓝牙门锁配置 / esp32BleUnlockAdapter-remote-config /
+        //      platform=esp32BleUnlockAdapter / 预置未保存默认设备 ruhumen302）；
+        //   ② 新增 LockConfigBleLockSchema：与项目 config_store.py 1:1（5 把默认钥匙、rssi_on=-80/rssi_off=-90、
+        //      hit_frames=1/far_frames=3/far_hold_s=8/loss_timeout_s=15、scan_mode=快/scan_cycle_ms=2000、
+        //      lock_delay_s=5/remote_auto_lock_s=30）；keys 最多 10 把且至少 1 把、名称必填禁空白≤32、
+        //      MAC 支持冒号/短横线/空格自动规范化、UUID 8~32 位十六进制允许末尾单个 *、名称/MAC/UUID 去重、
+        //      单钥匙生效阈值与全局阈值交叉校验 on > off 与逐字中文错误文案；
+        //   ③ 钥匙管理窗口泛化支持 minKeys（蓝牙门锁删除至最后 1 把时拒绝并提示）、
+        //      validateKeyInput 增加当前全局 rssi 阈值参数用于生效阈值交叉校验；自动下一 UUID 前缀启用；
+        //   ④ Store pending 逻辑推广为 defaultDeviceId != null；平台不匹配文案新增 esp32BleUnlockAdapter（蓝牙门锁）。
+        versionCode = 11000001
+        versionName = "0.11.001"
 
         // 实时公交（v0.3.091）：高德 Key 默认内置，同时支持运行期在「实时公交 → 我的」覆盖。
         // Android 平台 Key 用于 3dmap 地图/搜索/定位 SDK（绑定包名 my.bridge.com + 调试签名 SHA-1）；

@@ -424,10 +424,37 @@ fun MainScreen(modifier: Modifier = Modifier) {
             if (my.bridge.com.game.GameUiState.showHub) {
                 my.bridge.com.game.GameHubPage()
             }
+            // 计算器页（工具页「🧮 计算器」宫格进入）：四则 + 括号 + 连续计算 + 纸带与完整历史。
+            if (my.bridge.com.calculator.CalculatorUiState.showPage) {
+                my.bridge.com.calculator.CalculatorPage()
+            }
+            // 秒表页（工具页「秒表」宫格进入）：圆形模拟表盘 + 大按钮 + 计次记录，
+            // 运行状态与计次本机持久化，退出后按真实时间续计。
+            if (my.bridge.com.stopwatch.StopwatchUiState.showPage) {
+                my.bridge.com.stopwatch.StopwatchPage()
+            }
+            // 指南针页（工具页「指南针」宫格进入）：真北罗盘 + 8 字校准提示 + 水平气泡。
+            if (my.bridge.com.compass.CompassUiState.showPage) {
+                my.bridge.com.compass.CompassPage()
+            }
+            // 尺子页（工具页「尺子」宫格进入）：屏幕尺（硬币校准）+ 摄像头参照物两点测距。
+            if (my.bridge.com.ruler.RulerUiState.showPage) {
+                my.bridge.com.ruler.RulerPage()
+            }
+            // 配置从服务器页（工具页「配置从服务器」宫格进入）：单入口页内切换门锁/三轮车方案，
+            // 本地配置从服务器（0.0.0.0:15167）+ Web 手动刷新 + 按方案渲染的配置原生后台。
+            if (my.bridge.com.lockconfig.LockConfigUiState.showPage) {
+                my.bridge.com.lockconfig.LockConfigPage()
+            }
             // 五子棋对局页（游戏中心「五子棋」进入）：原生 Canvas 棋盘 + 完整优化 AI；
             // 组合顺序在游戏中心之后，保证对局页 BackHandler 优先接管返回键。
             if (my.bridge.com.game.GameUiState.showGomoku) {
                 my.bridge.com.game.gomoku.GomokuPage()
+            }
+            // 斗地主对局页（游戏中心「斗地主」进入）：强制横屏 + 原生 Compose 牌桌，
+            // 组合顺序在游戏中心之后，保证对局页 BackHandler 优先接管返回键。
+            if (my.bridge.com.game.GameUiState.showDoudizhu) {
+                my.bridge.com.game.doudizhu.DoudizhuPage()
             }
             // 退出提醒冒泡（内容区底部居中，自动 2 秒消失）。
             // v0.1.57 美化：品牌蓝图标圆徽 + 深色渐变胶囊 + 投影（用户要求美观，
@@ -501,9 +528,20 @@ fun MainScreen(modifier: Modifier = Modifier) {
         val radioOpen = my.bridge.com.radio.RadioUiState.showPage
         // 白噪音混音台页为全屏覆盖页，打开时隐藏 APP 底部工具栏。
         val whiteNoiseOpen = my.bridge.com.whitenoise.WhiteNoiseUiState.showPage
-        // 游戏中心/五子棋页为全屏覆盖页，打开时隐藏 APP 底部工具栏。
-        val gameOpen = my.bridge.com.game.GameUiState.showHub || my.bridge.com.game.GameUiState.showGomoku
-        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen || carControlOpen || radioOpen || whiteNoiseOpen || gameOpen || BusUiState.showPage || playerOpen)) {
+        // 游戏中心/五子棋/斗地主页为全屏覆盖页，打开时隐藏 APP 底部工具栏。
+        val gameOpen = my.bridge.com.game.GameUiState.showHub ||
+            my.bridge.com.game.GameUiState.showGomoku ||
+            my.bridge.com.game.GameUiState.showDoudizhu
+        // 计算器页为全屏覆盖页，打开时隐藏 APP 底部工具栏。
+        val calculatorOpen = my.bridge.com.calculator.CalculatorUiState.showPage
+        // 秒表页为全屏覆盖页，打开时隐藏 APP 底部工具栏。
+        val stopwatchOpen = my.bridge.com.stopwatch.StopwatchUiState.showPage
+        // 指南针页与尺子页为全屏覆盖页，打开时隐藏 APP 底部工具栏。
+        val compassOpen = my.bridge.com.compass.CompassUiState.showPage
+        val rulerOpen = my.bridge.com.ruler.RulerUiState.showPage
+        // 配置从服务器页为全屏覆盖页，打开时隐藏 APP 底部工具栏。
+        val lockConfigOpen = my.bridge.com.lockconfig.LockConfigUiState.showPage
+        if (!((selectedBottom == 1 && !wechatNavVisible) || (selectedBottom == 2 && !salesNavVisible) || jkImmersive || immichImmersive || aggImmersive || huangliOpen || carControlOpen || radioOpen || whiteNoiseOpen || gameOpen || calculatorOpen || stopwatchOpen || compassOpen || rulerOpen || lockConfigOpen || BusUiState.showPage || playerOpen)) {
             BridgeBottomBar(
                 selected = selectedBottom,
                 unreadWechat = my.bridge.com.wechat.WechatState.state.unreadTotal,

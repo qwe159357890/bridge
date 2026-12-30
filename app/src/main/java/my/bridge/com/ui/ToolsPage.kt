@@ -40,10 +40,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import my.bridge.com.R
 import my.bridge.com.bus.BusUiState
+import my.bridge.com.calculator.CalculatorUiState
 import my.bridge.com.carcontrol.CarControlUiState
+import my.bridge.com.compass.CompassUiState
 import my.bridge.com.familytree.FamilyTreeUiState
 import my.bridge.com.game.GameUiState
 import my.bridge.com.huangli.HuangliUiState
+import my.bridge.com.lockconfig.LockConfigUiState
 import my.bridge.com.news.NewsUiState
 import my.bridge.com.paperang.PaperangUiState
 import my.bridge.com.query.GoldTrendUiState
@@ -52,6 +55,8 @@ import my.bridge.com.query.HistoryUiState
 import my.bridge.com.query.OilUiState
 import my.bridge.com.query.WeatherUiState
 import my.bridge.com.radio.RadioUiState
+import my.bridge.com.ruler.RulerUiState
+import my.bridge.com.stopwatch.StopwatchUiState
 import my.bridge.com.whitenoise.WhiteNoiseUiState
 
 /**
@@ -146,6 +151,16 @@ fun ToolsPage(onExitToHome: () -> Unit = {}) {
                             "白噪音" -> WhiteNoiseUiState.showPage = true
                             // 「游戏」宫格 → 游戏中心九宫格页（首个内置五子棋，原生实现 + 完整 AI 优化）
                             "游戏" -> GameUiState.openHub()
+                            // 「计算器」宫格 → 简易计算器页（v0.3.132，四则/括号/连续计算 + 纸带历史）
+                            "计算器" -> CalculatorUiState.open()
+                            // 「秒表」宫格 → 秒表页（v0.05.001，模拟表盘 + 计次 + 退出后按时间戳续计）
+                            "秒表" -> StopwatchUiState.open()
+                            // 「指南针」宫格 → 指南针页（v0.06.001，真北罗盘 + 校准提示 + 水平气泡）
+                            "指南针" -> CompassUiState.open()
+                            // 「尺子」宫格 → 尺子页（v0.07.001，屏幕尺校准 + 摄像头参照物测距）
+                            "尺子" -> RulerUiState.open()
+                            // 「配置从服务器」宫格 → 配置从服务器页（v0.10.001，门锁/三轮车双方案，本地从服务器 + Web 刷新 + 原生后台）
+                            "配置从服务器" -> LockConfigUiState.open()
                             else -> Toast.makeText(context, "「${item.name}」功能开发中", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -176,16 +191,17 @@ private val ToolPlaceholderItems = listOf(
     ToolPlaceholder("🎧", "白噪音"),
     ToolPlaceholder("🖨️", "喵喵机打印"),
     ToolPlaceholder("🎮", "游戏"),
-    ToolPlaceholder("🧮", "计算器"),
+    ToolPlaceholder("", "计算器", R.drawable.ic_calculator),
+    ToolPlaceholder("", "秒表", R.drawable.ic_stopwatch),
+    ToolPlaceholder("", "指南针", R.drawable.ic_compass),
+    ToolPlaceholder("", "尺子", R.drawable.ic_ruler),
+    ToolPlaceholder("🔐", "配置从服务器"),
     ToolPlaceholder("📝", "记事本"),
-    ToolPlaceholder("⏱️", "秒表"),
     ToolPlaceholder("⏰", "闹钟"),
     ToolPlaceholder("📷", "相机"),
     ToolPlaceholder("🎙️", "录音"),
     ToolPlaceholder("🖼️", "相册"),
     ToolPlaceholder("📄", "文件"),
-    ToolPlaceholder("🧭", "指南针"),
-    ToolPlaceholder("📏", "尺子"),
     ToolPlaceholder("🔦", "手电筒"),
     ToolPlaceholder("🧾", "二维码"),
     ToolPlaceholder("🌐", "翻译"),

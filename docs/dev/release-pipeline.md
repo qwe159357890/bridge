@@ -15,10 +15,14 @@
 
 ## 贯穿铁律（任一违反 = 发布失败）
 
-1. **版本号唯一来源**：`app/build.gradle.kts` 的 `versionCode` / `versionName`，每次发布必递增，tag 与 versionName 一致。发版前先查 `docs/CHANGELOG.md` 锚点表确认该版本号未被占用（占用即手机检查更新不触发，v0.2.179 教训）。
+1. **版本号编号规则与唯一来源（2026-12-26 起，自计算器 v0.04.001 启用，为全项目唯一现行规则）**：
+   - `versionName` 格式：`大版本.功能号两位.功能内流水三位`，如计算器首版 `0.04.001`；同一功能修复/优化递增流水 `0.04.002`…`0.04.999`；下一个新功能切到下一个功能号并从头开始 `0.05.001`；功能号 99 用完后进大版本 `1.00.001`。
+   - `versionCode` 必须严格递增，映射公式：`大版本 * 100_000_000 + 功能号 * 1_000_000 + 流水号`。例：`0.04.001 → 4,000,001`、`0.05.001 → 5,000,001`、`0.99.999 → 99,000,999`、`1.00.001 → 100,000,001`（均小于 Android 上限 2,100,000,000，且各功能块不重叠）。
+   - 服务端按点号分段后的整数元组比较 `versionName`（`0.04.001 → (0,4,1)`），不存在 `0.09.999` 与 `0.10.001` 冲突（`9 < 10`）；**严禁把版本号无点号拼接或按数字和编码**；前导零仅用于展示。
+   - **唯一来源**：`app/build.gradle.kts` 的 `versionCode` / `versionName`；APK 文件名（如 `bridge-v0.04.001.apk`）、`update.json` 的 `version`、`versionName` 三处数值必须一致，tag 与 versionName 一致；`versionCode` 不得回退或复用。发版前先查 `docs/CHANGELOG.md` 锚点表确认该版本号未被占用（占用即手机检查更新不触发，v0.2.179 教训）。
 2. **产物验证只认 aapt**：`D:/Tool/androidsdk/build-tools/35.0.0/aapt.exe dump badging <apk> | head -2` 比对 versionCode/versionName；比对文件大小是假验证。
 3. **APK 与 update.json 必须同步**：只拷 APK 漏改 update.json，手机端判「已是最新」，升级链全断。
-4. **唯一留存**：发布完成后全项目只保留 `server/data/updates/bridge-vX.Y.Z.apk` 一份；`app/build/...`、`releases/`、`updates/` 旧版本全部删除。
+4. **唯一留存**：发布完成后全项目只保留 `server/data/updates/bridge-v<版本号>.apk` 一份（如 `bridge-v0.04.001.apk`）；`app/build/...`、`releases/`、`updates/` 旧版本全部删除。
 5. **GitHub 资源下载一律走代理前缀** `https://v4.gh-proxy.org/`（大文件 API 直连会超时中断）。
 6. **token 磁盘直读**：项目根目录 `gh_token.txt`（已 .gitignore），绝不经对话/工具参数传递（会被掩码替换致 401）。
 7. **全量同步排除集** = `gradlew`、`gradlew.bat`、`app/bridge-debug.keystore`（keystore 是签名命脉，必须留库）；`references/` 大文件 zip 不入 GitHub，仅本地存放。
@@ -32,7 +36,7 @@
 # JDK 17（编译环境固定）
 $env:JAVA_HOME = "D:\Tool\Java\jdk-17.0.20.1+1"
 
-# 1. 递增版本号：app/build.gradle.kts → versionCode / versionName（各 +1）
+# 1. 递增版本号：按顶部「版本号编号规则」更新 app/build.gradle.kts → versionName 与 versionCode 映射
 # 2. 编译打包（失败则 .\gradlew clean 后重编）
 .\gradlew :app:assembleDebug
 
@@ -50,8 +54,8 @@ D:\Tool\androidsdk\build-tools\35.0.0\aapt.exe dump badging app\build\outputs\ap
 目标机器 = **魔百盒（mbh）**，LAN `192.168.31.30`（SSH 别名 `mbh`，免密可用，Armbian aarch64）。不再泛指其它机器或流程。
 
 ```powershell
-# ① 本地落地：拷贝 APK 到更新目录（命名 bridge-vX.Y.Z.apk）
-Copy-Item app\build\outputs\apk\debug\app-debug.apk server\data\updates\bridge-vX.Y.Z.apk
+# ① 本地落地：拷贝 APK 到更新目录（命名 bridge-v<大版本>.<功能号两位>.<流水三位>.apk，如 bridge-v0.04.001.apk）
+Copy-Item app\build\outputs\apk\debug\app-debug.apk server\data\updates\bridge-v0.04.001.apk
 
 # ② 回填 update.json：version / notes / sha256 / size / released_at（打包后现算）
 #    （sha256: Get-FileHash 算；size: (Get-Item).Length）
@@ -59,9 +63,9 @@ Copy-Item app\build\outputs\apk\debug\app-debug.apk server\data\updates\bridge-v
 # ③ 唯一留存（本地）：删 app\build\...\app-debug.apk、releases\ 副本、updates\ 旧版本 APK
 
 # ④ 远程部署（PowerShell 下逐条执行）
-ssh mbh "cd /home/qwe159357/software/appClient/server/data/updates && mkdir -p .bak && mv bridge-v旧.apk .bak/ && cp update.json .bak/update.json.v旧"
-scp server\data\updates\bridge-vX.Y.Z.apk server\data\updates\update.json mbh:/home/qwe159357/software/appClient/server/data/updates/
-ssh mbh "sha256sum /home/qwe159357/software/appClient/server/data/updates/bridge-vX.Y.Z.apk"   # 与本地比对一致
+ssh mbh "cd /home/qwe159357/software/appClient/server/data/updates && mkdir -p .bak && mv bridge-v旧版本.apk .bak/ && cp update.json .bak/update.json.v旧版本"
+scp server\data\updates\bridge-v0.04.001.apk server\data\updates\update.json mbh:/home/qwe159357/software/appClient/server/data/updates/
+ssh mbh "sha256sum /home/qwe159357/software/appClient/server/data/updates/bridge-v0.04.001.apk"   # 与本地比对一致
 ssh mbh "sudo supervisorctl restart appclient:appclient-server"
 
 # ⑤ 验证（★ mbh 服务端 API 必须走 ssh 到本机 curl，从外部直连收不到响应）
@@ -83,7 +87,7 @@ ssh mbh "curl -s 127.0.0.1:15160/api/updates/latest"   # version 已切换为新
 | 锚点字段 | 含义 |
 |---|---|
 | main 同步提交 | API 推送产生的 commit sha（推送后回填核对） |
-| 发布标签 | `vX.Y.Z` → CI run 编号与结论 |
+| 发布标签 | `v<版本号>`（如 `v0.04.001`）→ CI run 编号与结论 |
 | 更新通道产物（mbh） | APK 文件名、sha256、字节数、aapt 验证值 |
 | 真机装机 | 设备/版本实证（若有） |
 
@@ -93,7 +97,7 @@ git 协议常不可用，走 GitHub Git Data API。脚本结构（模板：`buil
 
 ```
 blob（逐文件 base64）→ tree（base_tree=远程 HEAD）→ commit → PATCH refs/heads/main
-→ 创建 tag refs/tags/vX.Y.Z（422 已存在则 PATCH 强制改指向）
+→ 创建 tag refs/tags/v<版本号>（如 refs/tags/v0.04.001；422 已存在则 PATCH 强制改指向）
 → POST actions/workflows/release.yml/dispatches（ref=标签名）
 ```
 
@@ -108,7 +112,7 @@ blob（逐文件 base64）→ tree（base_tree=远程 HEAD）→ commit → PATC
 python <脚本>   # GET actions/runs?limit=1，或 gh_api.py runs --limit 1 --detail
 
 # 2. gh-proxy 下载 Release APK 复核（CI 产物与已部署产物版本必须一致）
-curl.exe -L -o releases\bridge-vX.Y.Z-ci.apk "https://v4.gh-proxy.org/https://github.com/qwe159357890/bridge/releases/download/vX.Y.Z/app-debug.apk"
+curl.exe -L -o releases\bridge-v0.04.001-ci.apk "https://v4.gh-proxy.org/https://github.com/qwe159357890/bridge/releases/download/v0.04.001/app-debug.apk"
 
 # 3. aapt 复核 versionCode/versionName == 目标值；sha256 记入锚点
 # 4. 复核通过后删除下载副本（遵守唯一留存铁律）
@@ -153,4 +157,4 @@ curl.exe -L -o releases\bridge-vX.Y.Z-ci.apk "https://v4.gh-proxy.org/https://gi
 
 ---
 
-*本流程由 2026-12-01 v0.3.016 发布定版固化。*
+*本流程由 2026-12-01 v0.3.016 发布定版固化；2026-12-26 自计算器 v0.04.001 起切换为「大版本.功能号两位.功能内流水三位」版本号编号规则。*

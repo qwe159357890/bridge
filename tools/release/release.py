@@ -5,7 +5,8 @@ Bridge 一键发布脚本：自动建仓库 → push 代码 → 触发 GitHub Ac
 用法：
     python tools/release/release.py [tag]
 
-    tag  可选，不传则自动生成 v0.1.0 形式；传了则用指定 tag（如 v0.1.1）
+    tag  可选，不传则按「大版本.功能号两位.功能内流水三位」自动递增生成
+         （如当前 0.04.001 → 下一个标签 v0.04.002）；传了则用指定 tag（如 v0.04.002）
 
 依赖：
     - 项目根目录存在 github.env（从 github.env.example 复制并填写真实值）
@@ -29,7 +30,8 @@ Bridge 一键发布脚本：自动建仓库 → push 代码 → 触发 GitHub Ac
         2) 装机三通道任选（按可靠性排序）：
            a. USB / WiFi adb（局域网 192.168.31.x:5555，秒装）：adb install -r <apk>
            b. check_update 通道（手机仅移动数据也可）：APK 拷入 server/data/updates/
-              （命名 bridge-vX.Y.Z.apk）+ 改 server/data/updates/update.json（version+notes）
+              （命名 bridge-v<版本号>.apk，如 bridge-v0.04.001.apk）
+              + 改 server/data/updates/update.json（version+notes）
               ——central-server 实时读该目录，无需重启；手机 App 内点「检查更新」
            c. adb over VNT 虚拟网：仅应急，adb shell 握手在隧道上极不稳定
               （push 可能成功但 shell 恒失败 device offline），且大流量可能压崩
@@ -66,8 +68,11 @@ RELEASE_DIR = ROOT / "releases"
 GITHUB_API = "https://api.github.com"
 
 
+VERSION_NAME_RE = re.compile(r"^(\d+)\.(\d{2})\.(\d{3})$")
+
+
 def read_current_version():
-    """从 app/build.gradle.kts 读取当前 versionName（如 "0.1.0"）。"""
+    """从 app/build.gradle.kts 读取当前 versionName（如 "0.04.001"）。"""
     gradle_file = ROOT / "app" / "build.gradle.kts"
     try:
         text = gradle_file.read_text(encoding="utf-8")
@@ -77,29 +82,53 @@ def read_current_version():
         return None
 
 
+def version_code_for(version_name):
+    """按新规则计算 versionCode：大版本*100_000_000 + 功能号*1_000_000 + 流水号。"""
+    m = VERSION_NAME_RE.match(version_name)
+    if not m:
+        raise ValueError(f"版本号格式必须为「大版本.功能号两位.功能内流水三位」，当前：{version_name}")
+    major, feature, build = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    return major * 100_000_000 + feature * 1_000_000 + build
+
+
 def bump_version(new_version):
-    """把 versionName 写回 app/build.gradle.kts，保持本地与 CI 一致。"""
+    """把 versionName 与映射后的 versionCode 写回 app/build.gradle.kts，保持本地与 CI 一致。"""
+    code = version_code_for(new_version)
     gradle_file = ROOT / "app" / "build.gradle.kts"
     text = gradle_file.read_text(encoding="utf-8")
     text = re.sub(r'(versionName\s*=\s*[^"]*")[^"]*(")', r'\g<1>' + new_version + r'\g<2>', text, count=1)
+    text = re.sub(r'(versionCode\s*=\s*)\d+', r'\g<1>' + str(code), text, count=1)
     gradle_file.write_text(text, encoding="utf-8")
 
 
-def auto_next_tag():
-    """读取当前 versionName，递增 patch 号生成下一个 tag。
+def next_version_name(cur):
+    """按新规则生成下一个 versionName。
 
-    例如 "0.1.0" -> "v0.1.1"。同时把 versionName 写回 build.gradle.kts，
-    保证下次递增的起点正确、tag 与 APK 版本号始终一致。
+    - 同一功能内流水 +1：0.04.001 -> 0.04.002
+    - 流水到 999 后进位到下一个功能号并从 001 开始：0.04.999 -> 0.05.001
+    - 功能号到 99 后进位到大版本并回到 00.001：0.99.999 -> 1.00.001
     """
+    m = VERSION_NAME_RE.match(cur or "")
+    if not m:
+        return None
+    major, feature, build = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    build += 1
+    if build > 999:
+        build = 1
+        feature += 1
+        if feature > 99:
+            feature = 0
+            major += 1
+    return f"{major}.{feature:02d}.{build:03d}"
+
+
+def auto_next_tag():
+    """读取当前 versionName，按新规则生成下一个 tag（返回 v 前缀字符串，不写文件）。"""
     cur = read_current_version()
-    if not cur:
+    next_name = next_version_name(cur) if cur else None
+    if not next_name:
         return None
-    parts = cur.split(".")
-    try:
-        parts[-1] = str(int(parts[-1]) + 1)
-    except ValueError:
-        return None
-    return "v" + ".".join(parts)
+    return "v" + next_name
 
 # 内置 gh-proxy 加速代理列表（按优先级顺序，公开仓库时生效）。
 # 私有仓库这些代理会 404，脚本会自动回退到 token 直连 API。
@@ -346,12 +375,14 @@ def main():
     # 3. 打 tag 触发打包（先确定 tag 并写回版本号，再提交，保证版本号与 tag 一致）
     if not tag:
         tag = auto_next_tag()
-        # 自动生成 tag 时，同步把 versionName 写回 build.gradle.kts，
-        # 保证下次打包的版本号起点正确（versionName == tag 去掉 v 前缀）。
-        if tag:
-            bump_version(tag.lstrip("v"))
     if not tag:
-        print("[错误] 无法确定版本号，请在命令行指定 tag，如 v0.1.1")
+        print("[错误] 无法确定版本号，请在命令行指定 tag，如 v0.04.002")
+        sys.exit(1)
+    # 无论自动还是显式 tag，都按新规则同步写回 versionName 与 versionCode
+    try:
+        bump_version(tag.lstrip("v"))
+    except ValueError as e:
+        print(f"[错误] {e}")
         sys.exit(1)
 
     # 2. 提交并 push（包含上面写回的版本号改动）

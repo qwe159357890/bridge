@@ -24,6 +24,427 @@
 
 ---
 
+## 2026-12-30 · 📦 仓库全量同步落盘：补推 v0.3.132→v0.11.001 全部功能与差值总结（182 新增 + 14 修改）
+
+**节点意义**：上一次 GitHub 仓库推送停留在 v0.3.131（2026-12-26，提交 `1f70052bd5354ae34e57c288db9eb9069c347871` + 锚点提交 `8add6e6c9d149f3afa099d8411ac757f97bf6a8f`）；此后本地连续完成了计算器、秒表、指南针、尺子、斗地主、配置从服务器（门锁/三轮车/蓝牙门锁三方案）等全部功能但均只上传魔百盒更新通道未推仓库。本次按用户要求：比对远程 main 与当前工作区全部差值 → 形成完整中文落盘文档 → 补充详细中文锚点 → 通过 GitHub API 一次推送到 main。
+
+**差值比对结论（GitHub API 递归 tree vs 本地原始 blob SHA-1）**：
+- 基线远程 main：`8add6e6c9d149f3afa099d8411ac757f97bf6a8f`（1103 个 blob），对比范围覆盖 app/core/server/docs/assets/design/tools 等可同步范围共 1117 个候选；
+- **新增 182 个**、**实质修改 14 个**、内容未变 777 个；另有 13 个仅 CRLF/LF 换行差异文件按 LF 归一后内容完全一致，不纳入推送；
+- 每次推送前先与远程 tree 做原始 SHA 比对，避免把远程 CRLF 存量文件误判为修改（首次按 LF 归一比对曾误报 158 个修改，改用原始字节 SHA 后仅剩 27 个，再剔除 13 个纯换行差异得 14 个真实修改）。
+
+**新增功能脉络（182 新增文件）**：
+- **计算器**（v0.3.132→v0.04.004，6 文件）：BigDecimal 精确十进制引擎、按键输入状态机、纸感界面、计算过程高度自适应与完整历史（200 条）；专用 PNG 图标。
+- **秒表**（v0.05.001，4 文件）：模拟表盘/30 分钟子表盘/平滑秒针/76dp 大按钮/计次最快最慢/墙钟时间戳续计；专用 PNG 图标。
+- **指南针 + 尺子**（v0.06.001/v0.07.001，5 文件）：真北校正指南针与 8 字校准/水平气泡；屏幕尺硬币校准 + CameraX 双步参照物测距、可调端点与水平吸附；矢量图标。
+- **斗地主**（v0.08.001/002，9 文件源码 + 129 条 res/raw 音频 + 图标 + 原型 HTML + 指南/报告）：13 类牌型规则、三档 AI、完整叫抢加倍出牌结算、精确报牌语音与 BGM、强制横屏牌桌、Gson 存档；ProGuard 补 6 条 keep。
+- **配置从服务器**（v0.09.001→v0.11.001，15 文件 + 指南）：本地 15167 HTTP 从服务器与前台服务（通知 ID 经 2104→2106 避开极控冲突）、门锁/三轮车/蓝牙门锁三方案抽象（Profile + Spec）、刷新全部与两阶段平台标识校验（platform/X-Platform）、板子拉取记录与中转上报、蓝牙钥匙独立管理窗口与输入格式化、三轮车默认值同步、蓝牙门锁 11 项/5 把默认钥匙/至少保留 1 把。
+- 其余新增：6 篇使用文档、1 份可行性报告、1 份服务端收音机目录 `server/data/radio/stations.json`。
+
+**实质修改（14 个）**：`app/build.gradle.kts`（版本号 0.3.131→0.11.001 与全量版本注释）、`proguard-rules.pro`、`AndroidManifest.xml`（LockConfigServerService）、`GameHubPage.kt`/`GameUiState.kt`（斗地主入口/图标/横屏）、`MainScreen.kt`（六个新页面覆盖层）、`ToolsPage.kt`（新工具入口与排序）、`docs/CHANGELOG.md`、`docs/INDEX.md`、`docs/dev/crash-ledger.md`、`docs/dev/release-pipeline.md`（新版本号规则与映射公式）、`docs/guides/游戏.md`、`server/data/updates/update.json`、`tools/release/release.py`（新版本号校验/映射/递增）。另新增本同步落盘文档与同步脚本。
+
+**完整落盘文档**：[docs/dev/仓库同步差异总结_v0.3.131至v0.11.001.md](dev/仓库同步差异总结_v0.3.131至v0.11.001.md)（含逐模块文件清单、13 个仅换行差异、未推送排除清单与同步锚点）。
+
+**未推送 / 排除**：`librtcsdk.so`（20MB 密钥扫描约定）、`gradlew`/`gradlew.bat`（避免 Windows CRLF 覆盖 Linux 可执行权限）、`assets/design/sounds` 131 个原型重复 mp3、`data/radio/stations.json` 中间产物、`docs/dev/snapshots`、token/本地配置/构建产物/历史 API 发布脚本等；斗地主 129 条 `res/raw/ddz_*.mp3` 因原生代码直接引用必须随代码推送（约 3.69MB）。
+
+**关键经验沉淀**：
+- **API 同步前必须用远程 tree 的原始 blob SHA 比对本地原始字节**：先前对文本做 LF 归一后再比 SHA，会把远程存量 CRLF 文件（约 130 个）误判为已修改并引入无意义 blob；改为原始 SHA 比对后再单独判断纯换行差异，才能得到真实修改集（14 个）。
+- **本地 git refs 与远程 API 提交是两套状态**：历史推送走 GitHub API 直写 main，本地分支落后/分叉属预期，判断同步差值必须以远程 API tree 为准而不是 `git status`；同时旧锚点里「未推送」的说明由本条总锚点统一接管。
+- **代码与资源必须成对推送否则仓库不可编译**：斗地主原生代码引用 129 个 raw mp3，虽然原型音频可省，但 `res/raw/ddz_*.mp3` 必须随代码同步，避免日后手动触发 CI 构建失败。
+
+### 仓库同步锚点（全量补推 v0.3.132→v0.11.001）
+
+| 项 | 值 |
+|---|---|
+| 同步前远程 main | `8add6e6c9d149f3afa099d8411ac757f97bf6a8f`（v0.3.131 锚点提交，代码提交 `1f70052bd5354ae34e57c288db9eb9069c347871`） |
+| 本次同步提交 | 待推送后回填（推送完成后更新本行与落盘文档锚点表） |
+| 推送方式 | GitHub Git Data API（blob→tree→commit→PATCH main），只推 main，不建标签、不触发 Actions（workflow 仅 `v*` 标签触发） |
+| 推送脚本 | `tools/release/api_push_v0_11_001_sync.py` |
+| 推送范围 | 新增 182 个 + 实质修改 14 个 + 本落盘文档 + 本锚点条目 + 同步脚本；最终文件数与提交号推送后回填 |
+| 落盘文档 | `docs/dev/仓库同步差异总结_v0.3.131至v0.11.001.md`（已在 `docs/INDEX.md` 登记） |
+| 排除清单 | `librtcsdk.so`、`gradlew/gradlew.bat`、`assets/design/sounds`、`data/radio/stations.json`、`docs/dev/snapshots`、敏感/本地产物、历史发布脚本等（详见落盘文档第七节） |
+| 验证 | 推送后再次对远程 main 递归 tree 与本地做原始 SHA 比对，除排除项外应无待同步文件 |
+
+---
+
+## 2026-12-30 · 🔐 配置从服务器新增第三方案：蓝牙门锁（esp32BleUnlockAdapter，v0.11.001）
+
+**节点意义**：第三个智能家居项目 esp32BleUnlockAdapter（ESP32-C3 蓝牙电机智能锁）提出对接需求（docs/调研/手机APP配置从服务器需求方案_蓝牙门锁.md），复用既有配置从服务器框架新增第三方案 BLE_LOCK（门锁/三轮车/蓝牙门锁三方案并行、单端口独立存储互不串扰）。
+
+**现在做了什么**：
+- **第三方案 Profile**（\`LockConfigProfile.kt\`）：新增 \`BLE_LOCK\`（storageSuffix=\`_blelock\`，displayName=蓝牙门锁配置，shortName=蓝牙门锁，boardLabel=蓝牙门锁板，serviceName=\`esp32BleUnlockAdapter-remote-config\`，platform=\`esp32BleUnlockAdapter\`，notificationTitle=蓝牙门锁配置从服务器运行中，defaultDeviceId=\`ruhumen302\`）；Store 预置默认设备与添加设备 pending 逻辑推广为 \`defaultDeviceId != null\`；平台不匹配文案新增 esp32BleUnlockAdapter（蓝牙门锁）。
+- **新增 Schema**（\`LockConfigBleLockSchema.kt\`）：11 项全小写字段/3 组，默认值与板端 config_store.py 1:1（keys 默认 5 把含阈值、rssi_on=-80、rssi_off=-90、hit_frames=1、far_frames=3、far_hold_s=8、loss_timeout_s=15、scan_mode=快、scan_cycle_ms=2000、lock_delay_s=5、remote_auto_lock_s=30）；validateSettings 逐字对齐 PC 校验与中文错误文案（整数范围、全局 rssi_on > rssi_off、far_hold_s < loss_timeout_s、keys 最多 10 且至少 1 把、名称必填禁空白 ≤32、MAC 规范化去冒号/短横线/空格转大写分组、UUID 8~32 位十六进制允许末尾单个 \`*\`、名称/MAC/UUID 去重、单钥匙生效阈值与全局阈值交叉校验 on > off）；\`emptyKeysWarning\` 返回「蓝牙钥匙至少保留 1 把，否则板子无法蓝牙开锁，请先填好钥匙并保存」；\`diffFromDefaults\` 钥匙按规范化签名比较。
+- **弹窗与校验接口增强**（\`LockConfigSchema.kt\`、\`LockConfigPage.kt\`、门锁/三轮车 Schema）：\`LockConfigSpec\` 新增 \`minKeys\`（蓝牙门锁=1，删除最后一把时弹窗内拒绝并提示）；\`validateKeyInput\` 增加当前表单全局 \`rssi_on/rssi_off\` 参数以支持蓝牙门锁单边阈值交叉校验；共享 \`normalizeMacInput\` 同时支持短横线分隔；蓝牙门锁启用钥匙管理弹窗与「自动下一UUID」前缀。
+- **文档与发布**：更新 \`docs/guides/配置从服务器.md\`（版本头、三方案对比表、三方案切换文案、新增 7.3 蓝牙门锁方案、七-补平台标识映射）与 \`docs/INDEX.md\`；\`app/build.gradle.kts\` 升至 \`0.11.001\` / \`11000001\`；本地 \`assembleDebug\` 通过，aapt 验证 \`versionCode=11000001\` / \`versionName=0.11.001\`，APK 189,015,880 字节，sha256 \`5797DD8452BA290665DA6901FCDB552A4A8F294D9A4D7515EC43E87EC115A368\`；上传魔百盒更新通道（旧 0.10.007 移入 \`.bak/\`，\`update.json\` 回填，服务重启后仅保留 0.11.001，两端 sha256 一致）。
+
+**关键经验沉淀**：
+- **第三方案几乎零框架改动**：得益于此前把字段/校验/钥匙规则抽成 \`LockConfigSpec\` 与 Profile 属性驱动，本次只需新增 Profile + Schema，并在接口补两个小能力（minKeys、单钥匙校验带全局阈值参数），HTTP 服务/刷新平台校验/拉取记录/中转上报/存储隔离/UI 表单自动适配。
+- **先读对面 config_store.py 再写 Schema**：不同项目校验细节与文案差异大（蓝牙门锁 keys 至少 1 把、单边阈值与全局交叉校验、MAC 支持短横线、UUID 8~32+*），逐条对照源码移植可避免默认值与错误文案漂移。
+
+### 仓库同步锚点（配置从服务器 v0.11.001）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | `bridge-v0.11.001.apk`，sha256 `5797DD8452BA290665DA6901FCDB552A4A8F294D9A4D7515EC43E87EC115A368`，189,015,880 字节；两端 sha256 一致 |
+| aapt 验证 | `versionCode=11000001` / `versionName=0.11.001` |
+| 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；更新目录仅 `bridge-v0.11.001.apk` 与 `update.json`（version 0.11.001 / versionCode 11000001） |
+| 真机验收 | 待用户检查更新安装后实测：三方案切换、蓝牙门锁默认设备 ruhumen302 未保存 404、钥匙管理窗口与校验、平台不匹配弹窗、板子上电蓝灯快闪拉取 |
+
+---
+
+## 2026-12-30 · 🏷️ 配置从服务器对接多项目平台标识 platform 校验（v0.10.007）
+
+**节点意义**：门锁项目新增 \`espS3_220unlock/docs/12_多项目平台标识对接说明.md\`：两项目共用 15167 端口，要求 App 刷新时校验服务器 \`platform\` 标识，不匹配或缺失则整次拒绝并弹窗，防止门锁/三轮车设备与配置互相污染。
+
+**现在做了什么**：
+- **方案平台标识**（\`LockConfigProfile.kt\`）：新增 \`platform\` 属性，门锁 \`espS3_220unlock\`、三轮车 \`espAutoUnlock\`。
+- **Web 客户端严格校验**（\`LockConfigWebClient.kt\`、\`LockConfigModels.kt\`）：新增 \`extractPlatform\`（优先 JSON 顶层 \`platform\` 字符串，缺失用响应头 \`X-Platform\` 兜底）；\`fetchDeviceList\` 与 \`fetch\` 均在解析业务数据前校验（含 404/400 等错误响应），不匹配或缺失返回 \`DeviceListOutcome.PlatformMismatch\` / \`RefreshOutcome.PlatformMismatch\`。
+- **刷新两阶段与弹窗**（\`LockConfigPageState.kt\`、\`LockConfigPage.kt\`）：刷新全部设备时设备列表平台不匹配立即中止；单设备阶段先全部拉取并校验平台，全部一致后才写本地，任一不匹配整次取消且不修改任何本地数据/设备列表；设置 \`platformMismatchMessage\` 并弹出 AlertDialog（区分连错项目与缺失标识两种文案），最近刷新结果记录「平台不匹配，本次刷新已取消（本地配置未修改）」。
+- **手机本地服务器同步增加标识**（\`LockConfigServer.kt\`）：\`sendJson\` 统一向所有 JSON 响应注入 \`platform\` 字段并写 \`X-Platform\` 响应头（覆盖 \`/health\`、\`/api/config\` 200/404/400 与所有错误 JSON）；板子忽略多余字段不受影响。
+- **文档与发布**：更新 \`docs/guides/配置从服务器.md\`（新增「七-补」平台标识校验章节）与 \`docs/INDEX.md\`；\`app/build.gradle.kts\` 升至 \`0.10.007\` / \`10000007\`；本地 \`assembleDebug\` 通过，aapt 验证 \`versionCode=10000007\` / \`versionName=0.10.007\`，APK 188,999,496 字节，sha256 \`19077D4E3454957370151A3113B9831BD2BDE693B03CD568051FB2373DE14960\`；上传魔百盒更新通道（旧 0.10.006 移入 \`.bak/\`，\`update.json\` 回填，服务重启后仅保留 0.10.007，两端 sha256 一致）。
+
+**关键经验沉淀**：
+- **平台校验必须先于业务状态码**：404/400 等错误响应也可能来自错误项目服务器，若先按状态码判断会把平台不匹配误报为「未配置该设备」；校验顺序必须先提取 \`platform\`（JSON 字段优先、响应头兜底），缺失同样视为拒绝。
+- **整批刷新采用两阶段（先全部校验再落盘）**：先在内存收集全部设备响应并校验平台，全部通过后才写入本地存储，从根上避免「前半批已写、后半批发现平台不匹配」导致本地数据被部分污染。
+- **上线顺序约束**：严格校验要求两台 PC 主服务器先返回 \`platform\`（门锁已完成、三轮车待其作者按第四节更新）；旧版无标识服务器会被 App 拒绝并弹窗提示，不会破坏本地数据。
+
+### 仓库同步锚点（配置从服务器 v0.10.007）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | `bridge-v0.10.007.apk`，sha256 `19077D4E3454957370151A3113B9831BD2BDE693B03CD568051FB2373DE14960`，188,999,496 字节；两端 sha256 一致 |
+| aapt 验证 | `versionCode=10000007` / `versionName=0.10.007` |
+| 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；更新目录仅 `bridge-v0.10.007.apk` 与 `update.json`（version 0.10.007 / versionCode 10000007） |
+| 真机验收 | 待用户检查更新安装后实测：同项目刷新正常、错项目/缺失标识弹窗且本地不变、门锁板与三轮车板本地拉取正常 |
+
+---
+
+## 2026-12-30 · 🔧 三轮车方案出厂默认值同步（v0.10.006）
+
+**节点意义**：espAutoUnlock 项目在需求方案新增第八节，要求 App 同步 2026-12-30 出厂默认值调整（协议、字段名、校验规则均不变）：\`rssi_on -60→-80\`、\`rssi_off -75→-90\`、\`log_level 2→0\`，使默认值与实车板/Web 主服务器一致，避免保存时误判覆盖项。
+
+**核查结果**：对照 \`espAutoUnlock/src/config.py\` 确认仅上述三项默认值变化（\`log_level: LOG_DEBUG = 0\`），config_store 校验、config_server 协议（\`/api/config\`、\`/api/admin/*\`、\`/api/report/pull\`、\`/health\`）均未变；App 端只需改动三轮车 \`factoryDefaults()\`，\`validateSettings\`/\`diffFromDefaults\`/\`displayDraft\` 已统一以 \`factoryDefaults()\` 为基准，无需其它逻辑改动。
+
+**现在做了什么**：
+- \`LockConfigTricycleSchema.factoryDefaults()\`：\`rssi_on=-80\`、\`rssi_off=-90\`、\`log_level=0\`（其余字段默认值不变；跨字段约束 \`rssi_on > rssi_off\` 仍成立 -80 > -90）；未修改这三项保存时差量覆盖项 JSON 不包含它们；门锁方案不受影响。
+- **文档与发布**：更新 \`docs/guides/配置从服务器.md\` §7.2 默认值表三行与说明、\`docs/INDEX.md\`；\`app/build.gradle.kts\` 升至 \`0.10.006\` / \`10000006\`；本地 \`assembleDebug\` 通过，aapt 验证 \`versionCode=10000006\` / \`versionName=0.10.006\`，APK 188,999,496 字节，sha256 \`AAACEA8ACFC462471811D90936F5CAAD2F666ECB42EBCF54544888C41E027211\`；上传魔百盒更新通道（旧 0.10.005 移入 \`.bak/\`，\`update.json\` 回填，服务重启后仅保留 0.10.006，两端 sha256 一致）。
+
+**关键经验沉淀**：
+- **默认值变更只动 \`factoryDefaults()\` 即可全链路生效**：因为显示草稿（默认+覆盖项合并）、校验基准、差量计算（与默认比较）都引用同一默认值来源，改一处即可同时满足「新设备显示新默认」「不改默认保存不产生覆盖项」「与 Web/板子差量语义一致」。
+
+### 仓库同步锚点（配置从服务器 v0.10.006）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | `bridge-v0.10.006.apk`，sha256 `AAACEA8ACFC462471811D90936F5CAAD2F666ECB42EBCF54544888C41E027211`，188,999,496 字节；两端 sha256 一致 |
+| aapt 验证 | `versionCode=10000006` / `versionName=0.10.006` |
+| 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；更新目录仅 `bridge-v0.10.006.apk` 与 `update.json`（version 0.10.006 / versionCode 10000006） |
+| 真机验收 | 待用户检查更新安装后实测：三轮车新设备/默认显示 -80/-90/0，未修改三项保存覆盖项 JSON 不含三项 |
+
+---
+
+## 2026-12-30 · 🔑 三轮车方案同步蓝牙钥匙优化：通用钥匙管理窗口 + 方案化校验/格式化（v0.10.005）
+
+**节点意义**：用户要求三个关联项目保持最新：espAutoUnlock（三轮车）后续也会同步蓝牙钥匙管理窗口与格式化优化，因此 App 端提前把三轮车方案也升级到同一套交互。
+
+**现在做了什么**：
+- **通用化钥匙管理窗口**：\`LockConfigSpec\` 新增 \`keyManagerRuleSummary\` 与 \`validateKeyInput(input, list, editIndex)\`（返回规范化钥匙 + 中文错误）；页面 \`DoorKeyEditorBlock/DoorKeyManagerDialog\` 重构为通用 \`KeyManagerEditorBlock/KeyManagerDialog\`，门锁/三轮车共用，占位提示、规则提示、上限与自动下一 UUID 按钮均由方案配置驱动。
+- **三轮车启用独立管理窗口**：\`TricycleConfigSchema\` 开启 \`useKeyManagerDialog = true\`（\`keyUuidAutoPrefix = null\` 不显示自动下一 UUID）；校验/规范化规则：名称必填且禁空白、MAC/UUID 不能同时为空、UUID 必须 32 位十六进制（去空白/去连字符/转小写、不允许 \`*\`）、名称/MAC/UUID 列表内去重（编辑跳过自身）、可选阈值 -120~0 且 on>off、最多 10 把；MAC 支持无冒号/空白输入自动转大写分组。
+- **提交前规范化**：\`TricycleConfigSchema.draftToCandidateJson\` 同样在生成候选前规范化名称/MAC/UUID；共享 \`normalizeMacInput\` 上移至 \`LockConfigSchema.kt\` 供两方案与提交候选复用；门锁行为保持不变。
+- **文档与发布**：更新 \`docs/guides/配置从服务器.md\`（7.1 调整 + 7.2 三轮车管理窗口与格式化）与 \`docs/INDEX.md\`；\`app/build.gradle.kts\` 升至 \`0.10.005\` / \`10000005\`；本地 \`assembleDebug\` 通过，aapt 验证 \`versionCode=10000005\` / \`versionName=0.10.005\`，APK 188,999,496 字节，sha256 \`434B49E2D7FE251AA58F56CDA8B3074D1735D1AE7CD1ECECF29FBDFA3AE9C4D9\`；上传魔百盒更新通道（旧 0.10.004 移入 \`.bak/\`，\`update.json\` 回填，服务重启后仅保留 0.10.005，两端 sha256 一致）。
+
+**关键经验沉淀**：
+- **跨项目同构能力用「方案接口」承载差异**：把单把钥匙的校验/规范化抽成 \`LockConfigSpec.validateKeyInput\`，管理窗口 UI 只写一份，两个项目各自不同的规则（门锁可选名称+通配 UUID vs 三轮车必填名称+精确 UUID+去重）通过实现隔离，后续三轮车工程升级只需对齐规则/前缀配置。
+- **提前适配但不臆造项目约定**：三轮车暂未定义 UUID 自动生成前缀，移动端只预留 \`keyUuidAutoPrefix\` 开关（null 不显示按钮），不擅自编造前缀；待三项目后续对接时补配置即可。
+
+### 仓库同步锚点（配置从服务器 v0.10.005）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | `bridge-v0.10.005.apk`，sha256 `434B49E2D7FE251AA58F56CDA8B3074D1735D1AE7CD1ECECF29FBDFA3AE9C4D9`，188,999,496 字节；两端 sha256 一致 |
+| aapt 验证 | `versionCode=10000005` / `versionName=0.10.005` |
+| 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；更新目录仅 `bridge-v0.10.005.apk` 与 `update.json`（version 0.10.005 / versionCode 10000005） |
+| 真机验收 | 待用户检查更新安装后实测：三轮车管理窗口增删改查、名称必填/禁空格、MAC 去冒号转大写、UUID 去连字符转小写且 32 位、重复提醒、保存生效 |
+
+---
+
+## 2026-12-30 · 🔑 门锁方案对齐 espS3 新版 Web 后台：蓝牙钥匙独立管理窗口 + 输入格式化（v0.10.004）
+
+**节点意义**：espS3_220unlock 更新了外部服务端（tools/config_server.py、tools/remote_config_admin.html、src/config.py）：新增蓝牙钥匙增删改查独立管理窗口、自动下一 UUID、MAC 去冒号转大写分组与 UUID 小写化等输入格式化。逐项阅读其源码后对齐到移动端门锁方案（协议 /api/config、/api/admin/devices、/api/report/pull、健康服务名与默认值未变化，无需其它改动）。
+
+**对齐确认（对比结果）**：
+- 服务端板子协议与默认值未变：\`/api/config\`、\`/api/admin/devices\`、\`/api/report/pull\`、\`/health=espS3-remote-config\` 一致；config.py 的 BLUETOOTH_KEYS 默认 5 把及阈值与现有 DoorConfigSchema 一致；config_store.py 校验规则（MAC 严格 \`AA:BB:CC:DD:EE:FF\`、UUID 8~32 可带 \`*\`、最多 12 把）未变。
+- 新增能力集中在 Web 管理页前端与 \`POST /api/admin/history/clear\`（Web 端历史清空，非手机 App 职责）；手机端需对齐的是「蓝牙钥匙管理窗口」与「输入格式化/自动下一 UUID」。
+
+**现在做了什么**：
+- **字段模式扩展**（\`LockConfigSchema.kt\`、\`LockConfigDoorSchema.kt\`、\`LockConfigTricycleSchema.kt\`）：\`LockConfigSpec\` 新增 \`useKeyManagerDialog\` 与 \`keyUuidAutoPrefix\`（门锁 true + 前缀 \`627269646765000000000000000000\`；三轮车 false + null）；门锁新增 \`normalizeMac()\`（去空白冒号、转大写、12 位十六进制校验、每两位加冒号）、\`normalizeUuidInput()\`（去空白/连字符/小写并保留末尾单个 \`*\`）、\`isValidUuidInput()\`；\`draftToCandidateJson\` 在生成候选前按 Web \`normalizeKeysArray\` 语义自动规范化 MAC/UUID/名称。
+- **独立蓝牙钥匙管理窗口**（\`LockConfigPage.kt\`）：门锁钥匙字段改为摘要列表 + 「管理蓝牙钥匙（增删改查）」按钮，弹出 \`DoorKeyManagerDialog\`：钥匙列表（序号/名称/MAC/UUID/rssi_on/rssi_off + 编辑/删除）、添加/编辑表单（名称/MAC/UUID/阈值/清空表单/添加到列表或保存修改）、「自动下一UUID」（扫描当前列表固定前缀 32 位 UUID 后缀 01~99 取最大 +1 两位补零，超 99 提示）、成功/错误内联消息、底部「应用到表单 / 取消」；所有文案与规则对齐 Web 后台并兼容 \`*\` 前缀钥匙；三轮车方案内联编辑器保持不变。
+- **文档与发布**：更新 \`docs/guides/配置从服务器.md\`（门锁 7.1 节管理窗口与格式化规则）与 \`docs/INDEX.md\`；\`app/build.gradle.kts\` 升至 \`0.10.004\` / \`10000004\`；本地 \`assembleDebug\` 通过，aapt 验证 \`versionCode=10000004\` / \`versionName=0.10.004\`，APK 188,999,496 字节，sha256 \`0AF8E5B88AD28295A1298D4DD410A0461E7E5B6E534C0C3CAE8D0FC3100DBA97\`；上传魔百盒更新通道（旧 0.10.003 移入 \`.bak/\`，\`update.json\` 回填，服务重启后仅保留 0.10.004，两端 sha256 一致）。
+
+**关键经验沉淀**：
+- **「格式化」要在 UI 与提交候选两处都做**：Web 端在输入失焦（normalizeMacInput）、弹窗校验、JSON 格式化与 collectSettings 提交前（normalizeKeysArray）四处规范化；移动端在管理窗口保存时规范化并在 \`draftToCandidateJson\` 再兜底规范化，既与 Web 行为 1:1，又保证手动输入无冒号小写 MAC 也能直接保存成功；服务端严格校验保持不变。
+- **对齐时保留比 Web 更宽松的兼容点要明示**：Web 弹窗要求 UUID 精确 32 位且不接受 \`*\`，但默认钥匙「其他App手机」本身是 30 位前缀 + \`*\`（且服务端 config_store 允许 8~32+\`*\`）；移动端管理窗口沿用 8~32+\`*\` 校验并在文档注明，避免默认钥匙无法编辑。
+
+### 仓库同步锚点（配置从服务器 v0.10.004）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | `bridge-v0.10.004.apk`，sha256 `0AF8E5B88AD28295A1298D4DD410A0461E7E5B6E534C0C3CAE8D0FC3100DBA97`，188,999,496 字节；两端 sha256 一致 |
+| aapt 验证 | `versionCode=10000004` / `versionName=0.10.004` |
+| 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；更新目录仅 `bridge-v0.10.004.apk` 与 `update.json`（version 0.10.004 / versionCode 10000004） |
+| 真机验收 | 待用户检查更新安装后实测：管理窗口增删改查、MAC 去冒号转大写、UUID 小写化、自动下一UUID、应用并保存后生效 |
+
+---
+
+## 2026-12-30 · 🔧 配置从服务器通知残留二次修复：修正通知 ID 冲突 + 前台化刷新 + 延迟兜底取消（v0.10.003）
+
+**节点意义**：用户实测 v0.10.002 后反馈：点击通知栏「停止」与页面「停止本地服务」服务均确实停止，但通知栏的配置从服务器通知仍未自动清除。排查发现通知 ID 2104 与既有 JikongProximityService 冲突，且通知刷新用 NotificationManager.notify 更新、移除与在途刷新存在竞争，部分 ROM 下停止后仍残留。
+
+**现在做了什么**：
+
+- **通知 ID 冲突修正**（`LockConfigServerService.kt`）：`NOTIFICATION_ID 2104 → 2106`（原 2104 已被 JikongProximityService 使用；现登记顺序：保活 2001、中继 2002、媒体采集 2101、VNT 2102、SSH 2103、极控靠近 2104、蓝牙钥匙 2105 → 配置从服务器 2106）。
+- **通知刷新保持前台归属**：`refreshNotification` 改用 `startForeground(2106, notification)` 更新（失败退回 `notify`），避免 notify() 更新后被部分 ROM 视为独立通知导致 `stopForeground(STOP_FOREGROUND_REMOVE)` 移除不彻底。
+- **移除通知加固**：新增 `notifLock` 互斥锁与 `notificationAllowed` 标志，`promoteForeground` / `refreshNotification` / `removeForegroundNotification` 全程互斥；移除时同时执行 `stopForeground(STOP_FOREGROUND_REMOVE)`、`NotificationManager.cancel`、`NotificationManagerCompat.cancel`，并 `Handler.postDelayed(400ms)` 再兜底 cancel 一次，防止停止瞬间在途刷新或系统延迟把通知贴回；`shutdown` 调整为先摘除通知再做停服务器/释放唤醒锁等收尾。
+- **文档与发布**：更新 `docs/guides/配置从服务器.md`（通知 ID 2106、FAQ）与 `docs/INDEX.md`；`app/build.gradle.kts` 升至 `0.10.003` / `10000003`；本地 `assembleDebug` 通过，aapt 验证 `versionCode=10000003` / `versionName=0.10.003`，APK 188,966,728 字节，sha256 `D149C9210EDD044BF3F55A78D6F2F7113D55E669D1E8470A9BBFA03B94BA425F`；上传魔百盒更新通道（旧 0.10.002 移入 `.bak/`，`update.json` 回填，服务重启后仅保留 0.10.003，两端 sha256 一致）。
+
+**关键经验沉淀**：
+
+- **新增前台服务前必须先全局扫描通知 ID**：本项目通知 ID 已占用到 2105（极控 2104、蓝牙钥匙 2105），配置从服务器此前误用 2104 与极控冲突；接入新服务时应 grep 全工程 `NOTIFICATION_ID` 再分配，并在注释中维护占用表。
+- **前台服务通知更新优先走 startForeground**：保持通知与前台服务的系统归属关系，停止时 `stopForeground(STOP_FOREGROUND_REMOVE)` 才能真正移除；再叠加 notify/cancel 双通道与延迟兜底 cancel 对抗 ROM 延迟与在途刷新竞态。
+
+### 仓库同步锚点（配置从服务器 v0.10.003）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | `bridge-v0.10.003.apk`，sha256 `D149C9210EDD044BF3F55A78D6F2F7113D55E669D1E8470A9BBFA03B94BA425F`，188,966,728 字节；两端 sha256 一致 |
+| aapt 验证 | `versionCode=10000003` / `versionName=0.10.003` |
+| 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；更新目录仅 `bridge-v0.10.003.apk` 与 `update.json`（version 0.10.003 / versionCode 10000003） |
+| 真机验收 | 待用户检查更新安装后实测：页面停止与通知栏停止后通知立即消失 |
+
+---
+
+## 2026-12-30 · 🔧 配置从服务器修复通知残留与双方案状态区分（v0.10.002）
+
+**节点意义**：用户实测 v0.10.001 反馈两个问题：① 停止服务（页面或通知栏）后通知栏仍残留「三轮车配置从服务器运行中」/「端口等待三轮车拉取配置」；② 门锁页启动服务后切到三轮车页仍显示「运行中」且共用同一状态与「停止本地服务」，无法感知当前对外服务的是哪个方案、方案独有字段/状态未区分。
+
+**现在做了什么**：
+
+- **通知彻底移除**（`LockConfigServerService.kt`）：`onCreate` 不再无条件挂前台，改为 `onStartCommand` 按动作处理；`ACTION_STOP` 分支不补挂前台通知、直接 `shutdown()` 并返回 `START_NOT_STICKY`；新增 `removeForegroundNotification()` 统一执行 `stopForeground(STOP_FOREGROUND_REMOVE)` + `NotificationManager.cancel(2104)`，在 `shutdown`、`onDestroy`、`runServer` 启动失败与 `promoteForeground` 失败路径调用；`runServer` 刷新通知前校验代次与 `serverRunning`，避免停止/切换后异步 resurrect；START_STICKY 重建且意愿为关时不挂通知直接收尾。
+- **方案状态区分**（`LockConfigServerController.kt`、`LockConfigPageState.kt`、`LockConfigPage.kt`）：页面切换方案**不再静默热重启**正在运行的服务（`activeProfile` 仅记录页面选择，服务保持启动时的方案继续对外服务）；状态卡以 `serverState.profile` 判定归属——运行本方案显示「本方案运行中 · 端口 15167」+「当前对外服务：X（/health=…）」，端口被另一方案占用显示「本方案未运行（端口被X占用）」+「当前对外服务：X（端口 15167 被占用）；本页 Y 未对外服务」；按钮区分「停止X本地服务」/「切换为X并启动（先停止Y）」+「仅停止Y服务」/「启动X本地服务」，停止中状态禁用展示；`Controller.start` 在运行方案与当前激活方案不同时下发热切换 `ACTION_SWITCH`，移除原 `restart`；「最近拉取（门锁/三轮车）」「板子拉取记录（门锁/三轮车）」「清空确认弹窗」均标明所属方案，清空提示按方案区分；门锁/三轮车各自的设备列表、未保存标记、Web 地址、刷新状态、拉取记录沿用独立存储互不串扰。
+- **文档与发布**：同步更新 `docs/guides/配置从服务器.md`（方案切换交互、启动/停止与通知行为、能做与不能做、配置项、FAQ Q1/Q1-1）与 `docs/INDEX.md`；`app/build.gradle.kts` 升至 `0.10.002` / `10000002`；本地 `assembleDebug` 通过，aapt 验证 `versionCode=10000002` / `versionName=0.10.002`，APK 188,966,724 字节，sha256 `93C0535133B552D023C67A9A61F225CD112A086DC9E4D0FA82B0C10ED8265730`；上传魔百盒更新通道（旧 0.10.001 移入 `.bak/`，`update.json` 回填，服务重启后仅保留 0.10.002，两端 sha256 一致）。
+
+**关键经验沉淀**：
+
+- **前台服务停止必须显式移除通知**：`onStartCommand` 开头无条件 `startForeground` 会覆盖旧通知（例如停止时被改成「等待拉取配置」），仅靠 `stopSelf()` 在部分 ROM（一加 ColorOS）不会立刻清掉通知；停止动作应跳过补挂，并在 shutdown/onDestroy/失败路径显式 `stopForeground(STOP_FOREGROUND_REMOVE)` + `cancel(id)`，同时异步启动任务写通知前要校验代次与运行态防止 resurrect。
+- **共享端口的服务状态必须区分「页面方案」与「实际服务方案」**：`activeProfile` 是页面意图，`ServerState.profile` 是运行事实；二者分离并显式展示归属、提供明确的切换/停止按钮，比切换标签时静默重启更安全、也避免用户误以为服务归属混乱。
+
+### 仓库同步锚点（配置从服务器 v0.10.002）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | `bridge-v0.10.002.apk`，sha256 `93C0535133B552D023C67A9A61F225CD112A086DC9E4D0FA82B0C10ED8265730`，188,966,724 字节；两端 sha256 一致 |
+| aapt 验证 | `versionCode=10000002` / `versionName=0.10.002` |
+| 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；更新目录仅 `bridge-v0.10.002.apk` 与 `update.json`（version 0.10.002 / versionCode 10000002） |
+| 真机验收 | 待用户检查更新安装后实测：页面与通知栏停止后通知立即消失、门锁/三轮车页面状态与按钮归属清晰、切换并启动热重启 |
+
+---
+
+## 2026-12-29 · 🔐 配置从服务器多方案适配：新增三轮车方案（espAutoUnlock），工具页合并为单入口（v0.10.001）
+
+**节点意义**：对接工程 espAutoUnlock（ESP32 三轮车无钥匙启动板）提出同框架、不同字段的配置从服务器需求。按用户选定的「方案 A：原模块抽象方案」将 lockconfig 模块拆成通用框架层 + 项目方案层，在同一套本地服务器/刷新/拉取记录/上报机制上新增三轮车方案，并与门锁配置合并为工具页单入口「🔐 配置从服务器」，页内顶部切换方案（新功能号 10 → \`0.10.001\` / \`versionCode 10000001\`）。
+
+**方案取舍 / 设计要点**：
+- **单端口单实例 + 方案热切换**：两个项目均要求监听 \`0.0.0.0:15167\`，同一时刻只能服务一个方案；前台服务新增 \`ACTION_SWITCH\`，切换方案时不结束服务与通知，内部关闭旧 ServerSocket 后按新方案重新绑定并更新通知标题，未运行时仅切换页面数据。
+- **存储按方案隔离且门锁零迁移**：门锁沿用旧 \`bridge_lockconfig_store\` / \`bridge_lockconfig_pull_log\` 文件名与结构，升级后设备、配置、Web 地址、刷新状态、拉取记录全部保留；三轮车使用 \`*_tricycle\` 独立存储；全局仅 \`bridge_lockconfig_runtime\` 保存当前激活方案与服务开关（\`server_enabled\` 兼容回退读取旧门锁键）。
+- **三轮车空 keys 防护**：espAutoUnlock 出厂默认 \`keys = []\`，若新增设备直接返回 200 + \`{}\` 会清空板端钥匙。因此三轮车首次进入自动预置 \`jinpengsanlunche\` 与新增设备一律置为「未保存（pending）」状态，本地服务器对其返回 404，直到用户保存到本地或刷新成功才转为已配置返回 200；草稿 keys 为空时持续显示黄色警告条。
+- **校验逐字移植**：三轮车 14 项字段名小写、3 组、\`scan_mode\` 快/中/慢、\`night_start/night_end\` HH:MM、钥匙名称必填禁空白、UUID 精确 32 位十六进制（无 \`*\` 通配）、名称/MAC/UUID 去重、未填独立阈值不写入 JSON、三条跨字段约束与全部中文错误文案均照 \`espAutoUnlock/src/config_store.py\` 逐字实现；\`/health\` 按方案返回 \`espS3-remote-config\` 或 \`espAutoUnlock-remote-config\`。
+
+**现在做了什么**：
+- **新增/重构 lockconfig 文件**：\`LockConfigProfile.kt\`（DOOR/TRICYCLE 方案定义）、\`LockConfigSchema.kt\`（\`LockFieldKind\` 新增 ENUM/TIME、\`LockFieldSpec\` 新增 options/allowNegative、\`LockConfigSpec\` 接口、公共常量与 \`of(profile)\` 注册、共享 JSON 解析工具）、\`LockConfigDoorSchema.kt\`（原 24 项门锁校验逻辑原样迁移）、\`LockConfigTricycleSchema.kt\`（新 14 项三轮车校验）、\`LockConfigModels.kt\`（通用草稿 texts/bools/keys + 读写辅助方法）、\`LockConfigStore.kt\`（按方案选 prefs + pending 未保存设备 + 全局 activeProfile/serverEnabled）、\`LockConfigPullLog.kt\`（按方案隔离）、\`LockConfigServer.kt\`（按方案 /health、settings、拉取记录与上报）、\`LockConfigServerService.kt\` / \`LockConfigServerController.kt\`（方案热切换 ACTION_SWITCH、按方案通知标题、restart）、\`LockConfigPageState.kt\` / \`LockConfigPage.kt\`（方案切换行、按 spec 通用渲染表单与新增枚举选项行/HH:MM 输入、未保存标记与黄色警告、两套钥匙占位提示与上限）。
+- **接入**：\`ToolsPage\` 入口更名为「配置从服务器」；\`MainScreen\` 覆盖层注释同步；\`AndroidManifest\` 服务声明不变仍复用 \`LockConfigServerService\`；版本升至 \`0.10.001\` / \`10000001\`。
+- **文档与发布**：新增 \`docs/guides/配置从服务器.md\`（统一双方案使用文档，替换并删除原 \`门锁配置.md\`）并更新 \`docs/INDEX.md\`；本地 \`assembleDebug\` 通过，aapt 验证 \`versionCode=10000001\` / \`versionName=0.10.001\`，APK 188,966,728 字节，sha256 \`FF6244DC6198AB7A2B353CC73BB3D046A52721977F263C12CBEFF72E48D442B9\`；上传魔百盒更新通道（旧 0.09.003 移入 \`.bak/\`，\`update.json\` 回填，服务重启后更新目录仅保留 0.10.001，两端 sha256 一致）。
+
+**关键经验沉淀**：
+
+- **同构协议多项目优先抽「方案接口」而不是复制模块**：把字段模式/校验/服务名/存储命名空间/预置设备策略收进 profile + spec，HTTP 服务、保活、刷新发现、拉取记录与上报全部复用；单端口冲突通过单服务热切换解决，避免两份保活与重复维护。
+- **空配置语义必须先于功能确认风险**：\`{}\` 在不同项目默认值下含义不同（门锁默认 5 把钥匙安全，三轮车默认空钥匙会清空板端）；用「未保存设备返回 404 + 保存/刷新成功才转正 + 显著警告」即可同时满足「默认设备可直接使用」与安全语义，且与 PC Web 只有保存后才存在设备的行为一致。
+- **升级零迁移依赖存储命名兼容**：旧方案继续使用原 prefs 文件名/键名、新方案加后缀，全局运行偏好单独文件并兼容回退旧键，是老用户数据与自愈链不断档的最省事做法。
+
+### 仓库同步锚点（配置从服务器 v0.10.001）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | \`bridge-v0.10.001.apk\`，sha256 \`FF6244DC6198AB7A2B353CC73BB3D046A52721977F263C12CBEFF72E48D442B9\`，188,966,728 字节；两端 sha256 一致 |
+| aapt 验证 | \`versionCode=10000001\` / \`versionName=0.10.001\` |
+| 更新接口验证 | 魔百盒 \`supervisorctl status\` 为 RUNNING；更新目录仅 \`bridge-v0.10.001.apk\` 与 \`update.json\`（version 0.10.001 / versionCode 10000001） |
+| 真机验收 | 待用户检查更新安装后实测：门锁旧数据保留、三轮车预置未保存 404 与保存后 200、方案切换服务热重启、/health 服务名切换、拉取记录与中转上报 |
+
+---
+
+## 2026-12-29 · 🔐 门锁配置新增板子拉取记录与手机中转上报（v0.09.003）
+
+**节点意义**：对接工程更新需求文档（第 5.1 节接口 3 \`POST /api/report/pull\` 与第 6.6 节「板子拉取记录」）：手机本地服务器处理完板子拉取后要写入可查看、可持久化的本地记录，并异步向 Web 主服务器上报中转拉取历史，使 Web 管理页能显示「手机中转拉取」。
+
+**现在做了什么**：
+
+- **新增 \`LockConfigPullLog.kt\`**：\`PullRecord\`（时间/设备 ID/板子来源 IP/HTTP 状态码/是否找到/覆盖项数）与本地存储（SharedPreferences \`bridge_lockconfig_pull_log\` 键 \`records\` JSON 数组，最新在前；每设备最多 100 条、总上限 500 条滚动截断；支持按设备查询、最近一条、清空）。
+- **\`LockConfigServer.kt\`**：取 Socket 来源地址作为 \`boardIp\`；每次处理板子 \`GET /api/config\` 在 \`sendJson\` 返回响应之后调用 \`recordPull\`——先写本地记录（200/404/400 均记，400 非法设备 ID 只记本地不上报），再对 200/404 异步调用 \`LockConfigWebClient.reportPullAsync\` 向当前选中 Web 地址上报，失败/超时只记日志不阻塞板子响应。
+- **\`LockConfigWebClient.kt\`**：新增 \`reportPullAsync\`（独立 OkHttp 客户端 5 秒超时，\`enqueue\` 异步 POST \`/api/report/pull\`，JSON 含 \`device_id/status/found/override_count/board_ip\`，成功/失败均记 \`LockCfg\` 日志）。
+- **\`LockConfigPageState.kt\` / \`LockConfigPage.kt\`**：新增 \`latestPull\` 与 \`pullRecords\` 状态、\`reloadPullRecords()\`、\`clearPullRecords()\`；服务状态卡显示「最近拉取：时间 / 板子 IP / 200 或 404（无则暂无）」；新增「板子拉取记录」卡片——当前设备共 N 条、最多展示最近 30 条（时间 + 200/404/400 着色结果，第二行板子 IP + 覆盖项数）、「刷新记录」与「清空」（二次确认）；页面显示期间每秒自动重读本地记录，板子拉取后自动出现。
+- **文档与发布**：同步更新 \`docs/guides/门锁配置.md\`（接口 3、新增「板子拉取记录与手机中转上报」章节、配置项、FAQ）与 \`docs/INDEX.md\`；\`app/build.gradle.kts\` 升至 \`0.09.003\` / \`9000003\`；本地 \`assembleDebug\` 通过，aapt 验证 \`versionCode=9000003\` / \`versionName=0.09.003\`，APK 188,933,956 字节，sha256 \`EF88C87BD7DB2A08F7666A349D3ADB666BBD10E166882C66F31F49050311648C\`；上传魔百盒更新通道（旧 0.09.002 移入 \`.bak/\`，\`update.json\` 回填，服务重启后更新目录仅保留 0.09.003，两端 sha256 一致）。
+
+**关键经验沉淀**：
+
+- **本地服务器里的“异步上报”必须与响应发送严格解耦**：先在 \`sendJson\` 全部写出并 flush 后再写本地记录、再 \`enqueue\` 出站上报，上报客户端使用独立超时（5 秒）与异步回调，任何异常只记日志，才能保证慢网/Web 不可达时板子拉取毫秒级返回。
+- **被动记录类 UI 要做自动更新**：服务器线程写 SharedPreferences、页面线程读，采用页面可见期间 1 秒轮询 + 数据类相等去重（不变不赋值不重组），即可在不动 Compose 全局状态线程安全的前提下让“板子拉取后立即出现条目”稳定成立。
+
+### 仓库同步锚点（门锁配置 v0.09.003）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | \`bridge-v0.09.003.apk\`，sha256 \`EF88C87BD7DB2A08F7666A349D3ADB666BBD10E166882C66F31F49050311648C\`，188,933,956 字节；两端 sha256 一致 |
+| aapt 验证 | \`versionCode=9000003\` / \`versionName=0.09.003\` |
+| 更新接口验证 | 魔百盒 \`supervisorctl status\` 为 RUNNING；更新目录仅 \`bridge-v0.09.003.apk\` 与 \`update.json\`（version 0.09.003 / versionCode 9000003） |
+| 真机验收 | 待用户检查更新安装后实测板子拉取记录显示与 Web 管理页「手机中转拉取」 |
+
+---
+
+## 2026-12-29 · 🔐 门锁配置刷新改进：一键刷新全部设备 + 自动发现新设备（v0.09.002）
+
+**节点意义**：用户反馈 v0.09.001 的刷新只作用于当前选中设备，多设备需逐个切换；改为一次刷新覆盖 Web 主服务器与本地全部设备，并自动发现 Web 上新增的设备。
+
+**现在做了什么**：
+
+- `LockConfigModels.kt`：新增 `DeviceListOutcome`（Success/Failure）表示 Web 设备列表拉取结果。
+- `LockConfigWebClient.kt`：新增 `fetchDeviceList(address)` 请求 `GET /api/admin/devices`，解析 `devices` 数组中的 `device_id`（兼容对象与字符串元素，过滤非法 ID 去重，10 秒超时）。
+- `LockConfigPageState.kt`：重写 `refresh()`——先拉 Web 设备列表（成功时刷新目标 = Web 设备 ∪ 本地设备，本地缺少的设备在拉取成功后自动加入本地；接口失败时回退为仅刷新本地已保存设备并注明原因），再逐个请求 `/api/config?device_id=` 整份覆盖本地；单个设备 404 计入「Web 未配置（保留本地）」、异常计入「失败」且不影响其他设备；刷新结束后汇总「刷新完成（共 N 台）：成功 X 台（新增 A 台），Web 未配置 M 台，失败 K 台；首条失败原因」，最近刷新状态设备标签记为「全部设备（共 N 台）」；无本地设备时亦可刷新（首次发现 Web 设备后自动选中第一台）。
+- `LockConfigPage.kt`：按钮文案改为「刷新全部设备（从 Web 主服务器拉取）」、加载态「正在刷新全部设备…」，无本地设备时也可点击；说明文案补充自动发现与接口回退逻辑。
+- **文档与发布**：同步更新 `docs/guides/门锁配置.md`（5.2 节、能做与不能做、FAQ）与 `docs/INDEX.md`；`app/build.gradle.kts` 升至 `0.09.002` / `9000002`；本地 `assembleDebug` 通过，aapt 验证 `versionCode=9000002` / `versionName=0.09.002`，APK 188,917,572 字节，sha256 `C7450BB9079F93017E2A77DDA7A5AA91AD5147F72091F2C39202BD6B504F950E`；上传魔百盒更新通道（旧 0.09.001 移入 `.bak/`，`update.json` 同步回填，服务重启后更新目录仅保留 0.09.002，两端 sha256 一致）。
+
+**关键经验沉淀**：
+
+- **工具脚本内联写文件时，模板字符串插值会在逐条语句执行中途才报错**：先前一次脚本在构造文本时抛异常，导致前半段已执行的 Edit 生效、后半段未执行，重跑同一脚本产生重复定义；涉及脚本化批量改代码时应先构造全部字符串再执行写入，或在重跑前先检查重复。
+- **「全部刷新」要做列表发现与回退**：Web 主服务器的板子接口只支持按 device_id 查询，批量刷新必须借助 `/api/admin/devices` 发现列表；该管理接口不可用时回退本地设备列表，保证功能不因服务器版本差异失效。
+
+### 仓库同步锚点（门锁配置 v0.09.002）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | `bridge-v0.09.002.apk`，sha256 `C7450BB9079F93017E2A77DDA7A5AA91AD5147F72091F2C39202BD6B504F950E`，188,917,572 字节；两端 sha256 一致 |
+| aapt 验证 | `versionCode=9000002` / `versionName=0.09.002` |
+| 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；更新目录仅 `bridge-v0.09.002.apk` 与 `update.json`（version 0.09.002 / versionCode 9000002） |
+| 真机验收 | 待用户检查更新安装后实测「刷新全部设备 + 自动发现」 |
+
+---
+
+## 2026-12-29 · 🔐 门锁配置：手机本地配置从服务器 + 原生后台（v0.09.001）
+
+**节点意义**：按其他工程对接文档 `espS3_220unlock/docs/11_手机APP配置从服务器需求与实施步骤.md` 的要求，在工具页新增「🔐 门锁配置」（功能号 09 → `0.09.001` / `versionCode 9000001`）：手机 App 作为从服务器在热点局域网内监听 `0.0.0.0:15167`，向 ESP32-C3 门锁板提供与 PC 主服务器 1:1 的拉取接口，板子改为访问热点网关 IP 即可绕开公网不可达问题；App 同时提供复刻 PC Web 后台的原生 Compose 页面（设备管理、24 项配置、手动刷新、本地保存）。
+
+**当时为什么这样改 / 方案取舍**：
+- 需求明确「Web 永远为主、手机只做从系统镜像、仅手动刷新才同步」：因此不做自动同步/推送/上传，刷新成功整份覆盖本地，404 与失败保留本地；
+- 本地 HTTP 服务不走第三方库，直接用 `ServerSocket` 自写精简 HTTP/1.1 解析与响应（仅 GET、限定请求行/头长度、每连接独立线程池），状态码/JSON/响应头与 PC `config_server.py` 逐项对齐（含 400 非法 device_id 与 404 JSON 文案）；
+- 校验与存储语义直接照 `config_store.py` 1:1 移植到 Kotlin：24 项字段名大小写敏感、默认值、整数范围、跨字段约束、蓝牙钥匙校验与中文错误文案全部一致，保存时差量写入覆盖项 `settings`，`{}` 表示全部默认；
+- 前台服务完全复用 VNT/SSH 已跑通的范式（`specialUse` 四件套 + onCreate 挂前台 + onStartCommand 幂等补挂 + START_STICKY 按意愿自愈 + partial WakeLock），避免引入新的崩溃向量。
+
+**现在做了什么**：
+- **新增包 `my.bridge.com.lockconfig`**：
+  - `LockConfigModels.kt`：草稿模型（24 项界面态）、刷新状态、刷新结果三种类型；
+  - `LockConfigSchema.kt`：出厂默认值（含 5 把默认钥匙）、字段分组/控件描述、`validateSettings` / `validateOneKey` / `validateKeys` / `diffFromDefaults` / `displayDraft` / `draftToCandidateJson`，错误文案与 PC 端逐字一致；
+  - `LockConfigStore.kt`：SharedPreferences `bridge_lockconfig_store` 持久化设备→覆盖项、Web 地址选择、上次设备、服务意愿、最近刷新状态；
+  - `LockConfigServer.kt`：`0.0.0.0:15167` 本地 HTTP 从服务器（`/api/config`、`/health`、`/favicon.ico`、其它 404；实时读本地配置；响应带 `Content-Length` / `no-store` / `Connection: close`）；
+  - `LockConfigServerService.kt` / `LockConfigServerController.kt`：前台服务（通知 ID 2104、渠道 `lockConfigServerChannel`、通知栏停止按钮、本机返回/404 日志、START_STICKY 自愈）与状态机（STOPPED/STARTING/RUNNING/STOPPING/ERROR）；
+  - `LockConfigWebClient.kt`：OkHttp 手动刷新（10 秒超时；200+found=true 返回覆盖项、404/found=false 提示未配置、网络/HTTP 异常提示失败）；
+  - `LockConfigPageState.kt` / `LockConfigPage.kt` / `LockConfigUiState.kt`：原生 Compose 后台页——本地服务器状态卡（启停/端口/本机无线地址）、设备与同步卡（设备选择/添加、Web 地址下拉、刷新按钮与加载态、最近刷新时间/结果/来源）、四组 24 项表单（文本/数字/开关/蓝牙钥匙编辑器）、校验错误中文列表、保存到本地按钮；添加/重命名/删除/地址选择弹窗。
+- **接入**：`ToolsPage` 已在实现区末尾新增「🔐 门锁配置」入口；`MainScreen` 挂载全屏覆盖层并隐藏底部工具栏；`AndroidManifest.xml` 声明 `LockConfigServerService`（specialUse + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`）；崩溃台账 §3.1 登记新调用点。
+- **文档与发布**：新增 `docs/guides/门锁配置.md` 并登记 `docs/INDEX.md`；`app/build.gradle.kts` 升至 `0.09.001` / `9000001`；本地 `assembleDebug` 通过，aapt 验证 `versionCode=9000001` / `versionName=0.09.001`，APK 188,917,572 字节，sha256 `33274AB9BC63142E9015B2A5E8C34117A9F24196D8C724F4BC1059A97239C4E7`；上传魔百盒更新通道（旧 0.08.002 移入 `.bak/`，`update.json` 同步回填，`supervisorctl restart` 后 `/download` 页面已显示 `v0.09.001`，两端 sha256 一致）。
+
+**关键经验沉淀**：
+
+- **协议 1:1 要从源码逐项核对而不是只看文档表格**：需求文档只列了 200/404，核对 PC `config_server.py` 后发现还有 400（非法 device_id）与具体中文错误文案，照源码补齐才能与主服务器行为一致。
+- **校验逻辑移植要连「错误后清理值」一起移植**：PC `validate_settings` 在校验失败时会把该项回落为出厂默认，界面展示复用同一函数即可让 Web 下发的非法字段安全回落默认，避免表单崩溃或存下脏值。
+- **前台服务新增一律照抄已验收范式**：specialUse 四件套 + 每次拉起补挂前台 + 失败 stopSelf + 未运行不拉起停止，再逐条对照崩溃台账 §5 清单，可避免重现历史 FGS 崩溃。
+
+### 仓库同步锚点（门锁配置 v0.09.001）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（本次按用户要求仅本地打包并上传魔百盒更新通道，未推 GitHub、未建标签） |
+| 更新通道产物（mbh） | `bridge-v0.09.001.apk`，sha256 `33274AB9BC63142E9015B2A5E8C34117A9F24196D8C724F4BC1059A97239C4E7`，188,917,572 字节；传输后两端 sha256 一致 |
+| aapt 验证 | `versionCode=9000001` / `versionName=0.09.001` |
+| 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；`/download` 页面显示 `v0.09.001`；`/api/updates/latest` 需设备鉴权（App 内检查更新自带设备头） |
+| 真机验收 | 待用户更新后按验收清单实测（本地服务启动 / 板子直连手机 / 刷新覆盖 / 404 与失败保留 / 后台息屏） |
+
+---
+
+## 2026-12-27 · 🃏 斗地主体验修正：专用图标 + 点击即强制横屏（v0.08.002）
+
+**节点意义**：按用户真机反馈修正 v0.08.001 两处体验问题——游戏中心斗地主图标不用 emoji，改为专用图标；去掉「请将手机横屏使用」手动提示，进入即强制横屏。
+
+**现在做了什么**：
+
+- **专用图标**：新增 `app/src/main/res/drawable-nodpi/ic_doudizhu.png`（256×256，深绿金边牌背 + 奶油牌面 + 金色皇冠 + 红色“斗”字）；`GameHubItem` 增加 `iconRes: Int?`，`GameHubPage` 有自定义图标时用 `Image(painterResource)` 渲染，斗地主第 2 格改用新图标。
+- **强制横屏**：新增 `DdzOrientation`（`DoudizhuPage.kt`）记录进入前方向并锁定固定横屏 `SCREEN_ORIENTATION_LANDSCAPE`（不依赖系统自动旋转开关）；`GameHubPage` 点击斗地主卡片时即提前锁定横屏，`DoudizhuPage` 再兜底锁定，退出恢复原方向；移除竖屏「请将手机横屏使用」遮罩，切换瞬间仅显示「正在进入牌桌…」过渡加载。
+- **发布**：`app/build.gradle.kts` → `0.08.002` / `8000002`；本地 `assembleDebug` 通过，aapt 验证 `versionCode=8000002` / `versionName=0.08.002`，APK 188,786,388 字节，sha256 `91AEC20D3A478764F305C55D957D5AAC87EB89A690C9CEDB768957DBD3D107D0`；上传魔百盒（旧 0.08.001 移入 `.bak/`，服务重启后 `/api/download/app` 返回 `bridge-v0.08.002.apk`，sha256 一致）。同步更新 `docs/guides/斗地主.md`、`docs/guides/游戏.md`、`docs/INDEX.md`、`docs/research/斗地主游戏集成可行性报告.md`。
+
+### 仓库同步锚点（斗地主 v0.08.002）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（仅本地打包并上传魔百盒更新通道） |
+| 更新通道产物（mbh） | `bridge-v0.08.002.apk`，sha256 `91AEC20D3A478764F305C55D957D5AAC87EB89A690C9CEDB768957DBD3D107D0`，188,786,388 字节；两端 sha256 一致 |
+| aapt 验证 | `versionCode=8000002` / `versionName=0.08.002` |
+| 更新接口验证 | `supervisorctl` RUNNING；`/api/download/app` 返回 `bridge-v0.08.002.apk`、`content-length=188786388` |
+| 真机验收 | 待用户更新后确认图标与强制横屏效果 |
+
+---
+
+## 2026-12-27 · 🃏 斗地主：游戏中心第 2 格原生横屏牌桌，严格按定稿 HTML 原型落地（v0.08.001）
+
+**节点意义**：按用户「严格按 HTML 原型修改代码、本地打包并上传远程让用户直接检查更新」的要求，把 `assets/design/ui-mockup-doudizhu.html` 定稿原型完整移植为 Android 原生实现（功能号 08 → `0.08.001` / `versionCode 8000001`）；不复用 WebView，改为纯 Kotlin 规则引擎 + Compose 自绘牌桌 + 内置音频资源，游戏中心第 2 格从占位改为正式开放。
+
+**当时为什么这样改 / 方案取舍**：
+- 原型经过多轮真机前期打磨（横屏、清晰大牌面、动态间距与拖动选牌防连环误触、经典叫抢加倍、三档 AI、顶部记牌条、精确报牌语音、B 站 BGM/角色语音包、原创爆炸/飞机特效），已具备可交付行为，因此 Android 端以原型为唯一行为基准逐条对齐，而非另起炉灶。
+- 音频不引入网络/授权依赖：把原型 `sounds/` 下 129 个 mp3 复制到 `res/raw`（文件名统一 `ddz_` 前缀），脚本生成 `DoudizhuSoundRes.kt` 映射；短音效走 `SoundPool`，BGM 走循环 `MediaPlayer`（音量 0.3）；语音/台词/特效全本地离线可用。
+- 与五子棋共用同一套页面接入范式（`GameUiState` 状态开关 + `MainScreen` 覆盖层 + 独立控制器 + `DisposableEffect` 强制横屏与释放），避免新架构。
+
+**现在做了什么**：
+- **入口与生命周期**：`GameUiState` 新增 `showDoudizhu`，`GameHubItems` 第 2 格改为「🃏 斗地主」；`MainScreen` 挂载 `DoudizhuPage()` 并隐藏底部工具栏；进入切 `SCREEN_ORIENTATION_SENSOR_LANDSCAPE`，退出恢复原方向；竖屏兜底显示旋转提示；页面在前台/后台切换时暂停/恢复 BGM；返回键优先关闭弹窗、再退出并释放音频。
+- **规则与 AI**（`my.bridge.com.game.doudizhu`）：`DoudizhuModels.kt` / `DoudizhuRules.kt` 移植 `findType` / `canBeat` / `generateMoves` 全部 13 类牌型与拆炸/拆王惩罚、精确语音键、牌名念法、记牌统计；`DoudizhuAi.kt` 移植 `evaluateBid` 与三档 `chooseAiMove`（简单漏压/乱出、普通代价排序/农民配合、困难抢叫/一把出完/残局顶牌与炸弹阈值），并给 AI 领出加最低代价兜底防止无牌可出卡死；JVM 临时单测验证牌型识别、压制、候选合法性与三档 AI 各 30 局均正常结束（测试文件验证后删除）。
+- **状态机与持久化**：`DoudizhuController.kt` 完整移植叫地主→抢地主×2→加倍→出牌→结算（炸弹/王炸/春天/反春天倍数、双方加倍结算、战绩积分/连胜、AI 剩余 1/2 张语音提醒、长牌型捧场/炸弹接梗/9 秒催促/结算台词）；`DoudizhuPrefs.kt` 用 SharedPreferences + Gson，键名对齐原型 `bridge_ddz_stats_v1` / `bridge_ddz_save_v1` / `bridge_ddz_difficulty_v1` / `bridge_ddz_music_v1`；未完成对局自动存档恢复，结算清除；proguard 增加 Gson 模型 keep。
+- **原生界面**（`DoudizhuPage.kt` / `DoudizhuComponents.kt`）：木纹顶栏（标题金匾、4 项统计、新一局/记牌器/战绩/玩法/设置/音效，窄屏自动隐藏徽章并压缩字号）；绒布牌桌（15 档常驻记牌条、中央大字报牌 1.05 秒动画、底牌翻开、左右 AI 木牌座位与剩余牌数/气泡、自己座位条）；手牌动态间距与点击/横向拖动连选（10px 阈值、选中上浮不遮挡、AI 回合可预选）、与手牌同款清晰出牌区（按张数自适应重叠，对子并排）；规则/战绩/记牌器/设置（三档难度、音乐开关、28 条角色语音与 17 项音效试听）/结算/重置确认弹窗。
+- **音效**（`DoudizhuSound.kt` + `DoudizhuSoundRes.kt`）：129 个 `ddz_*` raw 资源（基础动作/牌型语音 23 + 按牌点精确报牌 67 + 不要/提醒 6 + 角色语音包 28 + CC0 纸牌 2 + 爆炸/飞机 2 + BGM 1）。
+- **文档与发布**：新增 `docs/guides/斗地主.md`，更新 `docs/INDEX.md`、`docs/guides/游戏.md`、`docs/research/斗地主游戏集成可行性报告.md`（状态与实施记录）；`app/build.gradle.kts` 升至 `0.08.001` / `8000001`；本地 `assembleDebug` 通过，`aapt` 验证 `versionCode=8000001` / `versionName=0.08.001`，APK 188,981,945 字节，sha256 `75FBC6BFD7EFD46079CE3B6CEE2A74F51A651DD4E2DEB5DF00CEA27BA29A435D`；更新通道上传魔百盒（旧版 APK 移入 `.bak/`，`supervisorctl restart` 后 `/api/download/app` 返回 `bridge-v0.08.001.apk`，两端 sha256 一致）。
+
+**关键经验沉淀**：
+
+- **原型移植以「行为对齐」为验收而非界面相似**：语音键映射、AI 代价函数、记牌统计、存档字段与键名逐项对照原型移植，能最大限度避免「看起来一样但玩起来不同」；规则与 AI 用纯 Kotlin 写在同一包内，可用 JVM 单测快速验证牌型与对局收敛。
+- **内置大量音频优先用 res/raw + SoundPool/MediaPlayer**：`res/raw` 由资源系统管理生命周期，`SoundPool.load(context, resId, 1)` 无需关心 AssetFileDescriptor 压缩与关闭；BGM 单独 `MediaPlayer` 循环并跟随页面前后台暂停恢复。
+- **强制横屏页面沿用现有 GomokuPage 范式最稳**：进入保存原 `requestedOrientation`、退出恢复；`MainActivity` 已声明 configChanges，旋转不重建页面；返回键需先消费弹窗再退出。
+- **持久化模型在 R8 release 下必须 keep**：Gson 按字段名反序列化，release 开启 minify 时需 `-keep` 存档/战绩模型，否则 CI 产物会静默丢存档。
+
+### 仓库同步锚点（斗地主 v0.08.001）
+
+| 项 | 值 |
+|---|---|
+| main 同步提交 | 未推送（本次按用户要求仅本地打包并上传魔百盒更新通道，未推 GitHub、未建标签） |
+| 更新通道产物（mbh） | `bridge-v0.08.001.apk`，sha256 `75FBC6BFD7EFD46079CE3B6CEE2A74F51A651DD4E2DEB5DF00CEA27BA29A435D`，188,981,945 字节；传输后两端 sha256 一致；旧版 0.04.002~0.07.001 已移入 `.bak/` |
+| aapt 验证 | `versionCode=8000001` / `versionName=0.08.001` |
+| 更新接口验证 | 魔百盒 `supervisorctl status` 为 RUNNING；`/api/download/app` 返回 `bridge-v0.08.001.apk`、`content-length=188981945`；`/api/updates/latest` 需设备鉴权（App 内检查更新自带设备头） |
+| 真机验收 | 未连接真机（adb devices 为空），仅完成编译、JVM 规则/AI 临时单测与 aapt 验证；待手机端检查更新安装后实测 |
+
+---
+
 ## 2026-12-26 · 🎧 白噪音混音台：工具页原生「声境」实时合成、多轨混音与媒体通知全阶段落地（v0.3.123 → v0.3.131）
 
 **节点意义**：按用户「在工具页原生复刻找Tab 声境白噪音混音台、离线可用、低耗电稳定」的要求，从零新增白噪音混音台工具；期间经历音源路线一次彻底换向（离线预渲染采样 → 参考站同款 Web Audio 算法原生实时合成），并补齐页面内停止与光球长按移除、停止/退出全量资源释放、音频焦点退避与自动恢复、与收音机一致的 Media3 媒体通知（ColorOS 同款五键卡片含停止），最终在一加 ColorOS 真机确认通知栏停止按钮正常显示，本阶段收尾。

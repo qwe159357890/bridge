@@ -30,4 +30,12 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.slf4j.**
 
+# 斗地主本地战绩/未完成对局存档使用 Gson 按字段名序列化，R8 不可改名/移除模型字段
+-keep class my.bridge.com.game.doudizhu.DdzCard { *; }
+-keep class my.bridge.com.game.doudizhu.DdzCardTypeInfo { *; }
+-keep class my.bridge.com.game.doudizhu.DdzLastPlay { *; }
+-keep class my.bridge.com.game.doudizhu.DdzPlay { *; }
+-keep class my.bridge.com.game.doudizhu.DdzStats { *; }
+-keep class my.bridge.com.game.doudizhu.DdzSavedGame { *; }
+
 

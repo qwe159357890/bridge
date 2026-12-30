@@ -333,6 +333,19 @@
                 android:value="Embedded SSH server (SFTP file transfer and remote shell)" />
         </service>
 
+        <!-- 门锁配置从服务器前台服务（v0.09.001）：在手机热点局域网内监听 0.0.0.0:15167，
+             向 ESP32 门锁板提供 /api/config 与 /health（与 PC 主服务器 1:1 协议）。
+             specialUse 四件套照 VNT/SSH 模式；返回 START_STICKY（意愿为开时自愈重建）。
+             崩溃台账 §5 逐条落实：onCreate 挂前台 + onStartCommand 补挂 + 失败 stopSelf。 -->
+        <service
+            android:name="my.bridge.com.lockconfig.LockConfigServerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local lock configuration HTTP server for ESP32 door lock" />
+        </service>
+
         <!-- SSH 服务开机 / 更新自启（v0.2.34）：是否真的拉起由 SshAutoStart 按意愿守卫 -->
         <receiver
             android:name="my.bridge.com.ssh.SshBootReceiver"
